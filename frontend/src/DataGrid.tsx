@@ -88,6 +88,8 @@ type Props = {
   children?: ReactNode // shown under the table, e.g. "This table is empty."
   foreignKeys?: GridForeignKey[] // the table's foreign keys: their columns get a link mark
   onFollow?: (key: GridForeignKey, values: string[]) => void // open the row a value points at
+  onNearEnd?: () => void // scrolled near the last row, or ↓ on it: the tab loads the next rows (once per set of rows)
+  leading?: string[] // columns shown first (after pinned ones): the filtered columns
 }
 
 // A foreign key (DBService.ForeignKeys), its column lists never null.
@@ -224,7 +226,11 @@ export default function DataGrid(props: Props) {
   const pinnedNames = pins?.key === columnKey ? pins.names : []
   const pinnedIdx = pinnedNames.map((name) => columns.findIndex((c) => c.name === name)).filter((j) => j >= 0)
   // The columns in the order drawn: pinned first, then the rest as they are.
-  const order = pinnedIdx.length > 0 ? [...pinnedIdx, ...columns.map((_, j) => j).filter((j) => !pinnedIdx.includes(j))] : columns.map((_, j) => j)
+  // Pinned columns first, then the leading ones (a filter's column, so what was searched for is in view), then the rest.
+  const leadIdx = [...new Set((props.leading ?? []).map((name) => columns.findIndex((c) => c.name === name)))].filter((j) => j >= 0 && !pinnedIdx.includes(j))
+  const order = pinnedIdx.length > 0 || leadIdx.length > 0
+    ? [...pinnedIdx, ...leadIdx, ...columns.map((_, j) => j).filter((j) => !pinnedIdx.includes(j) && !leadIdx.includes(j))]
+    : columns.map((_, j) => j)
   const togglePin = (col: number) => {
     const name = columns[col].name
     // Pinned columns need known widths, for where each one sticks.
@@ -424,7 +430,15 @@ export default function DataGrid(props: Props) {
   // shown: no click can pair the old rows' selection (or an open menu's
   // Delete) with the new rows. A JSON editor open on them (a sorted DynamoDB
   // tab re-sorts as a page lands) closes without applying, and says so.
+  // More rows after the same ones (the next page loaded as you scrolled):
+  // the selection still points at the same cells, so it stays.
+  const prevIds = useRef<string[]>([])
   useLayoutEffect(() => {
+    const ids = rowKeys.map((k) => JSON.stringify(k ?? []))
+    const appended = prevIds.current.length > 0 && ids.length > prevIds.current.length && prevIds.current.every((id, i) => id === ids[i])
+    prevIds.current = ids
+    nearEndAt.current = -1
+    if (appended) return
     setSelected(null)
     setEditing(null)
     setRowSelection(new Set())
@@ -436,6 +450,18 @@ export default function DataGrid(props: Props) {
     setLinkMenu(null)
     if (rowJson || jsonCell) setCopied({ text: `The ${many} changed (reloaded, or more loaded): the JSON editor closed without applying. Open it again.`, error: true })
   }, [rows])
+  // Near the last row (scrolled there, or ↓ on it): ask the tab for the next
+  // rows, once for this set of rows; the tab knows whether there are more.
+  const nearEndAt = useRef(-1)
+  const askMore = () => {
+    if (!props.onNearEnd || nearEndAt.current === rows.length) return
+    nearEndAt.current = rows.length
+    props.onNearEnd()
+  }
+  const onScroll = () => {
+    const el = wrap.current
+    if (el && props.onNearEnd && el.scrollTop + el.clientHeight >= el.scrollHeight - 400) askMore()
+  }
 
   useEffect(() => {
     if (!copied) return
@@ -831,6 +857,7 @@ export default function DataGrid(props: Props) {
     if (e.key in step) {
       e.preventDefault()
       const [dr, dc] = step[e.key]
+      if (e.key === 'ArrowDown' && selected.row === rows.length - 1) askMore()
       const cell = {
         row: Math.max(0, Math.min(rows.length - 1, selected.row + dr)),
         col: Math.max(0, Math.min(columns.length - 1, selected.col + dc)),
@@ -854,7 +881,7 @@ export default function DataGrid(props: Props) {
 
   return (
     <>
-      <div className={find ? `${props.wrapClass} finding` : props.wrapClass} ref={wrap} tabIndex={0} onKeyDown={onKeyDown} onPaste={onPaste}>
+      <div className={find ? `${props.wrapClass} finding` : props.wrapClass} ref={wrap} tabIndex={0} onKeyDown={onKeyDown} onPaste={onPaste} onScroll={onScroll}>
         {find && (
           <div className="grid-find" role="search">
             <SearchIcon />

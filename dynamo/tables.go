@@ -33,6 +33,9 @@ func (s *Service) Connect(ctx context.Context, profile string) (Connection, erro
 	if strings.HasPrefix(profile, keysPrefix) {
 		return s.connectWithKeys(profile)
 	}
+	// Reading the profile can go to AWS (a credential process, an SSO token): 30 s, then it fails, not hangs.
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
 	profiles, err := awsProfiles()
 	if err != nil {
 		return Connection{}, err

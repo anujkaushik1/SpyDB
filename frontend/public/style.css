@@ -31,7 +31,7 @@
     --grid-head: #141417;
     --grid-row: #0f0f11;
     --grid-row-alt: #121215;
-    --grid-row-hover: #161a24;
+    --grid-row-hover: #17171b;
     --grid-rownum: #0c0c0e;
     --grid-line: #1d1d22;
     --grid-col-line: rgba(255, 255, 255, 0.035);
@@ -109,7 +109,7 @@
     --grid-head: #f0f0f4;
     --grid-row: #ffffff;
     --grid-row-alt: #f8f8fa;
-    --grid-row-hover: #eef2fb;
+    --grid-row-hover: #f1f1f4;
     --grid-rownum: #f3f3f6;
     --grid-line: #e6e6ec;
     --grid-col-line: rgba(0, 0, 0, 0.05);
@@ -1551,6 +1551,9 @@ kbd {
 .grid td.cell-selected { box-shadow: inset 0 0 0 2px var(--focus); }
 /* A range of cells dragged, Shift-clicked or Shift+arrowed from the selected one. */
 .grid tbody tr td.cell-found { box-shadow: inset 0 0 0 1px var(--warn); }
+/* Cells pick as cells (a drag is a range of them), never as text: the editor's text still selects. */
+.grid tbody td { user-select: none; -webkit-user-select: none; }
+.grid tbody td input, .grid tbody td textarea, .grid tbody td .cell-editor { user-select: text; -webkit-user-select: text; }
 .grid tbody tr td.cell-in-range { background: var(--accent-bg); box-shadow: inset 0 0 0 1px var(--accent-bg-strong); }
 
 /* ----- Find in the grid (⌘F / Ctrl+F): a strip across the top of the rows, above the header, so it covers nothing ----- */

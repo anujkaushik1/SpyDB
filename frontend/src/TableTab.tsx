@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { DBService, type TableFilter, type TableInfo, type TablePage } from '../bindings/github.com/anujkaushik1/SpyDB/postgres'
-import Banner, { errorDetail, errorMessage } from './Banner'
+import Banner, { errorDetail, errorMessage, isCancelled } from './Banner'
 import DataGrid, { type GridColumn, type GridForeignKey, type Sort } from './DataGrid'
 import ExportMenu, { type ExportChoice } from './ExportMenu'
 import ImportDialog from './ImportDialog'
@@ -125,7 +125,11 @@ function TableView({ table, preset, onFollow, onFiltersChange, onImported, toggl
   const [foreignKeys, setForeignKeys] = useState<GridForeignKey[]>([])
   const [reloadToken, setReloadToken] = useState(0)
   const [data, setData] = useState<TablePage | null>(null)
+  const [extra, setExtra] = useState<TablePage[]>([]) // the pages after it, loaded on as you scrolled
   const [loading, setLoading] = useState(true)
+  const [loadingMore, setLoadingMore] = useState(false)
+  const [cancelled, setCancelled] = useState(false)
+  const running = useRef<{ cancel: () => void }[]>([]) // the reads in flight, for Cancel
   const [error, setError] = useState<{ message: string; detail?: string } | null>(null)
   const [pageInput, setPageInput] = useState('1')
   const grid = useRef<HTMLDivElement>(null)
@@ -158,46 +162,78 @@ function TableView({ table, preset, onFollow, onFiltersChange, onImported, toggl
     }
   }, [table.schema, table.name, reloadSignal])
 
-  // Reload when the page, sort or applied filters change. Closing the tab or
-  // asking again cancels the request still running.
+  const query = (k: number) => DBService.TableData({
+    schema: table.schema,
+    table: table.name,
+    page: page + k,
+    pageSize: PAGE_SIZE,
+    sortBy: sort?.column ?? '',
+    sortDesc: sort?.desc ?? false,
+    filters: applied,
+  })
+  // Reload when the page, sort or applied filters change (one page again,
+  // scrolled to the top), or when asked to after a save (every page loaded so
+  // far, in place). Closing the tab, asking again or Cancel stops the reads
+  // still running.
+  const queryKey = JSON.stringify([table.schema, table.name, page, sort, applied])
+  const lastKey = useRef('')
   useEffect(() => {
     let current = true
+    const fresh = lastKey.current !== queryKey
+    lastKey.current = queryKey
+    running.current.forEach((c) => c.cancel()) // a Load more still running would add to the wrong rows
+    setLoadingMore(false)
     setLoading(true)
-    const call = DBService.TableData({
-      schema: table.schema,
-      table: table.name,
-      page,
-      pageSize: PAGE_SIZE,
-      sortBy: sort?.column ?? '',
-      sortDesc: sort?.desc ?? false,
-      filters: applied,
-    })
-    call
-      .then((result) => {
+    setCancelled(false)
+    const calls = Array.from({ length: fresh ? 1 : 1 + extra.length }, (_, k) => query(k))
+    running.current = calls
+    Promise.all(calls)
+      .then((results) => {
         if (!current) return
-        setData(result)
+        setData(results[0])
+        setExtra(results.slice(1))
         setError(null)
-        grid.current?.scrollTo({ top: 0 })
+        if (fresh) grid.current?.scrollTo({ top: 0 })
       })
       .catch((err) => {
-        if (current) setError({ message: errorMessage(err), detail: errorDetail(err) })
+        if (!current) return
+        if (isCancelled(err)) setCancelled(true)
+        else setError({ message: errorMessage(err), detail: errorDetail(err) })
       })
       .finally(() => {
         if (current) setLoading(false)
       })
     return () => {
       current = false
-      call.cancel()
+      calls.forEach((c) => c.cancel())
     }
-  }, [table.schema, table.name, page, sort, applied, reloadToken, reloadSignal])
+  }, [queryKey, reloadToken, reloadSignal])
+
+  // Scrolled near the last row (or ↓ on it): the next page goes under the rows there are.
+  const lastLoaded = extra.length > 0 ? extra[extra.length - 1] : data
+  const loadMore = () => {
+    if (loading || loadingMore || !lastLoaded?.hasMore) return
+    const key = queryKey
+    setLoadingMore(true)
+    const call = query(1 + extra.length)
+    running.current = [call]
+    call
+      .then((result) => { if (lastKey.current === key) setExtra((e) => [...e, result]) })
+      .catch((err) => { if (!isCancelled(err)) setError({ message: errorMessage(err), detail: errorDetail(err) }) })
+      .finally(() => setLoadingMore(false))
+  }
+  const cancelRead = () => running.current.forEach((c) => c.cancel())
 
   useEffect(() => setPageInput(String(page + 1)), [page])
 
   const columns = data?.columns ?? []
-  const rows = data?.rows ?? []
-  // A new array only when the data changes; the grid resets its selection on new rows.
-  const gridRows = useMemo(() => (data?.rows ?? []).map((r) => r ?? []), [data])
-  const gridKeys = useMemo(() => (data?.keys ?? []).map((k) => k ?? []), [data])
+  // The page and the ones loaded on after it, as one run of rows. New arrays
+  // only when the data changes: the grid keeps its selection when rows are
+  // only added, and resets it when they're replaced.
+  const pages = useMemo(() => (data ? [data, ...extra] : []), [data, extra])
+  const rows = useMemo(() => pages.flatMap((p) => p.rows ?? []), [pages])
+  const gridRows = useMemo(() => rows.map((r) => r ?? []), [rows])
+  const gridKeys = useMemo(() => pages.flatMap((p) => p.keys ?? []).map((k) => k ?? []), [pages])
   const filtered = applied.length > 0
 
   // Click a header: ascending → descending → back to primary-key order.
@@ -299,9 +335,15 @@ function TableView({ table, preset, onFollow, onFiltersChange, onImported, toggl
                       onClick={() => setDraft((d) => [...d, emptyFilter(nextKey.current++)])}>
                 <PlusIcon />
               </button>
-              <button type="button" className="btn btn-primary btn-sm" onClick={applyFilters}>
-                <SearchIcon /> Apply
-              </button>
+              {loading || loadingMore ? (
+                <button type="button" className="btn btn-danger btn-sm" onClick={cancelRead} title="Stop reading the rows">
+                  <Spinner /> Cancel
+                </button>
+              ) : (
+                <button type="button" className="btn btn-primary btn-sm" onClick={applyFilters}>
+                  <SearchIcon /> Apply
+                </button>
+              )}
               {filtered && (
                 <button type="button" className="btn btn-secondary btn-sm" onClick={clearFilters}>Clear</button>
               )}
@@ -334,6 +376,8 @@ function TableView({ table, preset, onFollow, onFiltersChange, onImported, toggl
         sort={sort}
         onSort={toggleSort}
         foreignKeys={foreignKeys}
+        onNearEnd={loadMore}
+        leading={applied.map((f) => f.column)}
         onFollow={(key, values) => onFollow({
           schema: key.refSchema,
           table: key.refTable,
@@ -349,6 +393,7 @@ function TableView({ table, preset, onFollow, onFiltersChange, onImported, toggl
           </p>
         )}
         {loading && !data && <p className="grid-empty">Loading…</p>}
+        {!loading && !data && cancelled && <p className="grid-empty">Cancelled: reload (↻) to read the rows.</p>}
       </DataGrid>
 
       <footer className="grid-footer">
@@ -362,6 +407,7 @@ function TableView({ table, preset, onFollow, onFiltersChange, onImported, toggl
           {readOnlyReason && ` · read-only: ${readOnlyReason}`}
           {target?.kind === 'ctid' && ' · no primary key: rows are matched by address'}
           {rows.length > 0 && ` · ${shortcut('F')} finds`}
+          {cancelled && ' · read cancelled'}
         </span>
         <div className="grid-pager">
           {(table.kind === 'table' || table.kind === 'partitioned table') && (
@@ -371,8 +417,8 @@ function TableView({ table, preset, onFollow, onFiltersChange, onImported, toggl
           )}
           {columns.length > 0 && <ExportMenu choices={exportChoices} />}
           <button type="button" className="sidebar-icon-btn" onClick={() => setReloadToken((t) => t + 1)}
-                  disabled={loading} aria-label="Reload rows" title="Reload">
-            {loading ? <Spinner /> : <RefreshIcon />}
+                  disabled={loading || loadingMore} aria-label="Reload rows" title="Reload">
+            {loading || loadingMore ? <Spinner /> : <RefreshIcon />}
           </button>
           <button type="button" className="pager-btn" onClick={() => setPage((p) => p - 1)}
                   disabled={loading || page === 0} aria-label="Previous page"><ChevronLeftIcon /></button>

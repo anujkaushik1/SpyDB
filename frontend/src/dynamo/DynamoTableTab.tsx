@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Service as Dynamo, type Filter, type FindPlan, type TableDetails } from '../../bindings/github.com/anujkaushik1/SpyDB/dynamo'
-import Banner, { errorMessage } from '../Banner'
+import Banner, { errorMessage, isCancelled } from '../Banner'
 import ConfirmDialog from '../ConfirmDialog'
 import DataGrid, { type Sort } from '../DataGrid'
 import FieldPicker, { type FieldOption } from '../FieldPicker'
@@ -76,11 +76,17 @@ export default function DynamoTableTab({ table, refreshSignal, onDirtyChange }: 
   // from '' loads the first page again, replacing the items; otherwise the
   // page after, added below them.
   // Reads one page and returns where the next starts ('' at the end; null after an error).
+  const running = useRef<{ cancel: () => void } | null>(null) // the read in flight, for Cancel
+  const [cancelled, setCancelled] = useState(false)
   const load = async (from: string, filters: Filter[]): Promise<string | null> => {
     setLoading(true)
+    setCancelled(false)
     try {
-      const page = await Dynamo.FindItems(table, filters, from)
+      const call = Dynamo.FindItems(table, filters, from)
+      running.current = call
+      const page = await call
       const got = (page.items ?? []).filter((item): item is Item => item !== null)
+      if (from === '') grid.current?.scrollTo({ top: 0 }) // the first page again: from its top, not wherever the old rows were scrolled to
       setItems((current) => (from === '' ? got : [...current, ...got]))
       setChecked((n) => (from === '' ? page.checked : n + page.checked))
       setReadBy(page.plan)
@@ -90,7 +96,8 @@ export default function DynamoTableTab({ table, refreshSignal, onDirtyChange }: 
       setError(null)
       return page.next
     } catch (err) {
-      setError(errorMessage(err)) // the items loaded so far stay
+      if (isCancelled(err)) setCancelled(true) // the items loaded so far stay
+      else setError(errorMessage(err))
       return null
     } finally {
       setLoading(false)
@@ -238,9 +245,15 @@ export default function DynamoTableTab({ table, refreshSignal, onDirtyChange }: 
                       onClick={() => setDraft((d) => [...d, emptyFilter()])}>
                 <PlusIcon />
               </button>
-              <button type="button" className="btn btn-primary btn-sm" onClick={applyFilters} disabled={loading}>
-                <SearchIcon /> Apply
-              </button>
+              {loading ? (
+                <button type="button" className="btn btn-danger btn-sm" onClick={() => running.current?.cancel()} title="Stop reading the items">
+                  <Spinner /> Cancel
+                </button>
+              ) : (
+                <button type="button" className="btn btn-primary btn-sm" onClick={applyFilters}>
+                  <SearchIcon /> Apply
+                </button>
+              )}
               {filtered && <button type="button" className="btn btn-secondary btn-sm" onClick={clearFilters}>Clear</button>}
               {plan && (
                 <span className={plan.query ? 'dynamo-plan fast' : 'dynamo-plan'}
@@ -302,6 +315,8 @@ export default function DynamoTableTab({ table, refreshSignal, onDirtyChange }: 
           sort={sort}
           onSort={toggleSort}
           onDirtyChange={setItemsDirty}
+          onNearEnd={() => { if (next && !loading) load(next, applied) }}
+          leading={applied.map((f) => f.field)}
           wrapClass={loading && loaded ? 'grid-wrap loading' : 'grid-wrap'}
           wrapRef={grid}
         >
@@ -325,6 +340,7 @@ export default function DynamoTableTab({ table, refreshSignal, onDirtyChange }: 
               durationMs != null && `${durationMs} ms`,
               details && (store ? 'double-click a cell to edit' : `read-only: ${readOnly}`),
               items.length > 0 && `${shortcut('F')} finds`,
+              cancelled && 'read cancelled',
             ].filter(Boolean).join(' · ')}
           </span>
           <div className="grid-pager">

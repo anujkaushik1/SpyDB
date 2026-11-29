@@ -10,7 +10,7 @@ const helpers = `window.__t = {
   pane: () => [...document.querySelectorAll('.tab-panel')].find((e) => !e.hidden),
   grid: () => __t.pane().querySelector('.rows-pane:not([hidden]) .grid-wrap, .playground-results .grid-wrap, .results-pane:not([hidden]) .grid-wrap'),
   col: (name) => [...__t.grid().querySelectorAll('thead th')].findIndex((th) => th.querySelector('.grid-col-name')?.innerText === name),
-  row: (id) => [...__t.grid().querySelectorAll('tbody tr')].find((tr) => tr.children[1]?.innerText === id),
+  row: (id) => [...__t.grid().querySelectorAll('tbody tr')].find((tr) => tr.querySelector('td[data-col="0"]')?.innerText === id),
   cell: (id, name) => __t.row(id)?.children[__t.col(name)],
   bar: () => __t.pane().querySelector('.changes-bar')?.innerText ?? '',
 }`
@@ -482,6 +482,42 @@ await p.drag(cellAt(0, 'name'), cellAt(2, 'name'))
 await key('Backspace')
 check('Backspace on a range in read-only results changes nothing', (await toast()) === 'These columns can’t be edited' && (await changed()) === 0, [await toast(), await changed()])
 check('the other tables ended as they should', sql('select count(*) from spydb_ui_big') === '245' && nokey() === 'a1,a9,b2,b2,c3', [sql('select count(*) from spydb_ui_big'), nokey()])
+
+// ===== Rows load on as you scroll (↓ on the last row too), a filter's column comes first, cells pick as cells, never as text =====
+await openTable('spydb_ui_big')
+const bigRows = Number(sql('select count(*) from spydb_ui_big'))
+const shownRows = () => evaluate(`__t.grid().querySelectorAll('tbody tr').length`)
+const pickedCell = () => evaluate(`__t.grid().querySelector('td.cell-selected')?.dataset.cell ?? null`)
+const toBottom = () => evaluate(`__t.grid().scrollTop = __t.grid().scrollHeight`)
+const status = () => evaluate(`__t.pane().querySelector('.grid-status').innerText`)
+check('spydb_ui_big: the first 100 rows', await waitFor(`__t.grid().querySelectorAll('tbody tr').length === 100`), await shownRows())
+await click(cellAt(60, 'grp'))
+const picked = await pickedCell()
+await toBottom()
+check('scrolled to the bottom: the next 100 load on under them, rows 1–200', await waitFor(`__t.grid().querySelectorAll('tbody tr').length === 200 && __t.pane().querySelector('.grid-status').innerText.includes('rows 1–200')`), [await shownRows(), await status()])
+check('…and the selected cell stayed selected', (await pickedCell()) === picked, [picked, await pickedCell()])
+await toBottom()
+check(`…and again, to the last of the ${bigRows}`, await waitFor(`__t.grid().querySelectorAll('tbody tr').length === ${bigRows}`), await shownRows())
+await toBottom(); await sleep(600)
+check('at the end nothing more is asked for', (await shownRows()) === bigRows, await shownRows())
+await click(`__t.pane().querySelector('.grid-pager [aria-label="Next page"]')`)
+check('the next page: rows 101–200, one page again', await waitFor(`__t.grid().querySelectorAll('tbody tr').length === 100 && __t.pane().querySelector('.grid-status').innerText.includes('rows 101–200')`), await status())
+await click(cellAt(80, 'grp'))
+for (let i = 0; i < 19; i++) await key('ArrowDown')
+check(`↓ down to the last row loads the next page on: rows 101–${bigRows}, the cell still selected`, await waitFor(`__t.grid().querySelectorAll('tbody tr').length === ${bigRows - 100}`) && (await pickedCell()) === (await evaluate(`${cellAt(99, 'grp')}.dataset.cell`)), [await shownRows(), await pickedCell()])
+await key('ArrowDown')
+check('…and the next ↓ moves into them', (await pickedCell()) === (await evaluate(`${cellAt(100, 'grp')}.dataset.cell`)), await pickedCell())
+// A filter's column comes first, so what was searched for is in view; Clear puts the columns back.
+await openTable('spydb_ui_test')
+await setFilter(0, 'n', 'gte', '100'); await apply()
+check('a filter on n: n is the first column shown', await waitFor(`!__t.pane().querySelector('.grid-wrap.loading') && __t.col('n') === 1`), await evaluate(`[...__t.grid().querySelectorAll('thead th')].map((th) => th.querySelector('.grid-col-name')?.innerText)`))
+await click(`[...__t.pane().querySelectorAll('.filter-bar .btn')].find((b) => b.innerText.includes('Clear'))`)
+check('Clear: id first again', await waitFor(`!__t.pane().querySelector('.grid-wrap.loading') && __t.col('id') === 1`), await evaluate(`__t.col('id')`))
+// Dragging over cells picks a range of cells: no text gets selected, no row.
+await p.drag(cellAt(0, 'name'), cellAt(2, 'name'))
+check('a drag over cells picks the cells, not their text, and no row', (await evaluate(`__t.grid().querySelectorAll('td.cell-in-range').length`)) >= 2 && (await evaluate(`window.getSelection().toString()`)) === '' && (await evaluate(`__t.grid().querySelectorAll('tr.row-selected').length`)) === 0 && (await evaluate(`getComputedStyle(${cellAt(0, 'name')}).userSelect`)) === 'none',
+  [await evaluate(`__t.grid().querySelectorAll('td.cell-in-range').length`), await evaluate(`window.getSelection().toString()`), await evaluate(`getComputedStyle(${cellAt(0, 'name')}).userSelect`)])
+await key('Escape')
 
 // ===== Find in the grid (⌘F / Ctrl+F): cells and column names match, Enter steps through them, the grid scrolls to each (sideways too); the tab bar scrolls to the tab opened or picked =====
 await openTable('spydb_ui_test')

@@ -16,7 +16,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-const connectTimeout = 5 * time.Second
+const connectTimeout = 30 * time.Second // to reach Postgres and say hello; then it fails, not hangs
 
 // DBService holds the open connection between Connect and Disconnect.
 type DBService struct {

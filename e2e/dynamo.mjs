@@ -13,7 +13,7 @@ const helpers = `window.__t = {
   pane: () => [...document.querySelectorAll('.tab-panel')].find((e) => !e.hidden),
   grid: (where) => { const pane = __t.pane(); return where === 'results' ? pane.querySelector('.results-pane:not([hidden]) .grid-wrap, .playground-results .grid-wrap') : pane.querySelector('.rows-pane .grid-wrap') },
   col: (where, name) => [...__t.grid(where).querySelectorAll('thead th')].findIndex((th) => th.querySelector('.grid-col-name')?.innerText === name),
-  row: (where, key) => [...__t.grid(where).querySelectorAll('tbody tr')].find((tr) => tr.children[1]?.innerText === key),
+  row: (where, key) => [...__t.grid(where).querySelectorAll('tbody tr')].find((tr) => tr.querySelector('td[data-col="0"]')?.innerText === key),
   cell: (where, key, name) => __t.row(where, key)?.children[__t.col(where, name)],
   rows: (where) => __t.grid(where)?.querySelectorAll('tbody tr').length ?? -1,
   bar: () => __t.pane().querySelector('.changes-bar')?.innerText ?? '',
@@ -149,7 +149,8 @@ await save()
 check('saved: “Saved 1 item to orders”', await waitFor(`__t.bar().includes('Saved 1 item to orders')`), await evaluate(`__t.bar()`))
 check('DynamoDB has city = Pune, as text', JSON.stringify((await o(K[1])).city) === '{"S":"Pune"}', (await o(K[1])).city)
 await sameExcept(before, [K[1]], 'one cell saved')
-check('still 50 items (nothing reloaded to page 1)', (await evaluate(`__t.rows('items')`)) === 50, await evaluate(`__t.rows('items')`))
+// Rows load on as the grid scrolls, so there may be more than 50 by now; what matters is that nothing reloaded.
+check('the loaded items stay (nothing reloaded to page 1): the edited item still shows Pune', (await evaluate(`__t.rows('items')`)) >= 50 && (await text(K[1], 'city')) === 'Pune', [await evaluate(`__t.rows('items')`), await text(K[1], 'city')])
 
 // 2. A number cell stays a number; text there is refused, nothing saved.
 await editCell(K[2], 'amount', '999.25')
@@ -219,7 +220,7 @@ await evaluate(`__t.grid('items').scrollLeft = 0`)
 
 // 5b. Load more, then edit an item from the second page: only it changes.
 await click(`[...__t.pane().querySelectorAll('.rows-pane .grid-pager .btn')].find((b) => b.innerText.includes('Load more'))`)
-check('Load more: 100 items in the table', await waitFor(`__t.rows('items') === 100`), await evaluate(`__t.rows('items')`))
+check('Load more: at least 100 items in the table (pages may have loaded on as it scrolled)', await waitFor(`__t.rows('items') >= 100`), await evaluate(`__t.rows('items')`))
 const page2 = await evaluate(`[...__t.grid('items').querySelectorAll('tbody tr')].slice(50).map((tr) => tr.children[1].innerText)`)
 before = await snapshot('orders', KEYS)
 await editCell(page2[7], 'city', 'Page2')
@@ -695,6 +696,20 @@ check('…and it still shows its 50 items', await waitFor(`document.querySelecto
 await p.drag(tabOf('orders'), `document.querySelector('.tabbar .tab')`, { dx: -20 })
 check('dragged before the first tab: first', await tabOrder(['orders', ...others]), await tabTitles())
 await shot(`${shots}/d9-range.png`)
+
+// ===== Items load on as you scroll; a filter's field comes first =====
+await click(tabOf('orders'))
+await click(`__t.pane().querySelector('.grid-pager [aria-label="Reload items"]')`)
+await waitFor(`!__t.pane().querySelector('.grid-wrap.loading') && __t.rows('items') === 50`)
+await evaluate(`__t.grid('items').scrollTop = __t.grid('items').scrollHeight`)
+check('scrolled to the bottom: the next page loads on, 100 items', await waitFor(`__t.rows('items') === 100 && __t.status().includes('100 items loaded')`), [await evaluate(`__t.rows('items')`), await evaluate(`__t.status()`)])
+await setFilter(0, 'city', 'eq', 'Pune')
+await waitFor(`__t.pane().querySelector('.dynamo-plan')`); await sleep(200) // the plan badge reflows the bar: let it settle before clicking Apply
+await click(`[...__t.pane().querySelectorAll('.filter-bar .btn')].find((b) => b.innerText.includes('Apply'))`)
+await waitFor(`__t.status().includes('found') && !__t.pane().querySelector('.grid-wrap.loading')`)
+check('a filter on city: city is the first column shown', await waitFor(`__t.rows('items') > 0 && __t.col('items', 'city') === 1`), await evaluate(`[...__t.grid('items').querySelectorAll('thead th')].map((th) => th.querySelector('.grid-col-name')?.innerText)`))
+await click(`[...__t.pane().querySelectorAll('.filter-bar .btn')].find((b) => b.innerText.includes('Clear'))`)
+check('Clear: userId first again', await waitFor(`!__t.pane().querySelector('.grid-wrap.loading') && __t.col('items', 'userId') === 1`), await evaluate(`__t.col('items', 'userId')`))
 
 // ===== Find in the grid (⌘F / Ctrl+F) on a DynamoDB tab: cells and column names, Enter steps, Esc closes =====
 await click(tabOf('orders'))
