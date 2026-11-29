@@ -2805,3 +2805,50 @@ body.resizing-rows * { cursor: row-resize !important; user-select: none !importa
 
 /* The JSON editor's search: how many matches, and which one (live, as you type). */
 .json-modal .cm-search .json-search-count { margin: 0 8px 0 2px; font-size: 11.5px; line-height: 1; color: var(--text-subtle); white-space: nowrap; }
+
+/* ----- New table (CreateTableDialog): columns, keys, uniques, checks, foreign keys, and the SQL it will run ----- */
+.create-table { width: min(1060px, calc(100vw - 48px)); }
+.ct-row { display: flex; gap: 14px; align-items: flex-end; }
+.ct-section { display: flex; flex-direction: column; gap: 8px; }
+.ct-heading { margin: 6px 0 0; font-size: 11.5px; font-weight: 600; letter-spacing: 0.05em; text-transform: uppercase; color: var(--text-subtle); }
+.ct-columns th { white-space: nowrap; }
+.ct-columns td { padding: 4px 6px; }
+.ct-input { width: 100%; min-width: 80px; height: 28px; padding: 0 8px; font-size: 12.5px; box-sizing: border-box; }
+.ct-input.mono { font-family: var(--font-mono); }
+.ct-select { height: 28px; font-size: 12.5px; }
+.ct-center { text-align: center; }
+.ct-fk, .ct-unique, .ct-check { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--radius); }
+.ct-check .input { flex: 1; min-width: 240px; font-family: var(--font-mono); font-size: 12.5px; }
+.ct-label { font-size: 12px; color: var(--text-muted); white-space: nowrap; }
+.ct-chips { display: flex; flex-wrap: wrap; gap: 4px; }
+.ct-chip {
+    padding: 2px 9px;
+    font: inherit;
+    font-family: var(--font-mono);
+    font-size: 12px;
+    color: var(--text-muted);
+    background: transparent;
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    cursor: pointer;
+}
+.ct-chip:hover:not(:disabled) { color: var(--text); border-color: var(--border-hover); }
+.ct-chip.on { color: var(--text); background: var(--accent-bg); border-color: var(--accent-bg-strong); }
+.ct-chip:disabled { opacity: 0.5; cursor: default; }
+.ct-remove { margin-left: auto; }
+.ct-add { align-self: flex-start; }
+.ct-sql {
+    margin: 0;
+    padding: 10px 12px;
+    max-height: 240px;
+    overflow: auto;
+    font-family: var(--font-mono);
+    font-size: 12px;
+    line-height: 1.5;
+    white-space: pre-wrap;
+    color: var(--text);
+    background: var(--surface-sunken);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+}
+.ct-sql.problem { font-family: inherit; color: var(--text-muted); }

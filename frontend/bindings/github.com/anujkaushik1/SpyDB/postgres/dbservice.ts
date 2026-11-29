@@ -65,6 +65,23 @@ export function Connect(cfg: $models.DBConfig): $CancellablePromise<$models.Conn
 }
 
 /**
+ * CreateTable makes the table, in one transaction: all of it or nothing.
+ */
+export function CreateTable(t: $models.NewTable): $CancellablePromise<void> {
+    return $Call.ByID(2285990189, t);
+}
+
+/**
+ * CreateTableSQL is the SQL that CreateTable would run for t: the CREATE
+ * TABLE, then a COMMENT ON TABLE when there's a comment; or, as Problem,
+ * what the form still needs. (A method, so the form can ask as you type; a
+ * problem is a value, not an error, so half-typed forms don't fill the log.)
+ */
+export function CreateTableSQL(t: $models.NewTable): $CancellablePromise<$models.TablePreview> {
+    return $Call.ByID(972505511, t);
+}
+
+/**
  * DefaultConfig returns the values that pre-fill the connection form.
  */
 export function DefaultConfig(): $CancellablePromise<$models.DBConfig> {

@@ -164,16 +164,15 @@ await click(`[...__t.pane().querySelectorAll('.changes-bar .btn')].find((b) => b
 
 // 3. Booleans and NULL.
 await editCell(K[4], 'paid', 'false')
-await dblclick(cell(K[6], 'paid'))
-await click(`[...document.querySelectorAll('.cell-editor .cell-null-btn')].find((b) => b.innerText === 'NULL')`)
+await click(cell(K[6], 'paid')); await key('Backspace') // Backspace on the selected cell: NULL, unsaved
 await save()
 check('boolean saved', JSON.stringify((await o(K[4])).paid) === '{"BOOL":false}', (await o(K[4])).paid)
 check('NULL saved', JSON.stringify((await o(K[6])).paid) === '{"NULL":true}', (await o(K[6])).paid)
 // city is the key of cityIndex: NULL there is refused up front, with why, and nothing is saved.
 before = await snapshot('orders', KEYS)
 await editCell(K[9], 'paid', 'true')
-await dblclick(cell(K[6], 'city'))
-await click(`[...document.querySelectorAll('.cell-editor .cell-null-btn')].find((b) => b.innerText === 'NULL')`)
+await rightClick(cell(K[6], 'city'))
+await click(`[...document.querySelectorAll('.row-menu button')].find((b) => b.innerText.trim() === 'Set to NULL')`) // the menu's way
 await save()
 check('NULL on an index’s key is refused, saying so', await waitFor(`__t.error().includes('city is the key of an index (cityIndex)') && __t.error().includes('Nothing was saved')`), await evaluate(`__t.error()`))
 await sameExcept(before, [], 'refused: nothing saved, not even the other item in the same save')

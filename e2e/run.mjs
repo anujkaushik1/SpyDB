@@ -40,7 +40,7 @@ const suites = {
       INSERT INTO spydb_ui_nokey VALUES ('a', 1), ('a', 1), ('a', 1), ('b', 2), ('b', 2), ('c', 3);
       DROP TABLE IF EXISTS spydb_ui_pair; CREATE TABLE spydb_ui_pair (a int, b int, note text, PRIMARY KEY (a, b));
       INSERT INTO spydb_ui_pair SELECT a, b, 'n' || a || b FROM generate_series(1, 3) a, generate_series(1, 3) b`),
-    after: () => sql('DROP TABLE IF EXISTS spydb_ui_test; DROP TABLE IF EXISTS spydb_ui_parent; DROP TABLE IF EXISTS spydb_ui_big; DROP TABLE IF EXISTS spydb_ui_nokey; DROP TABLE IF EXISTS spydb_ui_pair'),
+    after: () => sql('DROP TABLE IF EXISTS spydb_ui_made; DROP TABLE IF EXISTS spydb_ui_test; DROP TABLE IF EXISTS spydb_ui_parent; DROP TABLE IF EXISTS spydb_ui_big; DROP TABLE IF EXISTS spydb_ui_nokey; DROP TABLE IF EXISTS spydb_ui_pair'),
   },
   dynamo: { before: seed, after: () => {} },
 }

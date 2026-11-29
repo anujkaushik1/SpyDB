@@ -23,6 +23,9 @@ export type {
     ImportResult,
     ImportTargetColumn,
     IndexDescription,
+    NewColumn,
+    NewForeignKey,
+    NewTable,
     QueryResult,
     ResultPage,
     RowDelete,
@@ -41,5 +44,6 @@ export type {
     TableFilter,
     TableInfo,
     TablePage,
+    TablePreview,
     TableQuery
 } from "./models.js";

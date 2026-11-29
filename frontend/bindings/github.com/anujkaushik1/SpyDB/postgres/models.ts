@@ -403,6 +403,100 @@ export interface IndexDescription {
 }
 
 /**
+ * NewColumn is one column of the table to make.
+ */
+export interface NewColumn {
+    "name": string;
+
+    /**
+     * as SQL writes it: integer, text, numeric(12,2), timestamptz…
+     */
+    "type": string;
+
+    /**
+     * NOT NULL (a primary key column is anyway)
+     */
+    "notNull": boolean;
+
+    /**
+     * a SQL expression: 0, now(), 'new', gen_random_uuid(); "" for none
+     */
+    "default": string;
+
+    /**
+     * part of the primary key
+     */
+    "primary": boolean;
+
+    /**
+     * UNIQUE on its own
+     */
+    "unique": boolean;
+
+    /**
+     * "", "always" or "by default": GENERATED … AS IDENTITY, for integer kinds
+     */
+    "identity": string;
+
+    /**
+     * a CHECK on this column, e.g. price >= 0; "" for none
+     */
+    "check": string;
+}
+
+/**
+ * NewForeignKey is one foreign key of the table to make.
+ */
+export interface NewForeignKey {
+    /**
+     * this table's columns
+     */
+    "columns": string[] | null;
+
+    /**
+     * the table they point at
+     */
+    "refSchema": string;
+    "refTable": string;
+
+    /**
+     * its columns, as many as Columns
+     */
+    "refColumns": string[] | null;
+
+    /**
+     * "" (NO ACTION), RESTRICT, CASCADE, SET NULL or SET DEFAULT
+     */
+    "onDelete": string;
+    "onUpdate": string;
+}
+
+/**
+ * NewTable is the table to make.
+ */
+export interface NewTable {
+    "schema": string;
+    "name": string;
+    "columns": NewColumn[] | null;
+
+    /**
+     * UNIQUE over several columns each
+     */
+    "uniques": (string[] | null)[] | null;
+
+    /**
+     * CHECK expressions over the row
+     */
+    "checks": string[] | null;
+    "foreignKeys": NewForeignKey[] | null;
+
+    /**
+     * COMMENT ON TABLE; "" for none
+     */
+    "comment": string;
+}
+
+/**
  * QueryResult is what one RunQuery returns: a result per statement.
  */
 export interface QueryResult {
@@ -762,6 +856,15 @@ export interface TablePage {
      */
     "hasMore": boolean;
     "durationMs": number;
+}
+
+/**
+ * TablePreview is what the New table form shows as you go: the SQL that
+ * CreateTable would run, or what the form still needs.
+ */
+export interface TablePreview {
+    "sql": string;
+    "problem": string;
 }
 
 /**

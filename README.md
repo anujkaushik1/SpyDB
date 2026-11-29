@@ -36,6 +36,7 @@ SpyDB checks for a newer release each time it opens and offers to install it. To
 
 - **Connect** from a form or a pasted `postgres://` URL. Test first, and save connections by name. Errors are in plain language ("Nothing is accepting connections on localhost:5433").
 - **Switch** databases or saved connections from the top of the sidebar. Each connection keeps its own tabs.
+- **New table** from the sidebar's + button: columns with types, NOT NULL, defaults, the key, uniques, checks and identities; foreign keys to other tables with on delete / on update; uniques over several columns; row checks; a comment. The SQL shows as you go, and Create table runs it in one transaction.
 - **Browse** every schema's tables and views with approximate row counts. Filter by name, or press ⌘P / Ctrl+P to jump to any table.
 - **Table tabs:** 100 rows per page, sort by any column, filters (equals, contains, >, is null and 6 more), jump to a page, or write SQL right on the table with `</>`.
 - **Query tabs** (⌘T / Ctrl+T):
@@ -74,7 +75,7 @@ SpyDB has no server and no account. It talks only to the databases you connect t
 - **Switch without disconnecting:** each database stays connected, with its tabs as you left them, while you use another. Postgres and DynamoDB are separate parts of the app that share only the grid, tabs and dialogs: nothing one does reaches another.
 - **Dark or light:** the sun / moon button at the bottom of the rail; SpyDB remembers your choice.
 - **Rows** are picked by clicking their numbers on the left (⌘ / Ctrl adds one, Shift a run of them); clicks on cells, with any key held, pick cells.
-- **Cell ranges:** drag down (or across) cells, Shift-click, or Shift+arrows to pick a block. ⌘C / Ctrl+C copies it as tab-separated lines, a paste fills it (one value into every cell, or several lines cell by cell), and Backspace sets every cell to NULL; all as unsaved edits you save with ⌘S / Ctrl+S, and only those cells change.
+- **Cell ranges:** drag down (or across) cells, Shift-click, or Shift+arrows to pick a block. ⌘C / Ctrl+C copies it as tab-separated lines, a paste fills it (one value into every cell, or several lines cell by cell), and Backspace sets every cell to NULL (one cell too, or right-click it → Set to NULL); all as unsaved edits you save with ⌘S / Ctrl+S, and only those cells change.
 - **Scroll on** and the next rows load by themselves (↓ on the last row does it too); a filter's column moves to the front; a read that takes long has a Cancel button beside Apply.
 - **Find** in the rows with ⌘F / Ctrl+F: it matches cell text and column names, Enter goes to the next match, and the grid scrolls there, sideways too.
 - **Tabs** can be dragged into another order, and the bar scrolls to the tab you open or pick.

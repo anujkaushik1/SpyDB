@@ -12,6 +12,7 @@ import DynamoTableTab from './dynamo/DynamoTableTab'
 import DynamoSignIn, { type ProfilePick } from './dynamo/DynamoSignIn'
 import DatabasePicker from './DatabasePicker'
 import ImportDialog from './ImportDialog'
+import CreateTableDialog from './CreateTableDialog'
 import QueryTab from './QueryTab'
 import SavedQueriesPanel from './SavedQueriesPanel'
 import SchemaSidebar from './SchemaSidebar'
@@ -75,6 +76,7 @@ function App() {
   const [dynamoTablesError, setDynamoTablesError] = useState<string | null>(null)
   // The Import a file as a new table dialog.
   const [importOpen, setImportOpen] = useState(false)
+  const [newTableOpen, setNewTableOpen] = useState(false)
   // Tabs with unsaved cell edits.
   const [dirtyTabs, setDirtyTabs] = useState<Set<string>>(new Set())
   // Numbers for query tabs: Query 1, Query 2, … (not reused after closing).
@@ -572,6 +574,7 @@ function App() {
             error={schemasError}
             onRefresh={loadSchemas}
             onImportFile={() => setImportOpen(true)}
+            onNewTable={() => setNewTableOpen(true)}
             activeTable={activeTable}
             onOpenTable={openTable}
             onTableDetails={(table) => setDetails({ engine: 'postgres', table })}
@@ -685,6 +688,21 @@ function App() {
         )
       })()}
 
+      {connection && newTableOpen && (
+        <CreateTableDialog
+          schemas={schemas ?? []}
+          defaultSchema={schemas?.some((s) => s.name === 'public') ? 'public' : schemas?.[0]?.name ?? 'public'}
+          onClose={() => setNewTableOpen(false)}
+          onCreated={async (schema, name) => {
+            setNewTableOpen(false)
+            // The sidebar again, with the new table in it, and the table opened.
+            const list = (await DBService.ListTables()) ?? []
+            setSchemas(list)
+            const made = list.find((s) => s.name === schema)?.tables?.find((t) => t.name === name)
+            if (made) openTable(made)
+          }}
+        />
+      )}
       {connection && importOpen && (
         <ImportDialog
           mode="new"

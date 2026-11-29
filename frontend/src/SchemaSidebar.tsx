@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import type { ConnectionInfo, SchemaInfo, TableInfo } from '../bindings/github.com/anujkaushik1/SpyDB/postgres'
-import { ActivityIcon, ChevronIcon, PowerIcon, RefreshIcon, SearchIcon, Spinner, UploadIcon } from './icons'
+import { ActivityIcon, ChevronIcon, PlusIcon, PowerIcon, RefreshIcon, SearchIcon, Spinner, UploadIcon } from './icons'
 import { SidebarResizer, useSidebarWidth } from './resize'
 import { compactCount, Highlight, KindIcon, kindClass, tableTooltip } from './tableMeta'
 import ContextMenu from './ContextMenu'
@@ -15,6 +15,7 @@ type Props = {
   error: string | null
   onRefresh: () => void
   onImportFile: () => void // import a CSV / Excel file as a new table
+  onNewTable: () => void // the New table form: columns, keys, foreign keys, no SQL to write
   activeTable: string | null // qualifiedName of the table in the active tab
   onOpenTable: (table: TableInfo) => void
   onTableDetails?: (table: TableInfo) => void // right-click → Table details…
@@ -106,6 +107,10 @@ export default function SchemaSidebar(props: Props) {
           Tables &amp; views
           {schemas && <span className="sidebar-count">{total}</span>}
         </span>
+        <button type="button" className="sidebar-icon-btn" onClick={props.onNewTable}
+                aria-label="New table" title="New table: columns, keys, foreign keys, without writing the SQL">
+          <PlusIcon />
+        </button>
         <button type="button" className="sidebar-icon-btn sidebar-import-btn" onClick={props.onImportFile}
                 aria-label="Import a file as a new table" title="Import a CSV or Excel file as a new table">
           <UploadIcon />

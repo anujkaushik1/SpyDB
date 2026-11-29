@@ -150,6 +150,13 @@ export default function DataGrid(props: Props) {
     if (n > 0) changePending(next)
     return n
   }
+  // The cells (those that can be edited) to NULL, as unsaved edits: the
+  // right-click menu's Set to NULL, Backspace on the selected cell or range.
+  const setNull = (cells: Cell[]) => {
+    const n = fillRange(cells, () => null)
+    setCopied({ text: n === 0 ? 'These columns can’t be edited' : `${n} cell${n === 1 ? '' : 's'} set to NULL (unsaved)`, error: n === 0 })
+    if (n > 0) setSavedMessage(null)
+  }
   // Pasted text into the range (or down from the selected cell): one value
   // fills every cell; lines and tabs go cell by cell, like a spreadsheet.
   const onPaste = (e: ClipboardEvent<HTMLDivElement>) => {
@@ -813,8 +820,7 @@ export default function DataGrid(props: Props) {
     }
     if ((e.key === 'Backspace' || e.key === 'Delete') && rangeCells().length > 1) {
       e.preventDefault()
-      const n = fillRange(rangeCells(), () => null)
-      setCopied({ text: n === 0 ? 'These columns can’t be edited' : `${n} cell${n === 1 ? '' : 's'} set to NULL (unsaved)`, error: n === 0 })
+      setNull(rangeCells())
       return
     }
     if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && !mod && rows.length > 0) {
@@ -866,7 +872,7 @@ export default function DataGrid(props: Props) {
       startEdit(selected)
     } else if (e.key === 'Backspace' || e.key === 'Delete') {
       e.preventDefault()
-      startEdit(selected, '')
+      if (canEdit) setNull([selected]) // the cell to NULL, unsaved; typing gives it a value instead
     } else if (e.key === 'Escape') {
       setSelected(null)
     } else if (e.key.length === 1 && !e.metaKey && !e.ctrlKey && !e.altKey) {
@@ -1060,6 +1066,8 @@ export default function DataGrid(props: Props) {
           rowCount={menuRows(menu).length}
           noun={[one, many]}
           onCopyValue={menu.cell ? () => { copyCell(menu.cell!); closeMenu() } : undefined}
+          onSetNull={menu.cell && canEdit && !editing && isEditable(menu.cell.col) && shownValue(menu.cell.row, menu.cell.col) !== null
+            ? () => { setNull([menu.cell!]); closeMenu() } : undefined}
           onOpenJson={menu.cell && opensJson(menu.cell) ? () => { closeMenu(); openJson(menu.cell!) } : undefined}
           onViewJson={() => { closeMenu(); setRowJson(menuRows(menu)) }}
           onCopy={(format) => { copyRows(format, menuRows(menu)); closeMenu() }}
@@ -1192,8 +1200,9 @@ type EditorProps = {
 }
 
 // The input inside a cell being edited. Enter saves and moves down, Tab moves
-// sideways, Esc cancels, ⌘S saves everything; NULL sets the cell to NULL, and
-// ✕ (removable) takes the field off the document.
+// sideways, Esc cancels, ⌘S saves everything; ✕ (removable) takes the field
+// off the document. (NULL is set from the cell's right-click menu, or with
+// Backspace on the selected cell: nothing in the editor reads as a value.)
 function CellEditor({ initial, typed, removable, onDone }: EditorProps) {
   const [text, setText] = useState(initial)
   const input = useRef<HTMLInputElement>(null)
@@ -1246,10 +1255,6 @@ function CellEditor({ initial, typed, removable, onDone }: EditorProps) {
         autoCorrect="off"
         autoComplete="off"
       />
-      <button type="button" className="cell-null-btn" title="Set to NULL"
-              onMouseDown={(e) => e.preventDefault()} onClick={() => finish({ value: null })}>
-        NULL
-      </button>
       {removable && (
         <button type="button" className="cell-null-btn" title={`Remove the field from this ${removable}`}
                 onMouseDown={(e) => e.preventDefault()} onClick={() => finish({ value: undefined })}>
