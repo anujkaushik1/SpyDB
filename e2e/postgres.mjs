@@ -190,9 +190,9 @@ const dialogText = () => evaluate(`document.querySelector('.delete-rows')?.inner
 // A click, then Shift-click: a range of 4 (ids 9–12).
 await click(numOf('9')); await clickWith(numOf('12'), SHIFT)
 check('click + Shift-click selects the 4 rows between', (await selectedCount()) === 4, await selectedCount())
-// Right-click on a row outside the selection: only that row is meant.
+// Right-click on a row outside the selection: only that row is meant, and the selection is left alone (rows pick by their numbers only).
 await rightClick(numOf('15'))
-check('right-clicking an unselected row selects just it', (await selectedCount()) === 1 && (await evaluate(`${rowBy('15')}.classList.contains('row-selected')`)), await selectedCount())
+check('right-clicking an unselected row leaves the 4 picked and means just that row', (await selectedCount()) === 4 && await waitFor(`[...document.querySelectorAll('.row-menu button')].some((b) => b.innerText.trim() === 'Delete whole row…')`), [await selectedCount(), await evaluate(`document.querySelector('.row-menu')?.innerText.split('\\n')[0]`)])
 await click(`[...document.querySelectorAll('.row-menu button')].find((b) => b.innerText.trim() === 'Delete whole row…')`)
 check('…and the dialog names only id = 15', await waitFor(`document.querySelector('.delete-rows')?.innerText.includes('Delete the whole row') && document.querySelector('.delete-rows')?.innerText.includes('id = 15')`), await dialogText())
 before = snapshot()
@@ -513,6 +513,23 @@ await setFilter(0, 'n', 'gte', '100'); await apply()
 check('a filter on n: n is the first column shown', await waitFor(`!__t.pane().querySelector('.grid-wrap.loading') && __t.col('n') === 1`), await evaluate(`[...__t.grid().querySelectorAll('thead th')].map((th) => th.querySelector('.grid-col-name')?.innerText)`))
 await click(`[...__t.pane().querySelectorAll('.filter-bar .btn')].find((b) => b.innerText.includes('Clear'))`)
 check('Clear: id first again', await waitFor(`!__t.pane().querySelector('.grid-wrap.loading') && __t.col('id') === 1`), await evaluate(`__t.col('id')`))
+// Rows are picked by their numbers only: ⌘-click or Shift-click on a cell picks cells; a right-click picks nothing, its menu acts on the row under it.
+await click(cellAt(3, 'name'))
+await clickWith(cellAt(5, 'name'), MOD)
+check('⌘-click on a cell: that cell, no row', (await evaluate(`__t.grid().querySelectorAll('tr.row-selected').length`)) === 0 && (await pickedCell()) === (await evaluate(`${cellAt(5, 'name')}.dataset.cell`)), [await evaluate(`__t.grid().querySelectorAll('tr.row-selected').length`), await pickedCell()])
+await clickWith(cellAt(7, 'name'), SHIFT)
+check('Shift-click on a cell: a range of cells, no row', (await evaluate(`__t.grid().querySelectorAll('td.cell-in-range').length`)) === 2 && (await evaluate(`__t.grid().querySelectorAll('tr.row-selected').length`)) === 0, [await evaluate(`__t.grid().querySelectorAll('td.cell-in-range').length`), await evaluate(`__t.grid().querySelectorAll('tr.row-selected').length`)])
+await key('Escape')
+await rightClick(cellAt(9, 'name'))
+check('a right-click on a cell: the menu is for that one row, and no row gets picked', await waitFor(`document.querySelector('.row-menu')`) && (await evaluate(`document.querySelector('.row-menu')?.innerText.includes('Copy 1 row as')`)) && (await evaluate(`__t.grid().querySelectorAll('tr.row-selected').length`)) === 0, [await evaluate(`document.querySelector('.row-menu')?.innerText.split('\\n')[0]`), await evaluate(`__t.grid().querySelectorAll('tr.row-selected').length`)])
+await key('Escape')
+await click(`__t.grid().querySelectorAll('tbody tr')[2].querySelector('td.grid-rownum')`)
+await clickWith(`__t.grid().querySelectorAll('tbody tr')[4].querySelector('td.grid-rownum')`, MOD)
+check('clicks on the numbers pick rows: 2 picked', await evaluate(`__t.grid().querySelectorAll('tr.row-selected').length === 2`), await evaluate(`__t.grid().querySelectorAll('tr.row-selected').length`))
+await rightClick(`__t.grid().querySelectorAll('tbody tr')[4].querySelector('td.grid-rownum')`)
+check('a right-click inside the picked rows: the menu is for both', await waitFor(`document.querySelector('.row-menu')?.innerText.includes('Copy 2 rows as')`), await evaluate(`document.querySelector('.row-menu')?.innerText.split('\\n')[0]`))
+await key('Escape')
+await key('Escape')
 // Dragging over cells picks a range of cells: no text gets selected, no row.
 await p.drag(cellAt(0, 'name'), cellAt(2, 'name'))
 check('a drag over cells picks the cells, not their text, and no row', (await evaluate(`__t.grid().querySelectorAll('td.cell-in-range').length`)) >= 2 && (await evaluate(`window.getSelection().toString()`)) === '' && (await evaluate(`__t.grid().querySelectorAll('tr.row-selected').length`)) === 0 && (await evaluate(`getComputedStyle(${cellAt(0, 'name')}).userSelect`)) === 'none',

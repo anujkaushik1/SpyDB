@@ -195,7 +195,7 @@ export default function DataGrid(props: Props) {
   const [rowSelection, setRowSelection] = useState<Set<number>>(new Set()) // row indexes on this page
   const anchor = useRef<number | null>(null) // where a Shift range starts
   const lead = useRef<number | null>(null) // its moving end, for Shift+↑/↓
-  const [menu, setMenu] = useState<{ x: number; y: number; cell: Cell | null } | null>(null)
+  const [menu, setMenu] = useState<{ x: number; y: number; row: number; cell: Cell | null } | null>(null)
   const [copied, setCopied] = useState<{ text: string; error?: boolean } | null>(null)
   // The find bar (⌘F / Ctrl+F): the text typed, and which match is current.
   const [find, setFind] = useState<{ query: string; at: number } | null>(null)
@@ -585,9 +585,9 @@ export default function DataGrid(props: Props) {
     if (saveAfter) save(next)
   }
 
-  // A click on a row number, or a Shift / ⌘ click anywhere in a row: plain
-  // picks just that row, ⌘ / Ctrl adds or removes it, Shift selects the range
-  // from the row clicked before.
+  // A click on a row number picks rows, and nothing else does: plain picks
+  // just that row, ⌘ / Ctrl adds or removes it, Shift selects the range from
+  // the row clicked before. A click on a cell, with any key held, picks cells.
   const selectRange = (from: number, to: number) => {
     const [start, end] = from < to ? [from, to] : [to, from]
     setRowSelection(new Set(Array.from({ length: end - start + 1 }, (_, k) => start + k)))
@@ -622,27 +622,24 @@ export default function DataGrid(props: Props) {
       setCopied({ text: `Couldn’t copy: ${errorMessage(err)}`, error: true })
     }
   }
-  // Selected rows top to bottom, as shown (unsaved edits included).
-  const copyRows = (format: CopyFormat) => {
-    const indexes = [...rowSelection].sort((a, b) => a - b)
+  const pickedRows = () => [...rowSelection].sort((a, b) => a - b)
+  // Rows top to bottom, as shown (unsaved edits included).
+  const copyRows = (format: CopyFormat, indexes: number[]) => {
     const text = store && format === 'json' ? store.rowsJson(indexes, editOf, true) : formatRows(format, columns, shownRows(indexes))
     copy(text, `Copied ${count(indexes.length)} as ${FORMAT_LABELS[format]}`)
   }
   const copyCell = (cell: Cell) =>
     copy(formatValue(shownValue(cell.row, cell.col), columns[cell.col].category), 'Copied value')
 
-  // Right-click: a row outside the selection becomes the selection, like Beekeeper.
+  // Right-click: the menu acts on the picked rows when the row under the
+  // pointer is one of them, else on that row alone; it picks nothing itself.
   const openMenu = (e: MouseEvent, row: number, col: number | null) => {
     if ((e.target as HTMLElement).closest('input')) return // the cell editor keeps its own menu
     e.preventDefault()
-    if (!rowSelection.has(row)) {
-      setRowSelection(new Set([row]))
-      anchor.current = row
-      lead.current = row
-    }
     if (col !== null) setSelected({ row, col })
-    setMenu({ x: e.clientX, y: e.clientY, cell: col === null ? null : { row, col } })
+    setMenu({ x: e.clientX, y: e.clientY, row, cell: col === null ? null : { row, col } })
   }
+  const menuRows = (m: { row: number }) => (rowSelection.has(m.row) ? pickedRows() : [m.row])
   const openJson = (cell: Cell) => {
     setSelected(cell)
     setJsonCell(cell)
@@ -697,14 +694,13 @@ export default function DataGrid(props: Props) {
     wrap.current?.focus({ preventScroll: true }) // so ⌘C works next
   }
 
-  // Selected rows top to bottom, or why they can't be deleted.
-  const deletable = [...rowSelection].sort((a, b) => a - b)
+  // Why rows can't be deleted now.
   const deleteBlocked = !canEdit ? `Read-only${props.readOnlyReason ? `: ${props.readOnlyReason}` : ''}`
     : changedRows > 0 ? 'Save or discard your changes first'
     : undefined
   // Each row's key, and every value shown from the table (Go checks none
   // changed since), named for the confirmation: "id = 5", or "row 12".
-  const askDelete = () => {
+  const askDelete = (deletable: number[]) => {
     if ((!target && !store) || deleteBlocked) return
     setToDelete({
       target: store ? null : target,
@@ -790,7 +786,7 @@ export default function DataGrid(props: Props) {
       }
       if (rowSelection.size > 0) {
         e.preventDefault()
-        copyRows('text')
+        copyRows('text', pickedRows())
       } else if (selected) {
         e.preventDefault()
         copyCell(selected)
@@ -1016,17 +1012,16 @@ export default function DataGrid(props: Props) {
                         onClick={(e) => {
                           // Clicks inside the cell editor place the cursor; moving focus would end the edit.
                           if (isEditing) return
-                          if (e.shiftKey && selected && rowSelection.size === 0) { // Shift-click: the range from the selected cell to here
+                          if (e.shiftKey && selected) { // Shift-click: the range from the selected cell to here
+                            if (rowSelection.size > 0) setRowSelection(new Set())
                             setRangeTo(selected.row === i && selected.col === j ? null : { row: i, col: j })
                             wrap.current?.focus({ preventScroll: true })
                             return
                           }
-                          if (e.shiftKey || e.metaKey || e.ctrlKey) selectRow(i, e)
-                          else {
-                            setRowSelection(new Set())
-                            anchor.current = i
-                            lead.current = i
-                          }
+                          // Rows are picked by their numbers only: ⌘ or Shift here still picks the cell.
+                          setRowSelection(new Set())
+                          anchor.current = i
+                          lead.current = i
                           if (!dragFrom.current || rangeTo === null || (rangeTo.row === i && rangeTo.col === j && selected?.row === i && selected?.col === j)) setRangeTo(null)
                           if (!rangeTo || !dragFrom.current) setSelected({ row: i, col: j })
                           wrap.current?.focus({ preventScroll: true })
@@ -1062,13 +1057,13 @@ export default function DataGrid(props: Props) {
         <RowMenu
           x={menu.x}
           y={menu.y}
-          rowCount={rowSelection.size}
+          rowCount={menuRows(menu).length}
           noun={[one, many]}
           onCopyValue={menu.cell ? () => { copyCell(menu.cell!); closeMenu() } : undefined}
           onOpenJson={menu.cell && opensJson(menu.cell) ? () => { closeMenu(); openJson(menu.cell!) } : undefined}
-          onViewJson={() => { closeMenu(); setRowJson([...rowSelection].sort((a, b) => a - b)) }}
-          onCopy={(format) => { copyRows(format); closeMenu() }}
-          onDelete={props.canDelete && !deleteBlocked ? () => { closeMenu(); askDelete() } : undefined}
+          onViewJson={() => { closeMenu(); setRowJson(menuRows(menu)) }}
+          onCopy={(format) => { copyRows(format, menuRows(menu)); closeMenu() }}
+          onDelete={props.canDelete && !deleteBlocked ? () => { closeMenu(); askDelete(menuRows(menu)) } : undefined}
           deleteBlocked={props.canDelete ? deleteBlocked : undefined}
           onClose={closeMenu}
         />

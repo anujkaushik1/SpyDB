@@ -55,7 +55,16 @@ export async function open(debugPort, appUrl, { width = 1280, height = 860 } = {
   const shot = async (path) => { const r = await send('Page.captureScreenshot', { format: 'png' }); writeFileSync(path, Buffer.from(r.result.data, 'base64')) }
   await send('Page.enable'); await send('Runtime.enable')
   await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false })
-  await send('Page.navigate', { url: appUrl }); await sleep(1500)
+  await send('Page.navigate', { url: appUrl })
+  // The app's first paint can take a few seconds on a busy runner (a fixed 1.5 s once left
+  // Windows clicking an empty page): wait for its engine rail, up to 30 s, then let it settle.
+  let painted = false
+  for (let i = 0; i < 200 && !painted; i++) {
+    painted = await evaluate(`!!document.querySelector('.rail-engine')`).catch(() => false)
+    if (!painted) await sleep(150)
+  }
+  if (!painted) throw new Error(`the app didn't paint within 30 s at ${appUrl}`)
+  await sleep(300)
   // drag(fromJs, toJs): press on one element, move to another in steps, let go (selecting cells, moving tabs).
   // dx/dy shift the drop point from the destination's centre (a tab's left half, say). Both elements are
   // kept on screen together: scrolling the one would move the other.
