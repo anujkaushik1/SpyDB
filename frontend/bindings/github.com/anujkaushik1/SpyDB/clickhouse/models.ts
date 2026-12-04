@@ -108,13 +108,27 @@ export interface ConnectionLists {
 
 /**
  * EditTarget is the table that edited cells are saved to, and how each row
- * is found again: by its sorting-key columns (Key), which must match one
- * row only.
+ * is found again: by the columns in Key, which must match one row only.
  */
 export interface EditTarget {
     "schema": string;
     "table": string;
     "engine": string;
+
+    /**
+     * the table's id when read: a table dropped and made again under the same name is another table
+     */
+    "uuid": string;
+
+    /**
+     * Kind is "key" when rows are found by the sorting key's columns, or
+     * "row" for a table without one: by every column that can be compared.
+     */
+    "kind": string;
+
+    /**
+     * the names of the values in each row's key
+     */
     "key": string[] | null;
 
     /**

@@ -53,7 +53,9 @@ jobs:
         run: |
           docker run -d --name pg -p 5432:5432 -e POSTGRES_HOST_AUTH_METHOD=trust postgres:16
           docker run -d --name ddb -p 8000:8000 amazon/dynamodb-local:latest -jar DynamoDBLocal.jar -inMemory -sharedDb # one database for every access key, as on the other runners
-          docker run -d --name ch -p 8123:8123 --ulimit nofile=262144:262144 clickhouse/clickhouse-server:25.3
+          # SKIP_USER_SETUP keeps the image's own users.xml: the default user, no password, from any address
+          # (the app and the tests reach the container from Docker's bridge, not from localhost).
+          docker run -d --name ch -p 8123:8123 --ulimit nofile=262144:262144 -e CLICKHOUSE_SKIP_USER_SETUP=1 clickhouse/clickhouse-server:25.3
           echo "E2E_PG_USER=postgres" >> "$GITHUB_ENV"
 
       - name: "Mac: ClickHouse (its own download for Macs)"

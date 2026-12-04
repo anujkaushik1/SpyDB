@@ -358,6 +358,9 @@ func TestTableDataTypes(t *testing.T) {
 		"fs": "abc", "ip": "1.2.3.4", "with space": "sp", "j": `{"k":"1"}`,
 	}
 	for name, want := range wantValues {
+		if name == "j" && text(row[name]) == `{"k":1}` {
+			continue // newer ClickHouse prints the JSON number as a number, 25.3 as a string
+		}
 		if row[name] == nil || *row[name] != want {
 			t.Errorf("%s: got %v, want %q", name, text(row[name]), want)
 		}
@@ -569,13 +572,14 @@ func TestSaveRows(t *testing.T) {
 	// A JSON column can't be updated in place (ClickHouse's rule), but its
 	// shown value still guards a save of the row, checked in Go since
 	// ClickHouse can't compare JSON.
-	if _, err := s.SaveRows(ctx, target, []RowEdit{{Key: key("1"), Old: map[string]*string{"j": str(`{"k":"1"}`)}, Values: map[string]*string{"j": str(`{}`)}}}); err == nil || !strings.Contains(err.Error(), "j can't be changed: ClickHouse can't update a JSON column in place") {
+	jNow := scalar(t, s, "SELECT j FROM t_save WHERE id = 1") // {"k":"1"} on 25.3, {"k":1} on newer ClickHouse
+	if _, err := s.SaveRows(ctx, target, []RowEdit{{Key: key("1"), Old: map[string]*string{"j": str(jNow)}, Values: map[string]*string{"j": str(`{}`)}}}); err == nil || !strings.Contains(err.Error(), "j can't be changed: ClickHouse can't update a JSON column in place") {
 		t.Errorf("json: %v", err)
 	}
-	if _, err := s.SaveRows(ctx, target, []RowEdit{{Key: key("1"), Old: map[string]*string{"j": str(`{"k":"2"}`)}, Values: map[string]*string{"s": str("x")}}}); err == nil || !strings.Contains(err.Error(), `changed since you loaded it: j is now '{"k":"1"}'`) {
+	if _, err := s.SaveRows(ctx, target, []RowEdit{{Key: key("1"), Old: map[string]*string{"j": str(`{"k":"2"}`)}, Values: map[string]*string{"s": str("x")}}}); err == nil || !strings.Contains(err.Error(), "changed since you loaded it: j is now '"+jNow+"'") {
 		t.Errorf("json old mismatch: %v", err)
 	}
-	if _, err := s.SaveRows(ctx, target, []RowEdit{{Key: key("1"), Old: map[string]*string{"j": str(`{"k":"1"}`)}, Values: map[string]*string{"s": str("one")}}}); err != nil {
+	if _, err := s.SaveRows(ctx, target, []RowEdit{{Key: key("1"), Old: map[string]*string{"j": str(jNow)}, Values: map[string]*string{"s": str("one")}}}); err != nil {
 		t.Errorf("json old matches: %v", err)
 	}
 
@@ -628,7 +632,8 @@ func TestSaveRows(t *testing.T) {
 		{Key: key("1"), Old: map[string]*string{"s": str("one")}, Values: map[string]*string{"s": str("one saved")}},
 		{Key: key("2"), Old: map[string]*string{"f": str("7.5")}, Values: map[string]*string{"f": str("not a number")}},
 	})
-	if err == nil || !strings.HasPrefix(err.Error(), "Saved 1 of 2 rows, then the next failed: Cannot parse") || !strings.Contains(err.Error(), "ClickHouse has no transactions, so the 1 stay saved") {
+	// ClickHouse's own words for the bad value differ between versions ("Cannot parse…", "Cannot read floating point value…").
+	if err == nil || !strings.HasPrefix(err.Error(), "Saved 1 of 2 rows, then the next failed: Cannot ") || !strings.Contains(err.Error(), "ClickHouse has no transactions, so the 1 stay saved") {
 		t.Errorf("part way: %v", err)
 	}
 	if scalar(t, s, "SELECT s FROM t_save WHERE id = 1") != "one saved" || scalar(t, s, "SELECT f FROM t_save WHERE id = 2") != "7.5" {
