@@ -129,11 +129,28 @@ export default function ClickHouseConnectionForm({ connection, onConnectionChang
     if (cfg) connectWith(cfg)
   }
 
+  // A connection that works is kept in the sidebar by itself: the saved one
+  // being edited is updated (name and all, as typed), a new one is saved under
+  // the name typed or the suggested one; the same target twice is one entry
+  // (Go's SaveConnection). A failed save never fails the connect.
+  const keep = async (cfg: Config) => {
+    try {
+      const stored = await ClickHouse.SaveConnection({ id: savedId ?? '', name: name.trim(), config: cfg, lastUsed: 0 })
+      setSavedId(stored.id)
+      setName(stored.name)
+      onSaved(stored)
+    } catch {
+      // the connection is open all the same; Save shows what went wrong if tried by hand
+    }
+  }
+
   const connectWith = async (cfg: Config) => {
     setBusy('connecting')
     setNotice(null)
     try {
-      onConnectionChange(await ClickHouse.Connect(cfg))
+      const info = await ClickHouse.Connect(cfg)
+      await keep(cfg)
+      onConnectionChange(info)
     } catch (err) {
       setNotice({ tone: 'error', title: 'Couldn’t connect', message: errorMessage(err), detail: errorDetail(err) })
     } finally {

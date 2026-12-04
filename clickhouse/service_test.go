@@ -986,26 +986,45 @@ func TestSavedConnections(t *testing.T) {
 		t.Fatalf("empty: %+v %v", lists, err)
 	}
 	cfg := Config{Host: "h", Port: 8443, User: "u", Password: "p", Database: "d", Secure: true}
-	if _, err := s.SaveConnection(SavedConnection{Name: "  ", Config: cfg}); err == nil || !strings.Contains(err.Error(), "name") {
-		t.Errorf("no name: %v", err)
-	}
 	if _, err := s.SaveConnection(SavedConnection{Name: "x", Config: Config{Host: "", Port: 1}}); err == nil {
 		t.Error("an invalid config should not save")
 	}
+	// No name (a connect that worked): named after the database and host.
+	auto, err := s.SaveConnection(SavedConnection{Name: "  ", Config: cfg})
+	if err != nil || auto.ID == "" || auto.Name != "d @ h" {
+		t.Fatalf("no name: %+v %v", auto, err)
+	}
+	if named, _ := s.SaveConnection(SavedConnection{Config: Config{Host: "h2", Port: 1, User: "u2"}}); named.Name != "u2 @ h2" {
+		t.Errorf("no database: named after the user: %+v", named)
+	}
+	// The same target again without an id: the same entry, its name kept, its password updated; not a second one.
+	cfg.Password = "p2"
+	again, err := s.SaveConnection(SavedConnection{Config: cfg})
+	if err != nil || again.ID != auto.ID || again.Name != "d @ h" || again.Config.Password != "p2" {
+		t.Errorf("same target: %+v %v", again, err)
+	}
+	// With a name: renamed.
 	saved, err := s.SaveConnection(SavedConnection{Name: " Prod ", Config: cfg})
-	if err != nil || saved.ID == "" || saved.Name != "Prod" || !saved.Config.Secure {
+	if err != nil || saved.ID != auto.ID || saved.Name != "Prod" || !saved.Config.Secure {
 		t.Fatalf("save: %+v %v", saved, err)
 	}
 	saved.Name = "Prod 2"
 	if again, err := s.SaveConnection(saved); err != nil || again.ID != saved.ID || again.Name != "Prod 2" {
 		t.Errorf("update: %+v %v", again, err)
 	}
+	// By id with no name: the name stays.
+	if again, err := s.SaveConnection(SavedConnection{ID: saved.ID, Config: cfg}); err != nil || again.Name != "Prod 2" {
+		t.Errorf("update without a name: %+v %v", again, err)
+	}
 	if _, err := s.SaveConnection(SavedConnection{ID: "nope", Name: "x", Config: cfg}); err == nil {
 		t.Error("updating a missing id should fail")
 	}
 	lists, _ = s.SavedConnections()
-	if len(lists.Saved) != 1 || lists.Saved[0].Name != "Prod 2" || lists.Saved[0].Config.Password != "p" {
+	if len(lists.Saved) != 2 || lists.Saved[0].Name != "Prod 2" || lists.Saved[0].Config.Password != "p2" || lists.Saved[1].Name != "u2 @ h2" {
 		t.Errorf("saved: %+v", lists.Saved)
+	}
+	if err := s.DeleteConnection(lists.Saved[1].ID); err != nil {
+		t.Fatal(err)
 	}
 	s.recordRecent(cfg)
 	lists, _ = s.SavedConnections()
@@ -1017,5 +1036,8 @@ func TestSavedConnections(t *testing.T) {
 	}
 	if lists, _ = s.SavedConnections(); len(lists.Saved) != 0 || len(lists.Recent) != 1 {
 		t.Errorf("after delete: %+v", lists)
+	}
+	if defaultName(Config{}) != "clickhouse @ localhost" {
+		t.Errorf("defaultName of nothing: %s", defaultName(Config{}))
 	}
 }

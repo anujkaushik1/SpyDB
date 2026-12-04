@@ -634,5 +634,16 @@ check('a table that exists: Postgres says so, nothing closes', await waitFor(`do
 await key('Escape')
 await waitFor(`!document.querySelector('.create-table')`)
 
+// ===== Columns stay as wide as their content; a connect keeps the connection in the sidebar by itself =====
+await openTable('spydb_ui_pair')
+check('three short columns stay short: the last ends well before the pane’s edge, the rest is filler', await evaluate(`(() => { const g = __t.grid(); const w = g.getBoundingClientRect(); const ths = [...g.querySelectorAll('thead th[data-col]')]; const last = ths[ths.length - 1].getBoundingClientRect(); return ths.length === 3 && last.width < 220 && last.right < w.right - 300 && !!g.querySelector('th.grid-filler') })()`),
+  await evaluate(`[...__t.grid().querySelectorAll('thead th[data-col]')].map((th) => Math.round(th.getBoundingClientRect().width))`))
+await click(`document.querySelector('.sidebar-footer [aria-label="Disconnect"]')`)
+const pgGroup = `[...document.querySelectorAll('.conn-group')].find((g) => g.getAttribute('aria-label') === 'PostgreSQL connections')`
+check('disconnected: the connection made at the start was kept, named after its database and host', await waitFor(`${pgGroup}?.innerText.includes('${pg.db} @ localhost')`), await evaluate(`${pgGroup}?.innerText`))
+await evaluate(`[...${pgGroup}.querySelectorAll('.conn-item')].find((e) => e.innerText.includes('${pg.db} @ localhost')).querySelector('.conn-delete').click()`)
+await click(`[...${pgGroup}.querySelectorAll('.link-btn')].find((b) => b.innerText === 'Delete')`)
+check('deleted: gone from the sidebar', await waitFor(`!${pgGroup}.innerText.includes('${pg.db} @ localhost')`), null)
+
 check('no page errors', p.errors.length === 0, p.errors)
 }

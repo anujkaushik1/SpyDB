@@ -34,11 +34,11 @@ SpyDB checks for a newer release each time it opens and offers to install it. To
 
 ## Features
 
-- **Connect** from a form or a pasted `postgres://` URL. Test first, and save connections by name. Errors are in plain language ("Nothing is accepting connections on localhost:5433").
+- **Connect** from a form or a pasted `postgres://` URL. Test first. A connection that works is kept in the sidebar by itself (name it if you like); the same server, login and database is one entry. Errors are in plain language ("Nothing is accepting connections on localhost:5433").
 - **Switch** databases or saved connections from the top of the sidebar. Each connection keeps its own tabs.
 - **New table** from the sidebar's + button: columns with types, NOT NULL, defaults, the key, uniques, checks and identities; foreign keys to other tables with on delete / on update; uniques over several columns; row checks; a comment. The SQL shows as you go, and Create table runs it in one transaction.
 - **Browse** every schema's tables and views with approximate row counts. Filter by name, or press ⌘P / Ctrl+P to jump to any table.
-- **Table tabs:** 100 rows per page, sort by any column, filters (equals, contains, >, is null and 6 more), jump to a page, or write SQL right on the table with `</>`.
+- **Table tabs:** 100 rows per page, sort by any column, filters (equals, contains, >, is null and 6 more), jump to a page, or write SQL right on the table with `</>`. Columns are as wide as their values (up to a point: drag or double-click an edge for more), never spread across the pane.
 - **Query tabs** (⌘T / Ctrl+T):
   - Run everything, the selection, or the statement at the cursor (⌘⇧↵).
   - Several statements can run at once, each with its own result.
@@ -66,7 +66,7 @@ SpyDB checks for a newer release each time it opens and offers to install it. To
 
 ### ClickHouse
 
-- **Connect** over ClickHouse's HTTP interface (port 8123, or 8443 with Secure for HTTPS and ClickHouse Cloud). Test first, save connections by name, and switch between databases on the server from the top of the sidebar.
+- **Connect** over ClickHouse's HTTP interface (port 8123, or 8443 with Secure for HTTPS and ClickHouse Cloud). Test first; a connection that works is kept in the sidebar by itself. Switch between databases on the server from the top of the sidebar.
 - **Browse** every database's tables, views, materialized views and dictionaries with their engines and row counts; Table details shows the engine, the sorting, primary and partition keys, each column's default and comment, and the full `SHOW CREATE TABLE`.
 - **Table tabs** work as Postgres's: 100 rows a page, sort, the same filters (each value is read as the column's own type, strictly: `200` won't go into an `Int8`), rows loading on as you scroll, find, copy, export to CSV or Excel.
 - **Edit in place:** cells save as `ALTER TABLE … UPDATE` mutations and deletes as lightweight `DELETE FROM`, each waited for. A row is found again by its sorting key, or by every one of its values when the table has none (`ORDER BY tuple()`, Memory); it must still hold what you saw and be the only row with that key, or nothing happens. Key columns, MATERIALIZED, ALIAS and JSON columns can't be changed (ClickHouse can't update them); views, Log tables and the like are read-only, with the reason shown.

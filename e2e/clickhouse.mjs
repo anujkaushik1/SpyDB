@@ -283,6 +283,9 @@ before = await snapshot('spydb_ui_test')
 
 // ----- A two-column key, a Memory table matched by whole rows, a view -----
 await openTable('spydb_ui_pair')
+check('three short columns stay short: the last ends well before the pane’s edge, the rest is filler', await evaluate(`(() => { const g = __t.grid(); const w = g.getBoundingClientRect(); const ths = [...g.querySelectorAll('thead th[data-col]')]; const last = ths[ths.length - 1].getBoundingClientRect(); return ths.length === 3 && last.width < 220 && last.right < w.right - 300 && !!g.querySelector('th.grid-filler') })()`),
+  await evaluate(`[...__t.grid().querySelectorAll('thead th[data-col]')].map((th) => Math.round(th.getBoundingClientRect().width))`))
+await shot(`${shots}/c4-pair.png`)
 const pairs = () => ch(`SELECT arrayStringConcat(groupArray(concat(toString(a), toString(b), ':', note)), ',') FROM (SELECT * FROM spydb_ui_pair ORDER BY a, b)`)
 const pairRow = (a, b) => `[...__t.grid().querySelectorAll('tbody tr')].find((tr) => tr.querySelector('td[data-col="0"]').innerText === '${a}' && tr.querySelector('td[data-col="1"]').innerText === '${b}')`
 await rightClick(`${pairRow(1, 2)}.querySelector('td.grid-rownum')`)
@@ -353,6 +356,9 @@ const runSql = async (sql) => { await click(`__t.pane().querySelector('.cm-conte
 await runSql('SELECT * FROM spydb_ui_test ORDER BY id')
 const left = Number(await ch('SELECT count() FROM spydb_ui_test'))
 check(`results: the ${left} rows left, read-only`, await waitFor(`__t.grid()?.querySelectorAll('tbody tr').length === ${left}`) && (await evaluate(`__t.pane().innerText`)).includes('read-only: query results'), await evaluate(`__t.grid()?.querySelectorAll('tbody tr').length`))
+await runSql(`SELECT 1 AS a, 'bb' AS b`)
+check('query results with two short columns: both short, the rest is filler', await waitFor(`(() => { const g = __t.grid(); if (!g || g.querySelectorAll('tbody tr').length !== 1) return false; const w = g.getBoundingClientRect(); const ths = [...g.querySelectorAll('thead th[data-col]')]; const last = ths[ths.length - 1].getBoundingClientRect(); return ths.length === 2 && last.width < 160 && last.right < w.right - 300 })()`),
+  await evaluate(`[...(__t.grid()?.querySelectorAll('thead th[data-col]') ?? [])].map((th) => Math.round(th.getBoundingClientRect().width))`))
 await runSql(`SET max_threads = 1; SELECT getSetting('max_threads') AS mt`)
 check('two statements in one run: SET then SELECT, the setting seen by the next', await waitFor(`__t.pane().innerText.includes('2 statements') && __t.pane().innerText.includes('✓ SET') && [...__t.pane().querySelectorAll('.sql-results-stack td[data-col="0"]')].some((td) => td.innerText === '1')`), await evaluate(`__t.pane().innerText.slice(0, 300)`))
 await runSql(`CREATE TABLE spydb_ui_made (id UInt8) ENGINE = Memory; INSERT INTO spydb_ui_made VALUES (1), (2), (3)`)
@@ -411,9 +417,30 @@ await dblclick(`[...${chGroup}.querySelectorAll('.conn-item')].find((e) => e.inn
 check('double-clicking the saved connection connects again, with its tabs back', await waitFor(`${treeItem('spydb_ui_test')} && document.querySelectorAll('.tabbar .tab').length === ${tabCount}`, 15000), await evaluate(`document.querySelectorAll('.tabbar .tab').length`))
 await click(`document.querySelector('.sidebar-footer [aria-label="Disconnect"]')`)
 await waitFor(`${chGroup}?.innerText.includes('E2E CH')`)
-await evaluate(`[...${chGroup}.querySelectorAll('.conn-item')].find((e) => e.innerText.includes('E2E CH')).querySelector('.conn-delete').click()`)
-await click(`[...${chGroup}.querySelectorAll('.link-btn')].find((b) => b.innerText === 'Delete')`)
-check('deleted: the saved connection is gone from the sidebar', await waitFor(`!${chGroup}.innerText.includes('E2E CH')`), null)
+// The saved connection, edited and connected: the change is kept without Save changes.
+await click(`[...${chGroup}.querySelectorAll('.conn-item')].find((e) => e.innerText.includes('E2E CH'))`)
+await waitFor(`[...document.querySelectorAll('input')].find((i) => i.closest('label, .field')?.innerText.trim().startsWith('Database'))?.value === 'spydb_ui'`)
+await setField('Database', 'default')
+await click(button('Connect'))
+check('connected to default after editing the saved connection', await waitFor(`document.querySelector('.sidebar-footer-db')?.innerText.includes('default')`, 15000), await evaluate(`document.querySelector('.sidebar-footer')?.innerText`))
+await click(`document.querySelector('.sidebar-footer [aria-label="Disconnect"]')`)
+check('…and the saved connection now says default, with no Save changes clicked', await waitFor(`[...${chGroup}.querySelectorAll('.conn-item')].find((e) => e.innerText.includes('E2E CH'))?.innerText.includes('/default')`), await evaluate(`${chGroup}?.innerText`))
+check('…still one ClickHouse connection saved', (await evaluate(`${chGroup}.querySelectorAll('.conn-item').length`)) === 1, await evaluate(`${chGroup}?.innerText`))
+// A new connection, connected without a name or a Save: kept under a name of its own.
+await click(`document.querySelector('.new-connection-btn')`)
+await waitFor(`[...document.querySelectorAll('input')].find((i) => i.closest('label, .field')?.innerText.trim().startsWith('Database'))?.value === ''`)
+await setField('Host', chUrl.hostname); await setField('Port', chUrl.port || '8123'); await setField('Database', 'spydb_ui')
+await click(button('Connect'))
+check('a new connection connects', await waitFor(`${treeItem('spydb_ui_test')}`, 15000), null)
+await click(`document.querySelector('.sidebar-footer [aria-label="Disconnect"]')`)
+check('…and is kept, named after its database and host', await waitFor(`${chGroup}?.innerText.includes('spydb_ui @ ${chUrl.hostname}')`), await evaluate(`${chGroup}?.innerText`))
+check('connecting to it again doesn’t double it', (await evaluate(`${chGroup}.querySelectorAll('.conn-item').length`)) === 2, await evaluate(`${chGroup}?.innerText`))
+for (const name of ['E2E CH', 'spydb_ui @ ' + chUrl.hostname]) {
+  await evaluate(`[...${chGroup}.querySelectorAll('.conn-item')].find((e) => e.innerText.includes(${JSON.stringify(name)})).querySelector('.conn-delete').click()`)
+  await click(`[...${chGroup}.querySelectorAll('.link-btn')].find((b) => b.innerText === 'Delete')`)
+  await waitFor(`!${chGroup}.innerText.includes(${JSON.stringify(name)})`)
+}
+check('deleted: both saved connections are gone from the sidebar', await waitFor(`${chGroup}.querySelectorAll('.conn-item').length === 0`), await evaluate(`${chGroup}?.innerText`))
 await shot(`${shots}/c3-connect.png`)
 
 check('no page errors', p.errors.length === 0, p.errors)

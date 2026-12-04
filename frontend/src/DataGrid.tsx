@@ -31,7 +31,9 @@ export type Sort = { column: string; desc: boolean } | null
 type Cell = { row: number; col: number }
 
 const MIN_COLUMN = 56 // px
-const MAX_FIT = 2400 // double-click fits a column to its values, up to this (wider than the 400px cells start at in style.css)
+const DEFAULT_MAX = 400 // a column starts no wider than this, however long its values (they end in …; drag or double-click its edge for more)
+const MAX_FIT = 2400 // double-click fits a column to its values, up to this
+const FIT_ROWS = 200 // rows measured for a column's starting width
 
 // A cell: text (Postgres's text output, or a document's field as text), null
 // for NULL, or undefined for a field a document (a DynamoDB item, a
@@ -243,11 +245,13 @@ export default function DataGrid(props: Props) {
   const wrap = props.wrapRef ?? ownRef
   const table = useRef<HTMLTableElement>(null)
 
-  // Column widths in px ([row numbers, ...columns]) once one is resized; until
-  // then the browser sizes columns to their content. They belong to these
-  // column names, so another page keeps them and a different result starts fresh.
+  // Column widths in px ([row numbers, ...columns]). They start at the
+  // width of their content (autoWidths), so three short columns stay short
+  // instead of spreading across the pane, and belong to these column names:
+  // another page keeps them, a different result starts fresh. Once one is
+  // resized by hand (auto false) they are the user's.
   const columnKey = columns.map((c) => c.name).join('\n')
-  const [sizing, setSizing] = useState<{ key: string; widths: number[] } | null>(null)
+  const [sizing, setSizing] = useState<{ key: string; widths: number[]; auto: boolean } | null>(null)
   const [resizing, setResizing] = useState<number | null>(null) // column being dragged
   const widths = sizing?.key === columnKey ? sizing.widths : null
   // Pinned columns (by name, in the order pinned) stay in view, first after
@@ -265,7 +269,7 @@ export default function DataGrid(props: Props) {
   const togglePin = (col: number) => {
     const name = columns[col].name
     // Pinned columns need known widths, for where each one sticks.
-    if (!widths) setSizing({ key: columnKey, widths: currentWidths().map(Math.round) })
+    if (!widths) setSizing({ key: columnKey, widths: currentWidths().map(Math.round), auto: false })
     setPins({ key: columnKey, names: pinnedNames.includes(name) ? pinnedNames.filter((n) => n !== name) : [...pinnedNames, name] })
   }
   // Where a pinned column sticks: after the row numbers and the pinned ones before it.
@@ -287,8 +291,38 @@ export default function DataGrid(props: Props) {
   const setWidth = (base: number[], col: number, width: number) => {
     const next = base.slice()
     next[col + 1] = Math.round(width)
-    setSizing({ key: columnKey, widths: next })
+    setSizing({ key: columnKey, widths: next, auto: false })
   }
+
+  // Each column's starting width: its header, and its values on the rows
+  // shown (the first FIT_ROWS), up to DEFAULT_MAX. A column only grows from
+  // what it had (previous), so rows loading on don't make the others jump.
+  const autoWidths = (previous: number[] | null): number[] => {
+    const t = table.current
+    if (!t) return previous ?? []
+    const rows = [...t.tBodies[0]?.rows ?? []].slice(0, FIT_ROWS)
+    const first = t.tHead?.rows[0]?.cells[0]
+    const rownum = Math.max(previous?.[0] ?? 0, first ? Math.round(first.getBoundingClientRect().width) : MIN_COLUMN,
+      ...rows.slice(-1).map((r) => contentWidth(r.cells[0])))
+    return [rownum, ...columns.map((_, j) => {
+      let fit = MIN_COLUMN
+      const th = t.tHead?.querySelector<HTMLTableCellElement>(`th[data-col="${j}"]`)
+      if (th) fit = Math.max(fit, contentWidth(th))
+      for (const r of rows) {
+        const cell = r.querySelector<HTMLTableCellElement>(`td[data-col="${j}"]`)
+        if (cell) fit = Math.max(fit, contentWidth(cell))
+      }
+      return Math.max(previous?.[j + 1] ?? 0, Math.min(Math.round(fit), DEFAULT_MAX))
+    })]
+  }
+  // Before the first paint of a set of columns, and again when the rows
+  // change while no column was resized by hand.
+  useLayoutEffect(() => {
+    if (columns.length === 0 || (sizing?.key === columnKey && !sizing.auto)) return
+    const previous = sizing?.key === columnKey ? sizing.widths : null
+    const fitted = autoWidths(previous)
+    if (!previous || fitted.some((w, i) => w !== previous[i])) setSizing({ key: columnKey, widths: fitted, auto: true })
+  }, [columnKey, rows])
 
   const startResize = (e: PointerEvent<HTMLSpanElement>, col: number) => {
     const base = currentWidths()
