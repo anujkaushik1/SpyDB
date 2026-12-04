@@ -9,6 +9,7 @@ type Props = {
   subtitle?: string
   facts: Fact[]
   sections: DetailsSection[]
+  extra?: ReactNode // after the sections, e.g. a CREATE statement
   loading?: boolean
   error?: string | null
   onClose: () => void
@@ -17,7 +18,7 @@ type Props = {
 // "Table details": the facts the database keeps about a table (its key,
 // how many rows, how big…), then its columns or fields, indexes and keys as
 // small tables. The same dialog for every database; each fills it in.
-export default function TableDetailsDialog({ title, subtitle, facts, sections, loading, error, onClose }: Props) {
+export default function TableDetailsDialog({ title, subtitle, facts, sections, extra, loading, error, onClose }: Props) {
   return (
     <div className="palette-backdrop centered" onMouseDown={onClose}>
       <div className="details-dialog" role="dialog" aria-label={`${title} details`} onMouseDown={(e) => e.stopPropagation()}
@@ -53,6 +54,7 @@ export default function TableDetailsDialog({ title, subtitle, facts, sections, l
               )}
             </section>
           ))}
+          {extra}
         </div>
       </div>
     </div>

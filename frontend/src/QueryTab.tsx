@@ -5,8 +5,10 @@ import SaveQueryDialog from './SaveQueryDialog'
 import SqlEditor from './SqlEditor'
 import { modKey } from './platform'
 import { suggestName } from './savedQueries'
+import type { SqlApi } from './sqlApi'
 
 type Props = {
+  api: SqlApi // the engine the SQL runs on (Postgres or ClickHouse)
   tabId: string
   title: string // the tab's title; the Save dialog falls back to it for a name
   initialSql: string // '' for a new tab, the saved SQL when opened from Saved queries
@@ -35,7 +37,7 @@ const SHORTCUTS: [string, string[]][] = [
 // a divider between them to drag. Results that come straight from one table
 // (with its primary key) can be edited in place. Save keeps the SQL as a
 // saved query: the first time it asks for a name.
-export default function QueryTab({ tabId, title, initialSql, linked, database, active, onSchemaChange, onDirtyChange, onSaveQuery, onSqlChange }: Props) {
+export default function QueryTab({ api, tabId, title, initialSql, linked, database, active, onSchemaChange, onDirtyChange, onSaveQuery, onSqlChange }: Props) {
   const [dialogSql, setDialogSql] = useState<string | null>(null) // asking for a name
   const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved'>('idle')
   const [saveError, setSaveError] = useState<string | null>(null)
@@ -65,6 +67,7 @@ export default function QueryTab({ tabId, title, initialSql, linked, database, a
   return (
     <>
       <SqlEditor
+        api={api}
         tabId={tabId}
         initialSql={initialSql}
         active={active}

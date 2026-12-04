@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { DBService, type TableFilter, type TableInfo, type TablePage } from '../bindings/github.com/anujkaushik1/SpyDB/postgres'
+import type { TableFilter, TableInfo } from '../bindings/github.com/anujkaushik1/SpyDB/postgres'
 import Banner, { errorDetail, errorMessage, isCancelled } from './Banner'
 import DataGrid, { type GridColumn, type GridForeignKey, type Sort } from './DataGrid'
 import ExportMenu, { type ExportChoice } from './ExportMenu'
@@ -8,6 +8,7 @@ import SqlEditor from './SqlEditor'
 import FieldPicker from './FieldPicker'
 import { ChevronIcon, ChevronLeftIcon, CodeIcon, PlusIcon, RefreshIcon, SearchIcon, Spinner, UploadIcon, XIcon } from './icons'
 import { shortcut } from './platform'
+import type { SqlApi, TablePageLike } from './sqlApi'
 
 const PAGE_SIZE = 100
 
@@ -38,6 +39,7 @@ export type FilterPreset = { filters: TableFilter[]; seq: number }
 export type FollowTarget = { schema: string; table: string; qualifiedName: string; filters: TableFilter[] }
 
 type Props = {
+  api: SqlApi // the engine the table is on (Postgres or ClickHouse)
   table: TableInfo
   tabId: string
   preset?: FilterPreset
@@ -49,9 +51,9 @@ type Props = {
 }
 
 // One table or view: rows a page at a time with sorting and filters
-// (DBService.TableData). Clicking </> swaps the filter bar for a SQL editor;
+// (api.TableData). Clicking </> swaps the filter bar for a SQL editor;
 // the rows stay below until a query returns rows of its own.
-export default function TableTab({ table, tabId, preset, onSchemaChange, onDirtyChange, onFollow, onFiltersChange, refreshSignal }: Props) {
+export default function TableTab({ api, table, tabId, preset, onSchemaChange, onDirtyChange, onFollow, onFiltersChange, refreshSignal }: Props) {
   const [sqlMode, setSqlMode] = useState(false)
   // Unsaved edits in the table's rows and in query results, shown as a dot on the tab.
   const [rowsDirty, setRowsDirty] = useState(false)
@@ -69,6 +71,7 @@ export default function TableTab({ table, tabId, preset, onSchemaChange, onDirty
 
   return (
     <SqlEditor
+      api={api}
       tabId={tabId}
       initialSql={`SELECT * FROM ${table.qualifiedName};`}
       active={sqlMode}
@@ -79,6 +82,7 @@ export default function TableTab({ table, tabId, preset, onSchemaChange, onDirty
     >
       {(sql) => (
         <TableView
+          api={api}
           table={table}
           preset={preset}
           onFollow={onFollow}
@@ -98,6 +102,7 @@ export default function TableTab({ table, tabId, preset, onSchemaChange, onDirty
 }
 
 type TableViewProps = {
+  api: SqlApi
   table: TableInfo
   preset?: FilterPreset
   onFollow: (target: FollowTarget) => void
@@ -112,7 +117,7 @@ type TableViewProps = {
   onDirtyChange: (dirty: boolean) => void
 }
 
-function TableView({ table, preset, onFollow, onFiltersChange, onImported, toggle, reloadSignal, top, notice, results, showResults, onDirtyChange }: TableViewProps) {
+function TableView({ api, table, preset, onFollow, onFiltersChange, onImported, toggle, reloadSignal, top, notice, results, showResults, onDirtyChange }: TableViewProps) {
   const [importOpen, setImportOpen] = useState(false)
   const [page, setPage] = useState(0)
   const [sort, setSort] = useState<Sort>(null)
@@ -124,8 +129,8 @@ function TableView({ table, preset, onFollow, onFiltersChange, onImported, toggl
   useEffect(() => onFiltersChange?.(applied), [applied])
   const [foreignKeys, setForeignKeys] = useState<GridForeignKey[]>([])
   const [reloadToken, setReloadToken] = useState(0)
-  const [data, setData] = useState<TablePage | null>(null)
-  const [extra, setExtra] = useState<TablePage[]>([]) // the pages after it, loaded on as you scrolled
+  const [data, setData] = useState<TablePageLike | null>(null)
+  const [extra, setExtra] = useState<TablePageLike[]>([]) // the pages after it, loaded on as you scrolled
   const [loading, setLoading] = useState(true)
   const [loadingMore, setLoadingMore] = useState(false)
   const [cancelled, setCancelled] = useState(false)
@@ -145,10 +150,12 @@ function TableView({ table, preset, onFollow, onFiltersChange, onImported, toggl
   }, [preset])
 
   // The table's foreign keys, once (and again after SQL ran here, which may
-  // have changed them), not per page. Without them the grid just has no links.
+  // have changed them), not per page. Without them the grid just has no
+  // links; an engine without foreign keys (ClickHouse) never has any.
   useEffect(() => {
+    if (!api.ForeignKeys) return
     let current = true
-    const call = DBService.ForeignKeys(table.schema, table.name)
+    const call = api.ForeignKeys(table.schema, table.name)
     call
       .then((keys) => {
         if (current) setForeignKeys((keys ?? []).map((k) => ({ ...k, columns: k.columns ?? [], refColumns: k.refColumns ?? [] })))
@@ -162,7 +169,7 @@ function TableView({ table, preset, onFollow, onFiltersChange, onImported, toggl
     }
   }, [table.schema, table.name, reloadSignal])
 
-  const query = (k: number) => DBService.TableData({
+  const query = (k: number) => api.TableData({
     schema: table.schema,
     table: table.name,
     page: page + k,
@@ -267,10 +274,12 @@ function TableView({ table, preset, onFollow, onFiltersChange, onImported, toggl
   }
 
   // Cells save by primary key, or for a table without one by row address
-  // (data.target, data.keys); views and the like are read-only.
+  // (data.target, data.keys); views and the like are read-only. A column
+  // the engine says can't be changed (ClickHouse's key columns, and the
+  // ones it computes) gets no source, so the grid leaves it alone.
   const target = data?.target ?? null
   const readOnlyReason = data && !target ? data.readOnly : null
-  const gridColumns: GridColumn[] = columns.map((c) => ({ ...c, source: c.name }))
+  const gridColumns: GridColumn[] = columns.map((c) => ({ ...c, source: c.editable === false ? '' : c.name }))
 
   // Export: every page, in the order shown. Full table ignores the filters.
   const exportOrder = { schema: table.schema, table: table.name, sortBy: sort?.column ?? '', sortDesc: sort?.desc ?? false }
@@ -279,13 +288,13 @@ function TableView({ table, preset, onFollow, onFiltersChange, onImported, toggl
       label: `Filtered rows (${applied.length} filter${applied.length > 1 ? 's' : ''})`,
       note: 'Every row that matches, not just this page',
       fileName: `${table.name}_filtered`,
-      run: (path: string, format: string) => DBService.ExportTable({ ...exportOrder, filters: applied }, path, format),
+      run: (path: string, format: string) => api.ExportTable({ ...exportOrder, filters: applied }, path, format),
     }] : []),
     {
       label: 'Full table',
       note: table.estimatedRows != null ? `About ${table.estimatedRows.toLocaleString()} rows${sort ? `, sorted by ${sort.column}` : ''}` : undefined,
       fileName: table.name,
-      run: (path: string, format: string) => DBService.ExportTable({ ...exportOrder, filters: [] }, path, format),
+      run: (path: string, format: string) => api.ExportTable({ ...exportOrder, filters: [] }, path, format),
     },
   ]
 
@@ -368,6 +377,7 @@ function TableView({ table, preset, onFollow, onFiltersChange, onImported, toggl
         rows={gridRows}
         firstRowNumber={first}
         target={target}
+        writer={api.writer}
         rowKeys={gridKeys}
         readOnlyReason={readOnlyReason ?? undefined}
         onSaved={() => setReloadToken((t) => t + 1)}
@@ -405,12 +415,15 @@ function TableView({ table, preset, onFollow, onFiltersChange, onImported, toggl
           {sort && ` · sorted by ${sort.column} ${sort.desc ? '↓' : '↑'}`}
           {data && ` · ${data.durationMs} ms`}
           {readOnlyReason && ` · read-only: ${readOnlyReason}`}
+          {target && api.editsNote && ` · ${api.editsNote}`}
           {target?.kind === 'ctid' && ' · no primary key: rows are matched by address'}
+          {target?.kind === 'row' && ' · no sorting key: rows are matched by every value'}
           {rows.length > 0 && ` · ${shortcut('F')} finds`}
           {cancelled && ' · read cancelled'}
         </span>
         <div className="grid-pager">
-          {(table.kind === 'table' || table.kind === 'partitioned table') && (
+          {/* Import is Postgres's (DBService.RunImport): a CSV or Excel file into this table. */}
+          {api.engine === 'postgres' && (table.kind === 'table' || table.kind === 'partitioned table') && (
             <button type="button" className="btn btn-secondary btn-sm export-btn" onClick={() => setImportOpen(true)}>
               <UploadIcon /> Import
             </button>

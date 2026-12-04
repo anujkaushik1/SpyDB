@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode, type RefObject, type ClipboardEvent } from 'react'
-import { DBService, type EditTarget, type ForeignKey, type RowEdit } from '../bindings/github.com/anujkaushik1/SpyDB/postgres'
+import type { EditTarget, ForeignKey } from '../bindings/github.com/anujkaushik1/SpyDB/postgres'
 import Banner, { errorDetail, errorMessage } from './Banner'
 import { ArrowDownIcon, ArrowUpIcon, ArrowUpRightIcon, KeyIcon, LinkIcon, SearchIcon, Spinner, PinIcon, XIcon } from './icons'
 import { copyText } from './clipboard'
@@ -11,6 +11,7 @@ import { rowJsonEdits } from './rowJsonEdits'
 import { cellClass, cellText } from './cellValues'
 import { arrayElement, arrayToJson, jsonToArray } from './pgArray'
 import { shortcut } from './platform'
+import { postgresWriter } from './sqlApi'
 import { useDismiss } from './useDismiss'
 
 // The JSON editor is 1.2 MB; load it the first time a json / jsonb / array cell is opened.
@@ -51,7 +52,28 @@ type Edits = Record<string, GridEdit>
 // ctid changes on every save) and values as Postgres now shows them.
 type Saved = Record<string, { key: GridValues; values: GridValues }>
 
-// Where edits go when it isn't a Postgres table (target): a DynamoDB table,
+// A SQL table edits save to, as the engine's TableData or RunQuery named it
+// (Postgres's EditTarget, ClickHouse's): what the grid needs of it, the rest
+// goes back to the writer as it came. `kind` is Postgres's: 'ctid' when a
+// table without a primary key is matched by row address.
+export type GridTarget = { schema: string; table: string; kind?: string; key: string[] | null }
+
+// One saved row as the engine now holds it: its key after the save (a
+// Postgres ctid changes on every update) and the saved values as shown now.
+export type GridSavedRow = { key: GridValues | null; values: GridValues | null }
+
+// How edits to a SQL table (target) are saved and its rows deleted: the
+// engine's SaveRows and DeleteRows. checksEffects: before deleting, Go says
+// what else goes with the rows (foreign keys, triggers: Postgres), and the
+// delete is one transaction that Stop rolls back.
+export type GridWriter = {
+  save: (target: GridTarget, edits: GridEdit[]) => Promise<GridSavedRow[] | null> // all of them or none; throws to keep them unsaved
+  delete: (target: GridTarget, rows: { key: GridValues; old: GridValues }[]) => Promise<number> & { cancel: () => void }
+  checksEffects: boolean
+  deleteNote?: string // for the confirmation, when several rows aren't deleted as one (ClickHouse); the dialog's own words otherwise
+}
+
+// Where edits go when it isn't a SQL table (target): a DynamoDB table,
 // a document store. Rows are found by keyNames (each row's values in
 // rowKeys). Documents needn't share fields, so the JSON view and Copy as
 // JSON are the store's (each row's own fields, as their own types), and in
@@ -73,7 +95,8 @@ type Props = {
   columns: GridColumn[]
   rows: CellValue[][]
   firstRowNumber: number
-  target: EditTarget | null // where edits save in Postgres; null = read-only, unless store is given
+  target: GridTarget | null // the SQL table edits save to; null = read-only, unless store is given
+  writer?: GridWriter // how they save there: the engine's calls (Postgres unless given)
   store?: GridStore // where they save otherwise (DynamoDB)
   rowKeys: (string | null)[][] // per row, its key (target.key or store.keyNames); never shown
   readOnlyReason?: string // why it can't be edited, e.g. "a join"
@@ -102,10 +125,11 @@ type Link = { key: GridForeignKey; values: string[] }
 // (rowKeys: primary key, or ctid + row hash; the key columns may not be
 // shown) and cells can be edited: click to select, double-click / Enter /
 // type to edit. Changes wait in a bar at the bottom until Save, which sends
-// them as UPDATEs in one transaction (DBService.SaveRows). With `store`
-// instead, the same edits save to a DynamoDB table.
+// them as UPDATEs through the writer (Postgres: one transaction,
+// DBService.SaveRows). With `store` instead, the same edits save to a
+// DynamoDB table.
 export default function DataGrid(props: Props) {
-  const { columns, rows, rowKeys, firstRowNumber, target, store, keepSavedValues, onSaved, onDirtyChange, sort, onSort } = props
+  const { columns, rows, rowKeys, firstRowNumber, target, writer = postgresWriter, store, keepSavedValues, onSaved, onDirtyChange, sort, onSort } = props
   const [one, many] = store?.noun ?? ['row', 'rows']
   const count = (n: number) => (n === 1 ? `1 ${one}` : `${n.toLocaleString()} ${many}`)
   const [selected, setSelected] = useState<Cell | null>(null)
@@ -189,7 +213,7 @@ export default function DataGrid(props: Props) {
   // rows show by then: if a reload brings another (the table dropped and
   // created again, or another connection, maybe another server through the
   // same tunnel), Go refuses rather than applying them there.
-  const editedTarget = useRef<EditTarget | null>(null)
+  const editedTarget = useRef<GridTarget | null>(null)
   const changePending = (next: Edits) => {
     if (Object.keys(next).length === 0) editedTarget.current = null
     else editedTarget.current ??= target
@@ -212,7 +236,7 @@ export default function DataGrid(props: Props) {
   const [linkMenu, setLinkMenu] = useState<{ x: number; y: number; links: Link[] } | null>(null) // a value that points at rows in several tables
   // Rows asked to be deleted, as they were when Delete was clicked: what Go
   // deletes, even if the rows on screen change meanwhile.
-  const [toDelete, setToDelete] = useState<{ target: EditTarget | null; rows: { key: GridValues; old: GridValues }[]; names: string[] } | null>(null)
+  const [toDelete, setToDelete] = useState<{ target: GridTarget | null; rows: { key: GridValues; old: GridValues }[]; names: string[] } | null>(null)
   const deleting = useRef<{ cancel: () => void } | null>(null) // the delete running, for Stop
   const stopped = useRef(false)
   const ownRef = useRef<HTMLDivElement>(null)
@@ -532,15 +556,14 @@ export default function DataGrid(props: Props) {
         return
       }
       if (!to) return
-      const rowEdits: RowEdit[] = ids.map((id) => edits[id])
-      const savedRows = (await DBService.SaveRows(to, rowEdits)) ?? []
+      const savedRows = (await writer.save(to, ids.map((id) => edits[id]))) ?? []
       const n = savedRows.length
       if (keepSavedValues) {
         // One saved row per edit, in order: keep its new key and values.
         setSaved((current) => {
           const next = { ...current }
           ids.forEach((id, k) => {
-            const row = savedRows[k] as { key: GridValues | null; values: GridValues | null } | undefined
+            const row = savedRows[k] as GridSavedRow | undefined
             next[id] = { key: row?.key ?? edits[id].key, values: { ...next[id]?.values, ...(row?.values ?? edits[id].values) } }
           })
           return next
@@ -706,7 +729,8 @@ export default function DataGrid(props: Props) {
     : changedRows > 0 ? 'Save or discard your changes first'
     : undefined
   // Each row's key, and every value shown from the table (Go checks none
-  // changed since), named for the confirmation: "id = 5", or "row 12".
+  // changed since), named for the confirmation: "id = 5", or "row 12" for a
+  // Postgres table without a primary key (matched by address).
   const askDelete = (deletable: number[]) => {
     if ((!target && !store) || deleteBlocked) return
     setToDelete({
@@ -715,7 +739,8 @@ export default function DataGrid(props: Props) {
         key: currentKey(i),
         old: Object.fromEntries(columns.flatMap((c, j) => (c.source ? [[c.source, baseValue(i, j)]] : []))),
       })),
-      names: deletable.map((i) => store || target?.kind === 'pk'
+      // Rows matched by address (Postgres, 'ctid') or by every value (ClickHouse, 'row') are named by number.
+      names: deletable.map((i) => store || (target?.kind !== 'ctid' && target?.kind !== 'row')
         ? keyNames.map((name) => `${name} = ${currentKey(i)[name] ?? 'NULL'}`).join(', ')
         : `row ${(firstRowNumber + i).toLocaleString()}: ${columns.slice(0, 3).map((c, j) => `${c.name} = ${baseValue(i, j) ?? 'NULL'}`).join(', ')}`),
     })
@@ -736,7 +761,7 @@ export default function DataGrid(props: Props) {
     }
     if (!to) return
     stopped.current = false
-    const call = DBService.DeleteRows(to, picked)
+    const call = writer.delete(to, picked)
     deleting.current = call
     let n: number
     try {
@@ -1077,8 +1102,13 @@ export default function DataGrid(props: Props) {
         />
       )}
       {toDelete && (
-        <DeleteRowsDialog target={toDelete.target} where={store?.where} noun={[one, many]} rows={toDelete.names} onDelete={runDelete}
-                          onStop={store ? undefined : () => { stopped.current = true; deleting.current?.cancel() }}
+        // A writer that checks effects (Postgres) gets the target: the dialog asks Go
+        // what else goes with the rows, and its one-transaction delete can be stopped
+        // (rolled back). Any other just names what the rows are deleted from.
+        <DeleteRowsDialog target={!store && writer.checksEffects ? toDelete.target as EditTarget | null : null}
+                          where={store?.where ?? (toDelete.target ? `${toDelete.target.schema}.${toDelete.target.table}` : undefined)}
+                          noun={[one, many]} rows={toDelete.names} onDelete={runDelete} note={store ? undefined : writer.deleteNote}
+                          onStop={store || !writer.checksEffects ? undefined : () => { stopped.current = true; deleting.current?.cancel() }}
                           onClose={() => { setToDelete(null); wrap.current?.focus({ preventScroll: true }) }} />
       )}
       {copied && <div className={copied.error ? 'copy-toast error' : 'copy-toast'} role="status">{copied.text}</div>}

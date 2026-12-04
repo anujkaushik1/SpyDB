@@ -10,6 +10,7 @@ type Props = {
   rows: string[] // each row to delete, as named here: "id = 5", or "row 12"
   onDelete: () => Promise<void> // throws to show the error here
   onStop?: () => void // stops the delete running: it rolls back. None: it can't be stopped
+  note?: string // what happens when several rows are deleted, when it isn't "together or not at all"
   onClose: () => void
 }
 
@@ -22,7 +23,7 @@ const NO_EFFECTS: DeleteEffects = { database: '', server: '', role: '', cascades
 // other tables (ON DELETE CASCADE), links set to NULL, triggers. Delete
 // stays off until Go has said so. Cancel has the focus, so Enter cancels;
 // more rows than are listed must be confirmed by typing how many.
-export default function DeleteRowsDialog({ target, where, noun: [one, many] = ['row', 'rows'], rows, onDelete, onStop, onClose }: Props) {
+export default function DeleteRowsDialog({ target, where, noun: [one, many] = ['row', 'rows'], rows, onDelete, onStop, note, onClose }: Props) {
   const [effects, setEffects] = useState<DeleteEffects | null>(target ? null : NO_EFFECTS)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -77,7 +78,7 @@ export default function DeleteRowsDialog({ target, where, noun: [one, many] = ['
           {count > SHOWN && <li className="delete-rows-more">and {(count - SHOWN).toLocaleString()} more</li>}
         </ul>
         <p className="delete-rows-note">
-          {count === 1 ? 'This can’t be undone.' : `This can’t be undone. The ${count.toLocaleString()} are deleted together: if one changed since you loaded it, none is.`}
+          {count === 1 ? 'This can’t be undone.' : note ?? `This can’t be undone. The ${count.toLocaleString()} are deleted together: if one changed since you loaded it, none is.`}
         </p>
         {!effects && !error && <p className="delete-rows-note"><Spinner /> Checking what else this deletes…</p>}
         {cascades && (

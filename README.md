@@ -64,15 +64,23 @@ SpyDB checks for a newer release each time it opens and offers to install it. To
 - **Delete** items from the right-click menu, after a confirmation.
 - **PartiQL** (DynamoDB's SQL): `</>` in a table tab, or ⌘T / Ctrl+T for a PartiQL tab. `SELECT` reads 50 items at a time (Load more, or Load all to the end) and says how many were read for the items shown; its results from one table are editable; `INSERT`, `UPDATE` and `DELETE` work too.
 
+### ClickHouse
+
+- **Connect** over ClickHouse's HTTP interface (port 8123, or 8443 with Secure for HTTPS and ClickHouse Cloud). Test first, save connections by name, and switch between databases on the server from the top of the sidebar.
+- **Browse** every database's tables, views, materialized views and dictionaries with their engines and row counts; Table details shows the engine, the sorting, primary and partition keys, each column's default and comment, and the full `SHOW CREATE TABLE`.
+- **Table tabs** work as Postgres's: 100 rows a page, sort, the same filters (each value is read as the column's own type, strictly: `200` won't go into an `Int8`), rows loading on as you scroll, find, copy, export to CSV or Excel.
+- **Edit in place:** cells save as `ALTER TABLE … UPDATE` mutations and deletes as lightweight `DELETE FROM`, each waited for. A row is found again by its sorting key, or by every one of its values when the table has none (`ORDER BY tuple()`, Memory); it must still hold what you saw and be the only row with that key, or nothing happens. Key columns, MATERIALIZED, ALIAS and JSON columns can't be changed (ClickHouse can't update them); views, Log tables and the like are read-only, with the reason shown.
+- **Query tabs:** statements split on `;` and run one by one in one session, so `SET` and `USE` carry over; errors point at the spot; Cancel kills the query on the server; results page 1,000 rows at a time; a query with its own `FORMAT` shows its output as text.
+
 ### Your data stays on your computer
 
-SpyDB has no server and no account. It talks only to the databases you connect to. Saved connections (passwords included), saved queries and saved AWS access keys live in one folder on your computer, readable only by your user: `~/Library/Application Support/SpyDB` on a Mac, `~/.config/SpyDB` on Ubuntu, `%AppData%\SpyDB` on Windows. Nothing is sent anywhere else, and SpyDB never writes to `~/.aws`.
+SpyDB has no server and no account. It talks only to the databases you connect to. Saved connections (passwords included, for Postgres and ClickHouse), saved queries and saved AWS access keys live in one folder on your computer, readable only by your user: `~/Library/Application Support/SpyDB` on a Mac, `~/.config/SpyDB` on Ubuntu, `%AppData%\SpyDB` on Windows. Nothing is sent anywhere else, and SpyDB never writes to `~/.aws`.
 
-### The two together
+### The three together
 
-- **One connect screen:** the left sidebar lists every saved connection under its database's heading (PostgreSQL, DynamoDB's AWS profiles), each with its logo. Click one to see it in its form, double-click to connect.
+- **One connect screen:** the left sidebar lists every saved connection under its database's heading (PostgreSQL, DynamoDB's AWS profiles, ClickHouse), each with its logo. Click one to see it in its form, double-click to connect.
 - **The left rail** has a button per database, lit in its colour when that's the one on screen, with a green dot on each that's connected.
-- **Switch without disconnecting:** each database stays connected, with its tabs as you left them, while you use another. Postgres and DynamoDB are separate parts of the app that share only the grid, tabs and dialogs: nothing one does reaches another.
+- **Switch without disconnecting:** each database stays connected, with its tabs as you left them, while you use another. Postgres, DynamoDB and ClickHouse are separate parts of the app that share only the grid, tabs and dialogs: nothing one does reaches another.
 - **Dark or light:** the sun / moon button at the bottom of the rail; SpyDB remembers your choice.
 - **Rows** are picked by clicking their numbers on the left (⌘ / Ctrl adds one, Shift a run of them); clicks on cells, with any key held, pick cells.
 - **Cell ranges:** drag down (or across) cells, Shift-click, or Shift+arrows to pick a block. ⌘C / Ctrl+C copies it as tab-separated lines, a paste fills it (one value into every cell, or several lines cell by cell), and Backspace sets every cell to NULL (one cell too, or right-click it → Set to NULL); all as unsaved edits you save with ⌘S / Ctrl+S, and only those cells change.
@@ -197,13 +205,14 @@ wails3 dev                                # run with hot reload
 cd frontend && npm test                   # window unit tests
 SPYDB_TEST_DATABASE=mydb go test ./...    # Go tests against a local Postgres (they create and drop their own schemas)
 SPYDB_DYNAMO_LOCAL=http://127.0.0.1:8000 go test ./dynamo/   # DynamoDB writes, against DynamoDB Local (docker run -p 8000:8000 amazon/dynamodb-local)
-go build -tags server -o bin/spydb-server . && E2E_PG_USER=me E2E_PG_DB=mydb node e2e/run.mjs   # the app in headless Chrome
+SPYDB_CLICKHOUSE=http://127.0.0.1:8123 go test ./clickhouse/   # against a local ClickHouse (docker run -p 8123:8123 clickhouse/clickhouse-server); it makes and uses the database spydb_test
+go build -tags server -o bin/spydb-server . && E2E_PG_USER=me E2E_PG_DB=mydb node e2e/run.mjs   # the app in headless Chrome: postgres, dynamo and clickhouse (E2E_CH)
 E2E_DDB=http://127.0.0.1:8000 node e2e/bench.mjs   # times the app against DynamoDB Local, checking every step
 wails3 build                              # binary in bin/
 wails3 task package                       # macOS app bundle in bin/spydb.app
 ```
 
-The end-to-end tests click through the real app in headless Chrome against test databases with made-up data; GitHub runs them on Ubuntu 22.04 and 24.04, Windows and macOS on every push.
+The end-to-end tests click through the real app in headless Chrome against test databases with made-up data; GitHub runs them on Ubuntu 22.04 and 24.04, Windows and macOS on every push, with Postgres, DynamoDB Local and ClickHouse on each (ClickHouse runs under WSL on Windows, which has no build of its own).
 ## Building for Ubuntu and Windows
 
 ```sh

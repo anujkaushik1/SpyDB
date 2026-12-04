@@ -1,11 +1,11 @@
 import { useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { DBService, type QueryResult, type StatementResult } from '../bindings/github.com/anujkaushik1/SpyDB/postgres'
 import Banner, { errorMessage } from './Banner'
 import DataGrid, { type GridColumn } from './DataGrid'
 import ExportMenu, { type ExportChoice } from './ExportMenu'
 import { ChevronIcon, ChevronLeftIcon, PlayIcon, Spinner } from './icons'
 import { typeCategory } from './tableMeta'
 import { shortcut } from './platform'
+import type { QueryResultLike, SqlApi, StatementResultLike } from './sqlApi'
 import SqlCodeEditor, { type SqlCodeEditorHandle } from './SqlCodeEditor'
 import { SqlSchemaContext } from './sqlSchema'
 import { statementAt } from './sqlStatements'
@@ -15,14 +15,14 @@ type QueryFailure = { message: string; hint?: string; detail?: string; line?: nu
 type Outcome =
   | { kind: 'idle' }
   | { kind: 'running' }
-  | { kind: 'done'; result: QueryResult }
+  | { kind: 'done'; result: QueryResultLike }
   | { kind: 'error'; error: QueryFailure }
   | { kind: 'cancelled' }
 
 // Go's QueryError arrives as err.cause.
 type QueryErrorCause = Partial<{ hint: string; detail: string; position: number }>
 
-// Postgres reports errors at a 1-based character position; turn it into line/column.
+// Postgres and ClickHouse report errors at a 1-based character position; turn it into line/column.
 function lineAndColumn(sql: string, position: number) {
   const lines = sql.slice(0, position - 1).split('\n')
   return { line: lines.length, column: lines[lines.length - 1].length + 1 }
@@ -39,6 +39,7 @@ const changesSchema = (sql: string) => /\b(create|alter|drop)\b/i.test(sql)
 export type SqlParts = { editor: ReactNode; notice: ReactNode; results: ReactNode }
 
 type Props = {
+  api: SqlApi // the engine the SQL runs on (Postgres or ClickHouse)
   tabId: string // keeps this tab's rows apart from other tabs' in Go
   initialSql: string
   active: boolean // the editor is showing (focus it when it appears)
@@ -55,10 +56,10 @@ type Props = {
   children: (parts: SqlParts) => ReactNode
 }
 
-// Runs any SQL on the connection opened by Connect (DBService.RunQuery). It
+// Runs any SQL on the connection opened by Connect (api.RunQuery). It
 // keeps its text and last result while the tab is open; the table tab decides
 // where the pieces go.
-export default function SqlEditor({ tabId, initialSql, active, leading, onSchemaChange, onRan, onDirtyChange, onSqlChange, onSave, saveState = 'idle', layout = 'bar', children }: Props) {
+export default function SqlEditor({ api, tabId, initialSql, active, leading, onSchemaChange, onRan, onDirtyChange, onSqlChange, onSave, saveState = 'idle', layout = 'bar', children }: Props) {
   const [sql, setSql] = useState(initialSql)
   const [hasSelection, setHasSelection] = useState(false)
   const [outcome, setOutcome] = useState<Outcome>({ kind: 'idle' })
@@ -84,7 +85,7 @@ export default function SqlEditor({ tabId, initialSql, active, leading, onSchema
   // Closing the tab (or disconnecting) stops its query and frees its rows in Go.
   useEffect(() => () => {
     runningCall.current?.cancel()
-    DBService.ForgetRun(tabId)
+    api.ForgetRun(tabId)
   }, [tabId])
 
   const running = outcome.kind === 'running'
@@ -96,7 +97,7 @@ export default function SqlEditor({ tabId, initialSql, active, leading, onSchema
     dirtyResults.current.clear()
     onDirtyChange?.(false)
     setOutcome({ kind: 'running' })
-    const call = DBService.RunQuery(tabId, text)
+    const call = api.RunQuery(tabId, text)
     runningCall.current = call
     try {
       const result = await call
@@ -115,7 +116,7 @@ export default function SqlEditor({ tabId, initialSql, active, leading, onSchema
       if (cause.position) {
         const position = offset + cause.position
         Object.assign(failure, lineAndColumn(fullSql, position))
-        // Put the cursor where Postgres found the error.
+        // Put the cursor where the database found the error.
         code.current?.select(position - 1)
       }
       setOutcome({ kind: 'error', error: failure })
@@ -141,7 +142,7 @@ export default function SqlEditor({ tabId, initialSql, active, leading, onSchema
 
   const cancel = () => {
     cancelledRun.current = runSeq.current
-    runningCall.current?.cancel() // Wails cancels the Go context; pgx asks Postgres to stop
+    runningCall.current?.cancel() // Wails cancels the Go context; Go asks the database to stop
   }
 
   const codeEditor = (
@@ -183,7 +184,7 @@ export default function SqlEditor({ tabId, initialSql, active, leading, onSchema
       {codeEditor}
       <div className="sql-pane-bar">
         <p className="sql-pane-hint">
-          {running ? 'Esc to cancel' : `${shortcut('↵')} run · ${shortcut('⇧↵')} run the statement at the cursor · runs on the shared connection, so SET and transactions carry over`}
+          {running ? 'Esc to cancel' : `${shortcut('↵')} run · ${shortcut('⇧↵')} run the statement at the cursor · ${api.editorHint}`}
         </p>
         {saveButton}
         {runButton}
@@ -195,7 +196,7 @@ export default function SqlEditor({ tabId, initialSql, active, leading, onSchema
       <div className="sql-bar-main">
         {codeEditor}
         <p className="sql-bar-hint">
-          {running ? 'Esc to cancel' : `${shortcut('↵')} to run · ${shortcut('⇧↵')} runs the statement at the cursor · runs on the shared connection, so SET and transactions carry over`}
+          {running ? 'Esc to cancel' : `${shortcut('↵')} to run · ${shortcut('⇧↵')} runs the statement at the cursor · ${api.editorHint}`}
         </p>
       </div>
       {saveButton}
@@ -214,7 +215,7 @@ export default function SqlEditor({ tabId, initialSql, active, leading, onSchema
     case 'cancelled':
       notice = (
         <div className="tab-notice-banner">
-          <Banner tone="info" title="Query cancelled" message="Postgres stopped the query. The connection is still open." />
+          <Banner tone="info" title="Query cancelled" message={api.cancelledMessage} />
         </div>
       )
       break
@@ -232,8 +233,9 @@ export default function SqlEditor({ tabId, initialSql, active, leading, onSchema
       const statements = outcome.result.results ?? []
       const { runId, pageSize, durationMs, reconnected } = outcome.result
       const withRows = statements.filter((r) => (r.columns ?? []).length > 0)
-      // The old connection was cut (the Mac slept, the network changed…): this ran on a new one.
-      const meta = <span className="tab-notice-meta"> · {durationMs} ms{reconnected && ' · reconnected (the old connection was lost)'}</span>
+      // The old connection was cut (the Mac slept, the network changed…) or the
+      // session had expired: this ran on a new one.
+      const meta = <span className="tab-notice-meta"> · {durationMs} ms{reconnected && ` · ${api.reconnectedNote}`}</span>
       if (withRows.length === 0) {
         // INSERT / UPDATE / CREATE …: say what happened; the table's rows stay below.
         notice = (
@@ -253,12 +255,12 @@ export default function SqlEditor({ tabId, initialSql, active, leading, onSchema
       )
       // Keyed by run, so each new run starts back on page 1.
       results = statements.length === 1 ? (
-        <StatementOutput key={runId} tabId={tabId} runId={runId} index={0} pageSize={pageSize} result={statements[0]} bleed
+        <StatementOutput key={runId} api={api} tabId={tabId} runId={runId} index={0} pageSize={pageSize} result={statements[0]} bleed
                          onDirtyChange={setResultDirty} />
       ) : (
         <div className="sql-results-stack">
           {statements.map((r, i) => (
-            <StatementOutput key={`${runId}-${i}`} tabId={tabId} runId={runId} index={i} pageSize={pageSize} result={r}
+            <StatementOutput key={`${runId}-${i}`} api={api} tabId={tabId} runId={runId} index={i} pageSize={pageSize} result={r}
                              onDirtyChange={setResultDirty} />
           ))}
         </div>
@@ -271,21 +273,23 @@ export default function SqlEditor({ tabId, initialSql, active, leading, onSchema
 }
 
 type StatementProps = {
+  api: SqlApi
   tabId: string
   runId: number
   index: number // which statement of the run
   pageSize: number
-  result: StatementResult
+  result: StatementResultLike
   bleed?: boolean // the only result: fill the grid area, edge to edge, like the table's rows
   onDirtyChange: (index: number, dirty: boolean) => void
 }
 
-function StatementOutput({ tabId, runId, index, pageSize, result, bleed, onDirtyChange }: StatementProps) {
+function StatementOutput({ api, tabId, runId, index, pageSize, result, bleed, onDirtyChange }: StatementProps) {
   const columns = result.columns ?? []
-  // A plain SELECT from one table can be edited (result.target): each row
-  // comes with its key, even when the key columns aren't shown.
+  // A plain SELECT from one table can be edited (result.target, Postgres):
+  // each row comes with its key, even when the key columns aren't shown.
+  // ClickHouse's results are always read-only, and name their category.
   const gridColumns: GridColumn[] = columns.map((c) => ({
-    name: c.name, type: c.type, category: typeCategory(c.type), primaryKey: c.primaryKey, source: c.source,
+    name: c.name, type: c.type, category: c.category ?? typeCategory(c.type), primaryKey: c.primaryKey, source: c.source,
   }))
   const [page, setPage] = useState(0)
   const [shown, setShown] = useState({ rows: result.rows ?? [], keys: result.keys ?? [] })
@@ -300,7 +304,7 @@ function StatementOutput({ tabId, runId, index, pageSize, result, bleed, onDirty
   const offset = page * pageSize
 
   // Export: exactly the rows this query returned; or the whole table they came from.
-  const target = result.target
+  const target = result.target ?? null
   const exportChoices: ExportChoice[] = [
     {
       label: `These ${result.rowCount.toLocaleString()} row${result.rowCount === 1 ? '' : 's'}`,
@@ -308,23 +312,23 @@ function StatementOutput({ tabId, runId, index, pageSize, result, bleed, onDirty
         ? 'More rows than SpyDB keeps: the query runs again, read-only, and streams into the file'
         : 'Exactly what the query returned',
       fileName: target?.table ?? 'query',
-      run: (path: string, format: string) => DBService.ExportResult(tabId, runId, index, path, format),
+      run: (path: string, format: string) => api.ExportResult(tabId, runId, index, path, format),
     },
     ...(target ? [{
       label: `Full table (${target.schema}.${target.table})`,
       note: 'Every row of the table the result came from',
       fileName: target.table,
       run: (path: string, format: string) =>
-        DBService.ExportTable({ schema: target.schema, table: target.table, sortBy: '', sortDesc: false, filters: [] }, path, format),
+        api.ExportTable({ schema: target.schema, table: target.table, sortBy: '', sortDesc: false, filters: [] }, path, format),
     }] : []),
   ]
 
-  // Later pages come from rows Go already holds (DBService.FetchRows).
+  // Later pages come from rows Go already holds (api.FetchRows).
   const goToPage = async (next: number) => {
     setLoading(true)
     setPageError(null)
     try {
-      const fetched = await DBService.FetchRows(tabId, runId, index, next * pageSize)
+      const fetched = await api.FetchRows(tabId, runId, index, next * pageSize)
       setShown({ rows: fetched.rows ?? [], keys: fetched.keys ?? [] })
       setPage(next)
       tableWrap.current?.scrollTo({ top: 0 })
@@ -346,7 +350,8 @@ function StatementOutput({ tabId, runId, index, pageSize, result, bleed, onDirty
         columns={gridColumns}
         rows={gridRows}
         firstRowNumber={offset + 1}
-        target={result.target ?? null}
+        target={target}
+        writer={api.writer}
         rowKeys={gridKeys}
         readOnlyReason={result.readOnly}
         keepSavedValues
@@ -362,8 +367,8 @@ function StatementOutput({ tabId, runId, index, pageSize, result, bleed, onDirty
             ? `Rows ${(offset + 1).toLocaleString()}–${(offset + rows.length).toLocaleString()} of ${result.rowCount.toLocaleString()}`
             : result.rowCount === 1 ? '1 row' : `${result.rowCount.toLocaleString()} rows`}
           {result.rowCount > result.storedRows && ` · only the first ${result.storedRows.toLocaleString()} can be paged`}
-          {result.target
-            ? ` · editable (${result.target.schema}.${result.target.table}${result.target.kind === 'ctid' ? ', no primary key' : ''})`
+          {target
+            ? ` · editable (${target.schema}.${target.table}${target.kind === 'ctid' ? ', no primary key' : ''})`
             : ` · read-only${result.readOnly ? `: ${result.readOnly}` : ''}`}
           {result.note && ` · ${result.note}`}
           {pageError && <span className="page-error"> · {pageError}</span>}

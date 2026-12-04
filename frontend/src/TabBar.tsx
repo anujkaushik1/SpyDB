@@ -6,14 +6,16 @@ import { ActivityIcon, CodeIcon, TableIcon, XIcon } from './icons'
 import { KindIcon, kindClass, tableTooltip } from './tableMeta'
 import type { CloseCommand } from './tabActions'
 import type { FilterPreset } from './TableTab'
+import type { SqlEngine } from './sqlApi'
 import ContextMenu from './ContextMenu'
 
 // workspace: the connection the tab belongs to (targetKey); other
-// connections' tabs stay open but hidden.
+// connections' tabs stay open but hidden. engine: which SQL database a
+// table or query tab talks to (its workspace's).
 export type Tab =
-  | { id: string; workspace: string; kind: 'query'; title: string; savedQueryId?: string; initialSql?: string }
+  | { id: string; workspace: string; kind: 'query'; engine: SqlEngine; title: string; savedQueryId?: string; initialSql?: string }
   | { id: string; workspace: string; kind: 'connections'; title: string; config: DBConfig }
-  | { id: string; workspace: string; kind: 'table'; title: string; table: TableInfo; preset?: FilterPreset }
+  | { id: string; workspace: string; kind: 'table'; engine: SqlEngine; title: string; table: TableInfo; preset?: FilterPreset }
   | { id: string; workspace: string; kind: 'dynamo-table'; title: string; table: string } // table: its name
   | { id: string; workspace: string; kind: 'dynamo-query'; title: string; initialStatement?: string } // a PartiQL tab
 

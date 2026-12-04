@@ -3,11 +3,11 @@
 // person would: clicks, typing, keys. The same on macOS, Ubuntu and Windows
 // (.github/workflows/e2e.yml runs it on each).
 //
-//   node e2e/run.mjs [postgres] [dynamo] …   (default: both)
+//   node e2e/run.mjs [postgres] [dynamo] [clickhouse] …   (default: all)
 //
 // Needs, already running: Postgres (E2E_PG_USER, E2E_PG_DB, E2E_PG_PASSWORD;
 // psql on the PATH or E2E_PSQL), DynamoDB Local (E2E_DDB, default
-// http://127.0.0.1:8000). The server build: E2E_SERVER (default
+// http://127.0.0.1:8000), ClickHouse (E2E_CH, default http://127.0.0.1:8123). The server build: E2E_SERVER (default
 // bin/spydb-server), built with `go build -tags server`. Chrome: E2E_CHROME.
 // Screenshots go to E2E_SHOTS (default a temporary folder). Each test gets a
 // fresh app with its own empty settings folder, and a fake AWS CLI (fakeaws)
@@ -18,6 +18,7 @@ import { mkdirSync, readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { failures, open, sleep } from './cdp.mjs'
 import { seed } from './dynamo-local.mjs'
+import { CH, drop as dropClickHouse, seed as seedClickHouse } from './clickhouse-local.mjs'
 import { checkServerBuild, debugPort, port, root, startChrome, startServer, waitForServer, work } from './harness.mjs'
 
 const env = process.env
@@ -43,6 +44,7 @@ const suites = {
     after: () => sql('DROP TABLE IF EXISTS spydb_ui_made; DROP TABLE IF EXISTS spydb_ui_test; DROP TABLE IF EXISTS spydb_ui_parent; DROP TABLE IF EXISTS spydb_ui_big; DROP TABLE IF EXISTS spydb_ui_nokey; DROP TABLE IF EXISTS spydb_ui_pair'),
   },
   dynamo: { before: seed, after: () => {} },
+  clickhouse: { before: seedClickHouse, after: dropClickHouse },
 }
 const picked = process.argv.slice(2).length > 0 ? process.argv.slice(2) : Object.keys(suites)
 
@@ -63,7 +65,7 @@ for (const name of picked) {
     const page = await open(debugPort, `http://localhost:${port}/`)
     try {
       const test = (await import(`./${name}.mjs`)).default
-      await test(page, { shots: join(shots, name), pg, sql, root })
+      await test(page, { shots: join(shots, name), pg, sql, root, ch: CH })
     } finally {
       page.close()
     }

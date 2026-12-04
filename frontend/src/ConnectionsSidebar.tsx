@@ -1,19 +1,23 @@
 import { useState, type ReactNode } from 'react'
+import type { ConnectionLists as ClickHouseLists, SavedConnection as ClickHouseConnection } from '../bindings/github.com/anujkaushik1/SpyDB/clickhouse'
 import type { AWSProfile, SavedKeys } from '../bindings/github.com/anujkaushik1/SpyDB/dynamo'
 import type { ConnectionLists, SavedConnection } from '../bindings/github.com/anujkaushik1/SpyDB/postgres'
-import { DynamoLogo, PlusIcon, PostgresLogo, SearchIcon, TrashIcon } from './icons'
+import { ClickHouseLogo, DynamoLogo, PlusIcon, PostgresLogo, SearchIcon, TrashIcon } from './icons'
 import { SidebarResizer, useSidebarWidth } from './resize'
 import { timeAgo } from './timeAgo'
 
-export type Engine = 'postgres' | 'dynamo'
+export type Engine = 'postgres' | 'dynamo' | 'clickhouse'
 
 // The engines, in the order the rail and this sidebar show them.
 export const ENGINES: { id: Engine; label: string; short: string; logo: () => ReactNode }[] = [
   { id: 'postgres', label: 'PostgreSQL', short: 'Pg', logo: PostgresLogo },
   { id: 'dynamo', label: 'DynamoDB', short: 'Dy', logo: DynamoLogo },
+  { id: 'clickhouse', label: 'ClickHouse', short: 'CH', logo: ClickHouseLogo },
 ]
 
-const target = (c: SavedConnection) => `${c.config.host}:${c.config.port}/${c.config.database || c.config.user}`
+// "host:port/database", for a saved connection of either SQL engine.
+const target = (c: { config: { host: string; port: number; database: string; user: string } }) =>
+  `${c.config.host}:${c.config.port}/${c.config.database || c.config.user}`
 
 type Props = {
   engine: Engine // the one whose form is shown; New connection is for it
@@ -21,19 +25,23 @@ type Props = {
   postgres: { lists: ConnectionLists | null; error: string | null; selectedId: string | null }
   // DynamoDB signs in with an AWS profile from ~/.aws: those are its "saved connections".
   dynamo: { profiles: AWSProfile[] | null; keys: SavedKeys[]; error: string | null; selected: string; selectedKeys: string | null }
+  // ClickHouse's saved connections (its own file), and the one open in its form.
+  clickhouse: { lists: ClickHouseLists | null; error: string | null; selectedId: string | null }
   onNew: () => void
   // A click fills that engine's form (showing it); a double-click or Enter connects.
   onPickPostgres: (connection: SavedConnection, connect: boolean) => void
   onPickDynamo: (profile: string, connect: boolean) => void
   onPickDynamoKeys: (id: string, connect: boolean) => void // saved access keys
+  onPickClickHouse: (connection: ClickHouseConnection, connect: boolean) => void
   onDeleteDynamoKeys: (id: string) => void
   onDeletePostgres: (id: string) => void
+  onDeleteClickHouse: (id: string) => void
 }
 
 // The connect screen's sidebar: every saved connection, under its database's
-// heading (PostgreSQL, DynamoDB). Click one to see it in its form,
+// heading (PostgreSQL, DynamoDB, ClickHouse). Click one to see it in its form,
 // double-click to connect. New connection makes one for the database shown.
-export default function ConnectionsSidebar({ engine, postgres, dynamo, onNew, onPickPostgres, onPickDynamo, onPickDynamoKeys, onDeleteDynamoKeys, onDeletePostgres }: Props) {
+export default function ConnectionsSidebar({ engine, postgres, dynamo, clickhouse, onNew, onPickPostgres, onPickDynamo, onPickDynamoKeys, onPickClickHouse, onDeleteDynamoKeys, onDeletePostgres, onDeleteClickHouse }: Props) {
   const [filter, setFilter] = useState('')
   const [deleting, setDeleting] = useState<string | null>(null) // asking "delete?" for this id
   const [width, setWidth] = useSidebarWidth()
@@ -43,10 +51,11 @@ export default function ConnectionsSidebar({ engine, postgres, dynamo, onNew, on
   const pg = (postgres.lists?.saved ?? []).filter((c) => matches(`${c.name} ${c.config.host} ${c.config.database} ${c.config.user}`))
   const profiles = (dynamo.profiles ?? []).filter((p) => matches(`${p.name} ${p.region} ${p.kind}`))
   const keys = dynamo.keys.filter((k) => matches(`${k.name} ${k.accessKeyId} ${k.region}`))
-  const loaded = { postgres: postgres.lists !== null, dynamo: dynamo.profiles !== null }
-  const counts = { postgres: postgres.lists?.saved?.length ?? 0, dynamo: (dynamo.profiles?.length ?? 0) + dynamo.keys.length }
-  const shown = { postgres: pg.length, dynamo: profiles.length + keys.length }
-  const errors = { postgres: postgres.error, dynamo: dynamo.error }
+  const ch = (clickhouse.lists?.saved ?? []).filter((c) => matches(`${c.name} ${c.config.host} ${c.config.database} ${c.config.user}`))
+  const loaded = { postgres: postgres.lists !== null, dynamo: dynamo.profiles !== null, clickhouse: clickhouse.lists !== null }
+  const counts = { postgres: postgres.lists?.saved?.length ?? 0, dynamo: (dynamo.profiles?.length ?? 0) + dynamo.keys.length, clickhouse: clickhouse.lists?.saved?.length ?? 0 }
+  const shown = { postgres: pg.length, dynamo: profiles.length + keys.length, clickhouse: ch.length }
+  const errors = { postgres: postgres.error, dynamo: dynamo.error, clickhouse: clickhouse.error }
   const current = ENGINES.find((e) => e.id === engine)!
 
   const item = (key: string, active: boolean, engineId: Engine, name: ReactNode, sub: string, title: string, pick: (connect: boolean) => void, onDelete?: () => void) => (
@@ -122,6 +131,10 @@ export default function ConnectionsSidebar({ engine, postgres, dynamo, onNew, on
             item(`aws:${p.name}`, p.name === dynamo.selected && engine === 'dynamo' && !dynamo.selectedKeys, 'dynamo', p.name,
               `${p.region || 'no region set'} · ${PROFILE_KINDS[p.kind] ?? p.kind}`, `AWS profile ${p.name}`, (connect) => onPickDynamo(p.name, connect))),
         ], 'None yet: type access keys on the DynamoDB screen and save them, sign in with your browser, or run aws configure.')}
+        {section(ENGINES[2], ch.map((c) =>
+          item(`ch:${c.id}`, c.id === clickhouse.selectedId && engine === 'clickhouse', 'clickhouse', c.name, target(c),
+            `${target(c)} · ${c.config.user || 'default'} · last used ${timeAgo(c.lastUsed)}`, (connect) => onPickClickHouse(c, connect), () => onDeleteClickHouse(c.id))),
+          'None yet. Fill in the ClickHouse form and click Save to keep a connection here.')}
       </div>
       <SidebarResizer width={width} onResize={setWidth} />
     </aside>

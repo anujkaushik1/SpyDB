@@ -1,30 +1,36 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
-import { DBService, type ConnectionInfo, type ConnectionLists, type SavedConnection } from '../bindings/github.com/anujkaushik1/SpyDB/postgres'
+import type { ConnectionInfo } from '../bindings/github.com/anujkaushik1/SpyDB/postgres'
 import { errorMessage } from './Banner'
 import { connectionDetail, connectionTitle, pickerSections, sameTarget } from './connectionSearch'
 import { ChevronDownIcon, DatabaseIcon, SearchIcon, Spinner, TickIcon } from './icons'
 import { useDismiss } from './useDismiss'
 
-type Props = {
+// A saved connection as the picker needs it: either engine's fits (the
+// engine's own is what onSwitchConnection gets back).
+type SavedConnectionLike = { id: string; name: string; config: { host: string; port: number; user: string; database: string } }
+
+type Props<C extends SavedConnectionLike> = {
   connection: ConnectionInfo
+  // The engine's lists: its databases on this server, and its saved connections (DBService, or ClickHouse's Service).
+  lists: { ListDatabases: () => Promise<string[] | null>; SavedConnections: () => Promise<{ saved: C[] | null }> }
   onSwitchDatabase: (database: string) => Promise<void> // throws if the switch fails
-  onSwitchConnection: (connection: SavedConnection) => Promise<void> // likewise
+  onSwitchConnection: (connection: C) => Promise<void> // likewise
 }
 
-type Choice =
+type Choice<C> =
   | { kind: 'database'; database: string }
-  | { kind: 'connection'; connection: SavedConnection }
+  | { kind: 'connection'; connection: C }
 
-const choiceKey = (c: Choice) => (c.kind === 'database' ? `db:${c.database}` : `conn:${c.connection.id}`)
+const choiceKey = (c: Choice<SavedConnectionLike>) => (c.kind === 'database' ? `db:${c.database}` : `conn:${c.connection.id}`)
 
 // The switcher at the top of the sidebar: other databases on this server
-// (DBService.ListDatabases) and saved connections to other servers,
+// (lists.ListDatabases) and saved connections to other servers,
 // with one search for both. Picking either reconnects (the old connection
 // stays open until the new one works); each connection keeps its own tabs.
-export default function DatabasePicker({ connection, onSwitchDatabase, onSwitchConnection }: Props) {
+export default function DatabasePicker<C extends SavedConnectionLike>({ connection, lists: source, onSwitchDatabase, onSwitchConnection }: Props<C>) {
   const [open, setOpen] = useState(false)
   const [databases, setDatabases] = useState<string[] | null>(null)
-  const [lists, setLists] = useState<ConnectionLists | null>(null)
+  const [lists, setLists] = useState<{ saved: C[] | null } | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [filter, setFilter] = useState('')
   const [highlight, setHighlight] = useState(0) // index into choices, moved with ↑ / ↓
@@ -38,7 +44,7 @@ export default function DatabasePicker({ connection, onSwitchDatabase, onSwitchC
     if (!open) return
     setError(null)
     setFilter('')
-    Promise.allSettled([DBService.ListDatabases(), DBService.SavedConnections()]).then(([dbs, saved]) => {
+    Promise.allSettled([source.ListDatabases(), source.SavedConnections()]).then(([dbs, saved]) => {
       setDatabases(dbs.status === 'fulfilled' ? dbs.value ?? [] : [])
       setLists(saved.status === 'fulfilled' ? saved.value : null)
       const failed = [dbs, saved].find((r) => r.status === 'rejected') as PromiseRejectedResult | undefined
@@ -47,11 +53,11 @@ export default function DatabasePicker({ connection, onSwitchDatabase, onSwitchC
   }, [open])
 
   const sections = pickerSections(databases ?? [], lists, filter)
-  const choices: Choice[] = [
-    ...sections.databases.map((database): Choice => ({ kind: 'database', database })),
-    ...sections.saved.map((c): Choice => ({ kind: 'connection', connection: c })),
+  const choices: Choice<C>[] = [
+    ...sections.databases.map((database): Choice<C> => ({ kind: 'database', database })),
+    ...sections.saved.map((c): Choice<C> => ({ kind: 'connection', connection: c })),
   ]
-  const isCurrent = (c: Choice) =>
+  const isCurrent = (c: Choice<C>) =>
     c.kind === 'database' ? c.database === connection.database : sameTarget(c.connection.config, connection)
 
   useEffect(() => setHighlight(0), [filter, open])
@@ -59,7 +65,7 @@ export default function DatabasePicker({ connection, onSwitchDatabase, onSwitchC
     list.current?.querySelector('.db-menu-item.highlighted')?.scrollIntoView({ block: 'nearest' })
   }, [highlight])
 
-  const choose = async (choice: Choice) => {
+  const choose = async (choice: Choice<C>) => {
     if (isCurrent(choice)) {
       setOpen(false)
       return
@@ -88,7 +94,7 @@ export default function DatabasePicker({ connection, onSwitchDatabase, onSwitchC
     }
   }
 
-  const item = (choice: Choice, index: number) => {
+  const item = (choice: Choice<C>, index: number) => {
     const key = choiceKey(choice)
     const current = isCurrent(choice)
     const classes = ['db-menu-item', choice.kind === 'connection' && 'two-line', current && 'current', index === highlight && 'highlighted']

@@ -2,7 +2,10 @@ import { Events } from '@wailsio/runtime'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { DBService, type ConnectionInfo, type ConnectionLists, type SavedConnection, type SavedQuery, type SchemaInfo, type TableFilter, type TableInfo } from '../bindings/github.com/anujkaushik1/SpyDB/postgres'
 import { Service as Dynamo, type AWSIdentity, type AWSProfile, type Connection as DynamoConnection, type SavedKeys, type TableSummary } from '../bindings/github.com/anujkaushik1/SpyDB/dynamo'
+import { Service as ClickHouse, type ConnectionInfo as ClickHouseConnection, type ConnectionLists as ClickHouseLists, type SavedConnection as ClickHouseSaved } from '../bindings/github.com/anujkaushik1/SpyDB/clickhouse'
 import { errorMessage } from './Banner'
+import ClickHouseConnectionForm, { type ClickHouseFormRequest } from './ClickHouseConnectionForm'
+import { DEFAULT_CONFIG as CLICKHOUSE_DEFAULTS } from './clickhouseForm'
 import ConfirmDialog from './ConfirmDialog'
 import ConnectionForm, { type FormRequest } from './ConnectionForm'
 import ConnectionsSidebar, { ENGINES, type Engine } from './ConnectionsSidebar'
@@ -26,6 +29,7 @@ import { CodeIcon, MoonIcon, SunIcon, TableIcon } from './icons'
 import { isWindows } from './platform'
 import { upsertQuery } from './savedQueries'
 import { activeAfterClose, tabsToClose, type CloseCommand } from './tabActions'
+import { apiFor, clickhouseApi, type SqlEngine } from './sqlApi'
 import { completionSchema, type CompletionSchema } from './sqlCompletion'
 import { SqlSchemaContext } from './sqlSchema'
 
@@ -64,10 +68,26 @@ function App() {
   const [dynamoSelectedKeys, setDynamoSelectedKeys] = useState<string | null>(null)
   // Signed in to AWS and showing its DynamoDB tables, or null.
   const [dynamo, setDynamo] = useState<{ connection: DynamoConnection; identity: AWSIdentity } | null>(null)
+  // ClickHouse: its open connection, its databases with their tables (they
+  // play the part of Postgres's schemas), the editors' autocomplete, and its
+  // connect screen's lists and form. Kept apart from Postgres's, so each
+  // stays connected while the other is shown.
+  const [clickhouse, setClickhouse] = useState<ClickHouseConnection | null>(null)
+  const [chSchemas, setChSchemas] = useState<SchemaInfo[] | null>(null)
+  const [chSchemasLoading, setChSchemasLoading] = useState(false)
+  const [chSchemasError, setChSchemasError] = useState<string | null>(null)
+  const [chCompletion, setChCompletion] = useState<CompletionSchema | undefined>(undefined)
+  const [chLists, setChLists] = useState<ClickHouseLists | null>(null)
+  const [chListsError, setChListsError] = useState<string | null>(null)
+  const [chSelectedSaved, setChSelectedSaved] = useState<string | null>(null)
+  const [chFormRequest, setChFormRequest] = useState<ClickHouseFormRequest | null>(null)
   // The shown engine's connection; null while it shows its connect screen.
   const shownPostgres = engine === 'postgres' ? connection : null
   const shownDynamo = engine === 'dynamo' ? dynamo : null
-  const connectedTo: Record<Engine, boolean> = { postgres: !!connection, dynamo: !!dynamo }
+  const shownClickHouse = engine === 'clickhouse' ? clickhouse : null
+  // The SQL engine shown, for the table and query tabs opened now.
+  const sqlEngine: SqlEngine | null = shownPostgres ? 'postgres' : shownClickHouse ? 'clickhouse' : null
+  const connectedTo: Record<Engine, boolean> = { postgres: !!connection, dynamo: !!dynamo, clickhouse: !!clickhouse }
   // Its tables, shared by its sidebar and the Ctrl+P / ⌘P switcher.
   const [dynamoTables, setDynamoTables] = useState<TableSummary[] | null>(null)
   // The Table details dialog (right-click a table in a sidebar), or null.
@@ -127,12 +147,24 @@ function App() {
     }
   }, [])
 
+  const loadChLists = useCallback(async () => {
+    try {
+      setChLists(await ClickHouse.SavedConnections())
+      setChListsError(null)
+    } catch (err) {
+      setChListsError(errorMessage(err))
+    }
+  }, [])
+
   // The connect screen (the shown database isn't connected) lists every
   // database's saved connections: reload them on every return to it.
-  const onConnectScreen = (engine === 'postgres' && !connection) || (engine === 'dynamo' && !dynamo)
+  const onConnectScreen = (engine === 'postgres' && !connection) || (engine === 'dynamo' && !dynamo) || (engine === 'clickhouse' && !clickhouse)
   useEffect(() => {
-    if (onConnectScreen) loadLists()
-  }, [onConnectScreen, loadLists])
+    if (onConnectScreen) {
+      loadLists()
+      loadChLists()
+    }
+  }, [onConnectScreen, loadLists, loadChLists])
 
   const loadSchemas = useCallback(async () => {
     setSchemasLoading(true)
@@ -153,6 +185,25 @@ function App() {
   useEffect(() => {
     if (connection) loadSchemas()
   }, [connection, loadSchemas])
+
+  const loadChSchemas = useCallback(async () => {
+    setChSchemasLoading(true)
+    clickhouseApi.ListColumns()
+      .then((tables) => setChCompletion(completionSchema(tables ?? [])))
+      .catch(() => setChCompletion(undefined))
+    try {
+      setChSchemas((await clickhouseApi.ListTables()) ?? [])
+      setChSchemasError(null)
+    } catch (err) {
+      setChSchemasError(errorMessage(err))
+    } finally {
+      setChSchemasLoading(false)
+    }
+  }, [])
+
+  useEffect(() => {
+    if (clickhouse) loadChSchemas()
+  }, [clickhouse, loadChSchemas])
 
   const loadDynamoTables = useCallback(async () => {
     setDynamoTablesLoading(true)
@@ -177,7 +228,7 @@ function App() {
   // of the whole window; so does F5 on Windows, where that's the key for it
   // (the window itself never reloads: Wails turns WebView2's off).
   useEffect(() => {
-    if (!shownPostgres && !shownDynamo) return
+    if (!shownPostgres && !shownDynamo && !shownClickHouse) return
     const onKeyDown = (e: KeyboardEvent) => {
       if (isWindows && e.key === 'F5') {
         e.preventDefault()
@@ -194,16 +245,21 @@ function App() {
         setPaletteOpen(true)
       } else if (key === 't') {
         e.preventDefault()
-        if (shownPostgres) newQueryTab()
-        else newPartiqlTab()
+        if (shownDynamo) newPartiqlTab()
+        else newQueryTab()
       }
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [shownPostgres, shownDynamo])
+  }, [shownPostgres, shownDynamo, shownClickHouse])
 
-  // The shown engine's tabs. DynamoDB's belong to the profile and region they were opened in.
-  const workspace = shownPostgres ? targetKey(shownPostgres) : shownDynamo ? `dynamo|${shownDynamo.connection.profile}|${shownDynamo.connection.region}` : null
+  // The shown engine's tabs. DynamoDB's belong to the profile and region they
+  // were opened in; ClickHouse's are named apart from a Postgres server on
+  // the same host and port.
+  const workspace = shownPostgres ? targetKey(shownPostgres)
+    : shownDynamo ? `dynamo|${shownDynamo.connection.profile}|${shownDynamo.connection.region}`
+    : shownClickHouse ? `clickhouse|${targetKey(shownClickHouse)}`
+    : null
   const workspaceTabs = tabs.filter((t) => t.workspace === workspace)
   const activeTab = (workspace && activeTabs[workspace]) || ''
   const setActiveTab = (id: string) => {
@@ -266,11 +322,31 @@ function App() {
     loadLists()
   }
 
+  // The same for ClickHouse's connect screen: its own saved connections and form.
+  const pickChConnection = (c: ClickHouseSaved, saved: boolean, connect: boolean) => {
+    setChSelectedSaved(saved ? c.id : null)
+    setChFormRequest((r) => ({ config: c.config, savedId: saved ? c.id : null, name: saved ? c.name : '', connect, seq: (r?.seq ?? 0) + 1 }))
+  }
+  const newChConnection = () => {
+    setChSelectedSaved(null)
+    setChFormRequest((r) => ({ config: { ...CLICKHOUSE_DEFAULTS }, savedId: null, name: '', connect: false, seq: (r?.seq ?? 0) + 1 }))
+  }
+  const deleteChSaved = async (id: string) => {
+    try {
+      await ClickHouse.DeleteConnection(id)
+      if (id === chSelectedSaved) setChSelectedSaved(null)
+    } catch (err) {
+      setChListsError(errorMessage(err))
+    }
+    loadChLists()
+  }
+
   // A connection picked in the connect screen's sidebar: its database's form shows it.
   const pickFromSidebar = {
     postgres: (c: SavedConnection, connect: boolean) => { showEngine('postgres'); pickConnection(c, true, connect) },
     dynamo: (name: string, connect: boolean) => { showEngine('dynamo'); setDynamoProfile(name); setDynamoSelectedKeys(null); setDynamoPick((p) => ({ name, connect, seq: (p?.seq ?? 0) + 1 })) },
     dynamoKeys: (id: string, connect: boolean) => { showEngine('dynamo'); setDynamoSelectedKeys(id); setDynamoPick((p) => ({ keys: id, connect, seq: (p?.seq ?? 0) + 1 })) },
+    clickhouse: (c: ClickHouseSaved, connect: boolean) => { showEngine('clickhouse'); pickChConnection(c, true, connect) },
   }
   const deleteDynamoKeys = async (id: string) => {
     try {
@@ -281,7 +357,7 @@ function App() {
       setDynamoProfilesError(errorMessage(err))
     }
   }
-  const newForEngine = () => (engine === 'postgres' ? newConnection() : showEngine('dynamo'))
+  const newForEngine = () => (engine === 'postgres' ? newConnection() : engine === 'clickhouse' ? newChConnection() : showEngine('dynamo'))
 
   // After switching database or server. The old connection's tabs stay in
   // their workspace; this one's (if any) come back.
@@ -328,15 +404,47 @@ function App() {
     }
   }
 
+  // ClickHouse's connection, as Postgres's above: disconnecting keeps its
+  // workspaces' tabs, a switch gives the sidebar a new connection to list.
+  const changeClickHouse = (next: ClickHouseConnection | null) => {
+    setClickhouse(next)
+    if (!next) {
+      setChSchemas(null)
+      setPaletteOpen(false)
+    }
+  }
+  const reconnectedCh = (info: ClickHouseConnection) => {
+    setChSchemas(null)
+    setPaletteOpen(false)
+    setClickhouse(info)
+  }
+  const switchChDatabase = async (database: string) => {
+    reconnectedCh(await ClickHouse.SwitchDatabase(database))
+  }
+  const switchChConnection = async (c: ClickHouseSaved) => {
+    reconnectedCh(await ClickHouse.Connect(c.config))
+    setChSelectedSaved(c.id)
+    setChFormRequest((r) => ({ config: c.config, savedId: c.id, name: c.name, connect: false, seq: (r?.seq ?? 0) + 1 }))
+  }
+  const disconnectClickHouse = async () => {
+    setDisconnecting(true)
+    try {
+      await ClickHouse.Disconnect()
+      changeClickHouse(null)
+    } finally {
+      setDisconnecting(false)
+    }
+  }
+
   // Opens a tab, or switches to it if it's already open.
   const openTab = (tab: Tab) => {
     setTabs((current) => (current.some((t) => t.id === tab.id) ? current : [...current, tab]))
     setActiveTab(tab.id)
   }
   // Ids include the workspace, so the same table on two servers gets two tabs
-  // (and two result stores on the Go side).
+  // (and two result stores on the Go side). The tab keeps the engine shown.
   const openTable = (table: TableInfo) => {
-    if (workspace) openTab({ id: `${workspace}|table:${table.qualifiedName}`, workspace, kind: 'table', title: table.name, table })
+    if (workspace) openTab({ id: `${workspace}|table:${table.qualifiedName}`, workspace, kind: 'table', engine: sqlEngine ?? 'postgres', title: table.name, table })
   }
   // A foreign key value clicked in a grid: open the table it points at (or
   // switch to its tab) filtered to that row. A table the sidebar doesn't list
@@ -350,7 +458,7 @@ function App() {
     const preset = { filters, seq: ++presetSeq.current }
     setTabs((current) => current.some((t) => t.id === id)
       ? current.map((t) => (t.id === id && t.kind === 'table' ? { ...t, preset } : t))
-      : [...current, { id, workspace, kind: 'table', title: table.name, table, preset }])
+      : [...current, { id, workspace, kind: 'table', engine: sqlEngine ?? 'postgres', title: table.name, table, preset }])
     setActiveTab(id)
   }
   const openDynamoTable = (table: string) => {
@@ -362,9 +470,9 @@ function App() {
     openTab({ id: `${workspace}|connections`, workspace, kind: 'connections', title: 'Connections', config })
   }
   const newQueryTab = () => {
-    if (!workspace) return
+    if (!workspace || !sqlEngine) return
     queryNumber.current += 1
-    openTab({ id: `query-${queryNumber.current}`, workspace, kind: 'query', title: `Query ${queryNumber.current}` })
+    openTab({ id: `query-${queryNumber.current}`, workspace, kind: 'query', engine: sqlEngine, title: `Query ${queryNumber.current}` })
   }
   const newPartiqlTab = () => {
     if (!workspace) return
@@ -374,11 +482,11 @@ function App() {
 
   // A saved query opens in a query tab, or switches to the one already showing it.
   const openSavedQuery = (q: SavedQuery) => {
-    if (!workspace) return
+    if (!workspace || !sqlEngine) return
     const open = workspaceTabs.find((t) => t.kind === 'query' && t.savedQueryId === q.id)
     if (open) return setActiveTab(open.id)
     queryNumber.current += 1
-    openTab({ id: `query-${queryNumber.current}`, workspace, kind: 'query', title: q.name, savedQueryId: q.id, initialSql: q.sql })
+    openTab({ id: `query-${queryNumber.current}`, workspace, kind: 'query', engine: sqlEngine, title: q.name, savedQueryId: q.id, initialSql: q.sql })
   }
 
   // Save from a query tab: name null updates the saved query the tab belongs
@@ -445,6 +553,7 @@ function App() {
   // A second tab like this one, right after it: a table with the same
   // filters, a query with the same SQL (not linked to its saved query), a
   // DynamoDB table from its first page, or a PartiQL tab with the same text.
+  // A SQL tab's copy talks to the same engine.
   const duplicateTab = (id: string) => {
     const tab = workspaceTabs.find((t) => t.id === id)
     if (!tab || !workspace) return
@@ -453,12 +562,12 @@ function App() {
     if (tab.kind === 'table') {
       duplicateSeq.current += 1
       copy = {
-        id: `${tab.id}#${duplicateSeq.current}`, workspace, kind: 'table', title: tab.title, table: tab.table,
+        id: `${tab.id}#${duplicateSeq.current}`, workspace, kind: 'table', engine: tab.engine, title: tab.title, table: tab.table,
         preset: { filters: state?.filters ?? tab.preset?.filters ?? [], seq: ++presetSeq.current },
       }
     } else if (tab.kind === 'query') {
       queryNumber.current += 1
-      copy = { id: `query-${queryNumber.current}`, workspace, kind: 'query', title: `${tab.title} (copy)`, initialSql: state?.sql ?? tab.initialSql ?? '' }
+      copy = { id: `query-${queryNumber.current}`, workspace, kind: 'query', engine: tab.engine, title: `${tab.title} (copy)`, initialSql: state?.sql ?? tab.initialSql ?? '' }
     } else if (tab.kind === 'dynamo-table') {
       duplicateSeq.current += 1
       copy = { id: `${tab.id}#${duplicateSeq.current}`, workspace, kind: 'dynamo-table', title: tab.title, table: tab.table }
@@ -509,6 +618,12 @@ function App() {
             {shownDynamo.connection.profile} · {shownDynamo.connection.region}
           </span>
         )}
+        {shownClickHouse && (
+          <span className="titlebar-status">
+            <span className="status-dot" aria-hidden="true" />
+            {shownClickHouse.database}
+          </span>
+        )}
       </header>
 
       <div className="workspace">
@@ -522,8 +637,8 @@ function App() {
                 {connectedTo[id] && <span className="rail-engine-dot" aria-label="connected" />}
               </button>
             ))}
-            {shownPostgres && <span className="rail-sep" aria-hidden="true" />}
-            {shownPostgres && (
+            {sqlEngine && <span className="rail-sep" aria-hidden="true" />}
+            {sqlEngine && (
               <>
                 <button type="button" className={sidebarView === 'tables' ? 'rail-btn active' : 'rail-btn'}
                         onClick={() => setSidebarView('tables')} aria-pressed={sidebarView === 'tables'} title="Tables & views">
@@ -546,12 +661,15 @@ function App() {
             engine={engine}
             postgres={{ lists, error: listsError, selectedId: selectedSaved }}
             dynamo={{ profiles: dynamoProfiles, keys: dynamoKeys, error: dynamoProfilesError, selected: dynamoProfile, selectedKeys: dynamoSelectedKeys }}
+            clickhouse={{ lists: chLists, error: chListsError, selectedId: chSelectedSaved }}
             onNew={newForEngine}
             onPickPostgres={pickFromSidebar.postgres}
             onPickDynamo={pickFromSidebar.dynamo}
             onPickDynamoKeys={pickFromSidebar.dynamoKeys}
+            onPickClickHouse={pickFromSidebar.clickhouse}
             onDeleteDynamoKeys={deleteDynamoKeys}
             onDeletePostgres={deleteSaved}
+            onDeleteClickHouse={deleteChSaved}
           />
         )}
         {shownPostgres && (
@@ -568,7 +686,7 @@ function App() {
                 onDelete={deleteSavedQuery}
               />
             ) : undefined}
-            databasePicker={<DatabasePicker connection={shownPostgres} onSwitchDatabase={switchDatabase} onSwitchConnection={switchConnection} />}
+            databasePicker={<DatabasePicker connection={shownPostgres} lists={DBService} onSwitchDatabase={switchDatabase} onSwitchConnection={switchConnection} />}
             schemas={schemas}
             loading={schemasLoading}
             error={schemasError}
@@ -585,6 +703,35 @@ function App() {
             disconnecting={disconnecting}
           />
         )}
+        {shownClickHouse && (
+          <SchemaSidebar
+            content={sidebarView === 'queries' ? (
+              <SavedQueriesPanel
+                queries={savedQueries}
+                error={queriesError}
+                loading={queriesLoading}
+                currentDatabase={shownClickHouse.database}
+                onRefresh={loadSavedQueries}
+                onOpen={openSavedQuery}
+                onRename={renameSavedQuery}
+                onDelete={deleteSavedQuery}
+              />
+            ) : undefined}
+            databasePicker={<DatabasePicker connection={shownClickHouse} lists={ClickHouse} onSwitchDatabase={switchChDatabase} onSwitchConnection={switchChConnection} />}
+            schemas={chSchemas}
+            loading={chSchemasLoading}
+            error={chSchemasError}
+            onRefresh={loadChSchemas}
+            activeTable={activeTable}
+            onOpenTable={openTable}
+            onTableDetails={(table) => setDetails({ engine: 'clickhouse', table })}
+            onOpenPalette={() => setPaletteOpen(true)}
+            connection={shownClickHouse}
+            server={{ label: 'ClickHouse', short: 'CH' }}
+            onDisconnect={disconnectClickHouse}
+            disconnecting={disconnecting}
+          />
+        )}
         {shownDynamo && (
           <DynamoSidebar connection={shownDynamo.connection} identity={shownDynamo.identity}
                          tables={dynamoTables} loading={dynamoTablesLoading} error={dynamoTablesError}
@@ -593,14 +740,21 @@ function App() {
                          onDisconnect={disconnectDynamo} disconnecting={disconnecting} />
         )}
         <SqlSchemaContext.Provider value={completion}>
-        <main className={shownPostgres || shownDynamo ? 'main-area' : 'content'}>
-          {/* Stays mounted (and renders nothing) while connected or on DynamoDB, so the form keeps its values. */}
+        <main className={shownPostgres || shownDynamo || shownClickHouse ? 'main-area' : 'content'}>
+          {/* Stays mounted (and renders nothing) while connected or on another engine, so the form keeps its values. */}
           <ConnectionForm
             connection={connection}
             onConnectionChange={changeConnection}
             request={formRequest}
             onSaved={(c) => { setSelectedSaved(c.id); loadLists() }}
             hidden={engine !== 'postgres'}
+          />
+          <ClickHouseConnectionForm
+            connection={clickhouse}
+            onConnectionChange={changeClickHouse}
+            request={chFormRequest}
+            onSaved={(c) => { setChSelectedSaved(c.id); loadChLists() }}
+            hidden={engine !== 'clickhouse'}
           />
           {/* Mounted whenever DynamoDB is signed out (hidden behind Postgres's form), so the
               sidebar's DynamoDB list has its profiles and a pick there lands in it. */}
@@ -622,7 +776,7 @@ function App() {
               </p>
             </div>
           )}
-          {shownPostgres && workspaceTabs.length === 0 && (
+          {sqlEngine && workspaceTabs.length === 0 && (
             <div className="workspace-empty">
               <span className="workspace-empty-icon"><TableIcon /></span>
               <p className="workspace-empty-title">Open a table</p>
@@ -640,17 +794,20 @@ function App() {
               so coming back keeps its page, filters, SQL, results and unsaved edits. */}
           {tabs.map((tab) => {
             const shown = tab.workspace === workspace && tab.id === activeTab
-            return (
+            // A SQL tab's engine: its calls, its sidebar to reload, and its autocomplete (ClickHouse's columns over Postgres's).
+            const ch = (tab.kind === 'table' || tab.kind === 'query') && tab.engine === 'clickhouse'
+            const onSchemaChange = ch ? loadChSchemas : loadSchemas
+            const panel = (
               <div key={tab.id} role="tabpanel" className={`tab-panel tab-panel-${tab.kind}`} hidden={!shown}>
                 {tab.kind === 'table' && (
-                  <TableTab table={tab.table} tabId={tab.id} preset={tab.preset} onSchemaChange={loadSchemas}
+                  <TableTab api={apiFor(tab.engine)} table={tab.table} tabId={tab.id} preset={tab.preset} onSchemaChange={onSchemaChange}
                             onDirtyChange={(dirty) => setTabDirty(tab.id, dirty)} onFollow={followKey}
                             onFiltersChange={(filters) => { tabState.current[tab.id] = { ...tabState.current[tab.id], filters } }}
                             refreshSignal={refreshes[tab.id]} />
                 )}
                 {tab.kind === 'query' && (
-                  <QueryTab tabId={tab.id} title={tab.title} initialSql={tab.initialSql ?? ''} linked={!!tab.savedQueryId}
-                            database={connection?.database ?? ''} active={shown} onSchemaChange={loadSchemas}
+                  <QueryTab api={apiFor(tab.engine)} tabId={tab.id} title={tab.title} initialSql={tab.initialSql ?? ''} linked={!!tab.savedQueryId}
+                            database={(ch ? clickhouse?.database : connection?.database) ?? ''} active={shown} onSchemaChange={onSchemaChange}
                             onDirtyChange={(dirty) => setTabDirty(tab.id, dirty)}
                             onSaveQuery={(sql, name) => saveQueryFromTab(tab.id, sql, name)}
                             onSqlChange={(sql) => { tabState.current[tab.id] = { ...tabState.current[tab.id], sql } }} />
@@ -668,6 +825,7 @@ function App() {
                 )}
               </div>
             )
+            return ch ? <SqlSchemaContext.Provider key={tab.id} value={chCompletion}>{panel}</SqlSchemaContext.Provider> : panel
           })}
         </main>
         </SqlSchemaContext.Provider>
@@ -720,6 +878,13 @@ function App() {
       {shownPostgres && paletteOpen && (
         <TablePalette
           schemas={schemas ?? []}
+          onOpen={(table) => { openTable(table); setPaletteOpen(false) }}
+          onClose={() => setPaletteOpen(false)}
+        />
+      )}
+      {shownClickHouse && paletteOpen && (
+        <TablePalette
+          schemas={chSchemas ?? []}
           onOpen={(table) => { openTable(table); setPaletteOpen(false) }}
           onClose={() => setPaletteOpen(false)}
         />

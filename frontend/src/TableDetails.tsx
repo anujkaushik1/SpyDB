@@ -1,23 +1,35 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
+import { Service as ClickHouse, type TableDescription as ClickHouseTable } from '../bindings/github.com/anujkaushik1/SpyDB/clickhouse'
 import { Service as Dynamo, type TableDetails as DynamoTable } from '../bindings/github.com/anujkaushik1/SpyDB/dynamo'
 import { DBService, type TableDescription, type TableInfo } from '../bindings/github.com/anujkaushik1/SpyDB/postgres'
 import { errorMessage } from './Banner'
+import { columnDefault, columnKeys } from './clickhouseDetails'
 import { formatSize } from './dynamo/itemGrid'
 import TableDetailsDialog, { type DetailsSection, type Fact } from './TableDetailsDialog'
 
-export type DetailsTarget = { engine: 'postgres'; table: TableInfo } | { engine: 'dynamo'; table: string }
+// ClickHouse's TableInfo has every field of Postgres's (and the engine), so
+// its tables arrive as the same type.
+export type DetailsTarget =
+  | { engine: 'postgres'; table: TableInfo }
+  | { engine: 'dynamo'; table: string }
+  | { engine: 'clickhouse'; table: TableInfo }
 
 // Table details for a Postgres table (DBService.DescribeTable: facts,
 // columns, indexes, foreign keys) or a DynamoDB table (Dynamo.DescribeTable:
-// its key, counts, capacity, indexes), read when opened.
+// its key, counts, capacity, indexes), read when opened. A ClickHouse table
+// (ClickHouse.DescribeTable) shows its engine, keys, columns and the CREATE
+// statement.
 export default function TableDetails({ target, onClose }: { target: DetailsTarget; onClose: () => void }) {
   const [pg, setPg] = useState<TableDescription | null>(null)
   const [dy, setDy] = useState<DynamoTable | null>(null)
+  const [ch, setCh] = useState<ClickHouseTable | null>(null)
   const [error, setError] = useState<string | null>(null)
   useEffect(() => {
-    setPg(null); setDy(null); setError(null)
+    setPg(null); setDy(null); setCh(null); setError(null)
     const call = target.engine === 'postgres'
       ? DBService.DescribeTable(target.table.schema, target.table.name).then(setPg)
+      : target.engine === 'clickhouse'
+      ? ClickHouse.DescribeTable(target.table.schema, target.table.name).then(setCh)
       : Dynamo.DescribeTable(target.table).then(setDy)
     call.catch((err) => setError(errorMessage(err)))
   }, [target])
@@ -28,7 +40,29 @@ export default function TableDetails({ target, onClose }: { target: DetailsTarge
   let subtitle: string | undefined
   let facts: Fact[] = []
   let sections: DetailsSection[] = []
-  if (target.engine === 'postgres') {
+  let extra: ReactNode
+  if (target.engine === 'clickhouse') {
+    title = target.table.qualifiedName
+    subtitle = `ClickHouse ${ch?.kind ?? target.table.kind}`
+    if (ch) {
+      const key = (expr: string, k: string) => (expr ? <code key={k}>{expr}</code> : '— (none)')
+      facts = [
+        ['Engine', ch.engine],
+        ['Rows', ch.estimatedRows == null ? '— (a view)' : `~${count(ch.estimatedRows)} · the engine’s own count, not a scan`],
+        ['Size on disk', ch.sizeBytes == null ? '—' : `${formatSize(ch.sizeBytes)} · compressed`],
+        ['Sorting key', key(ch.sortingKey, 's')],
+        ['Primary key', key(ch.primaryKey, 'p')],
+        ['Partition key', key(ch.partitionKey, 'r')],
+        ...(ch.comment ? [['Comment', ch.comment] as Fact] : []),
+      ]
+      sections = [
+        { title: 'Columns', columns: ['Name', 'Type', 'Default', 'In key', 'Comment'],
+          rows: (ch.columns ?? []).map((c) => [<code key="n">{c.name}</code>, c.type, columnDefault(c) ? <code key="d">{columnDefault(c)}</code> : '', columnKeys(c), c.comment]) },
+      ]
+      // SHOW CREATE TABLE: everything the sections leave out (settings, TTL, codecs).
+      if (ch.create) extra = <pre className="details-create">{ch.create}</pre>
+    }
+  } else if (target.engine === 'postgres') {
     title = target.table.qualifiedName
     subtitle = `PostgreSQL ${pg?.kind ?? target.table.kind}`
     if (pg) {
@@ -72,5 +106,5 @@ export default function TableDetails({ target, onClose }: { target: DetailsTarge
       ]
     }
   }
-  return <TableDetailsDialog title={title} subtitle={subtitle} facts={facts} sections={sections} loading={!pg && !dy} error={error} onClose={onClose} />
+  return <TableDetailsDialog title={title} subtitle={subtitle} facts={facts} sections={sections} extra={extra} loading={!pg && !dy && !ch} error={error} onClose={onClose} />
 }

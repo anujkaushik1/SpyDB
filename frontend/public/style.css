@@ -52,6 +52,7 @@
     --shadow: rgba(0, 0, 0, 0.55);
     --pg: #8fb8e0;     /* each database's colour: its mark, its rail button */
     --dynamo: #f5b45c;
+    --clickhouse: #f2c94c;
     --code-keyword: #bb9af7;
     --code-string: #9ece6a;
     --code-number: #ff9e64;
@@ -130,6 +131,7 @@
     --shadow: rgba(20, 20, 30, 0.18);
     --pg: #336791;
     --dynamo: #c2410c;
+    --clickhouse: #b58a00;
     --code-keyword: #7c3aed;
     --code-string: #15803d;
     --code-number: #c2410c;
@@ -523,6 +525,9 @@ html:not([data-platform="mac"]) .titlebar { display: none; }
 }
 .col-host { grid-column: span 3; }
 .col-port { grid-column: span 1; }
+/* The ClickHouse form's Secure (HTTPS) box: a checkbox and its words on one line. */
+.secure-field { flex-direction: row; align-items: center; gap: 8px; font-size: 13px; color: var(--text); cursor: pointer; }
+.secure-field input { margin: 0; }
 .col-full { grid-column: 1 / -1; }
 
 .label {
@@ -1882,8 +1887,10 @@ kbd {
 .conn-icon svg { width: 15px; height: 15px; }
 .conn-icon-postgres, .conn-group-logo.conn-icon-postgres { color: var(--pg); }
 .conn-icon-dynamo, .conn-group-logo.conn-icon-dynamo { color: var(--dynamo); }
+.conn-icon-clickhouse, .conn-group-logo.conn-icon-clickhouse { color: var(--clickhouse); }
 .conn-icon.conn-icon-postgres { background: color-mix(in srgb, var(--pg) 12%, transparent); }
 .conn-icon.conn-icon-dynamo { background: color-mix(in srgb, var(--dynamo) 12%, transparent); }
+.conn-icon.conn-icon-clickhouse { background: color-mix(in srgb, var(--clickhouse) 12%, transparent); }
 .conn-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .conn-name, .conn-sub { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .conn-name { font-size: 13px; font-weight: 600; color: var(--text); }
@@ -2278,6 +2285,7 @@ body.resizing * { cursor: col-resize !important; user-select: none !important; -
 .rail-engine:hover { color: var(--text); background: var(--hover); }
 .rail-engine-postgres.active { --engine: var(--pg); }
 .rail-engine-dynamo.active { --engine: var(--dynamo); }
+.rail-engine-clickhouse.active { --engine: var(--clickhouse); }
 .rail-engine.active {
     color: var(--engine);
     background: color-mix(in srgb, var(--engine) 18%, transparent);
@@ -2802,6 +2810,8 @@ body.resizing-rows * { cursor: row-resize !important; user-select: none !importa
 .details-table tr:last-child td { border-bottom: none; }
 .details-note { margin: 0; font-size: 12.5px; color: var(--text-subtle); }
 .details-error { margin: 0 0 12px; font-size: 13px; color: var(--error); }
+/* A CREATE statement under the sections (ClickHouse's SHOW CREATE TABLE). */
+.details-create { margin: 16px 0 0; padding: 10px 12px; font-family: var(--font-mono); font-size: 12px; line-height: 1.45; color: var(--text-muted); background: var(--grid-head); border: 1px solid var(--border); border-radius: 6px; white-space: pre-wrap; overflow-wrap: anywhere; }
 
 /* The JSON editor's search: how many matches, and which one (live, as you type). */
 .json-modal .cm-search .json-search-count { margin: 0 8px 0 2px; font-size: 11.5px; line-height: 1; color: var(--text-subtle); white-space: nowrap; }

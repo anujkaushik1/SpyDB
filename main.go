@@ -6,6 +6,7 @@ import (
 	"runtime"
 	"time"
 
+	"github.com/anujkaushik1/SpyDB/clickhouse"
 	"github.com/anujkaushik1/SpyDB/dynamo"
 	"github.com/anujkaushik1/SpyDB/postgres"
 	"github.com/anujkaushik1/SpyDB/updater"
@@ -35,6 +36,7 @@ func main() {
 		Services: []application.Service{
 			application.NewService(&postgres.DBService{}),
 			application.NewService(&dynamo.Service{}),
+			application.NewService(&clickhouse.Service{}),
 			application.NewService(zoom),
 			application.NewService(&updater.Service{}),
 		},
