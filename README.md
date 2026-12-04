@@ -212,7 +212,7 @@ wails3 build                              # binary in bin/
 wails3 task package                       # macOS app bundle in bin/spydb.app
 ```
 
-The end-to-end tests click through the real app in headless Chrome against test databases with made-up data; GitHub runs them on Ubuntu 22.04 and 24.04, Windows and macOS on every push, with Postgres, DynamoDB Local and ClickHouse on each (ClickHouse runs under WSL on Windows, which has no build of its own).
+The end-to-end tests click through the real app in headless Chrome against test databases with made-up data; GitHub runs them on Ubuntu 22.04 and 24.04, Windows and macOS on every push, with Postgres and DynamoDB Local on each and ClickHouse on Ubuntu and macOS (it has no Windows build, and its Linux build doesn't run under the WSL the runners have; its code is plain HTTP, the same on every OS).
 ## Building for Ubuntu and Windows
 
 ```sh

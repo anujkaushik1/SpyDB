@@ -6,8 +6,10 @@
 #     person would: connect, open tables, edit, save, delete, query, switch.
 # Postgres, DynamoDB Local and ClickHouse run on the test computer itself,
 # with made-up data; nothing here reaches AWS or any real database.
-# ClickHouse has no Windows build: there it runs on Ubuntu under WSL, and
-# the Windows app talks to it over localhost as it would to any server.
+# ClickHouse has no Windows build, and its Linux build hangs under WSL 1 (the
+# only WSL GitHub's Windows runners can run): the Windows job tests Postgres
+# and DynamoDB and skips ClickHouse, whose Go code is plain HTTP, the same on
+# every OS, and is tested on Ubuntu (Docker, 25.3) and macOS (the newest).
 # Runs on every push to a branch, or from Actions → "End-to-end tests" → Run.
 name: End-to-end tests
 
@@ -65,29 +67,6 @@ jobs:
           curl -fsSL https://clickhouse.com/ | sh
           nohup ./clickhouse server > ch.log 2>&1 &
 
-      - name: "Windows: ClickHouse on Ubuntu under WSL"
-        if: runner.os == 'Windows'
-        uses: Vampire/setup-wsl@v5
-        with:
-          distribution: Ubuntu-24.04
-          wsl-version: 1
-
-      - name: "Windows: get ClickHouse's Linux build into WSL"
-        if: runner.os == 'Windows'
-        shell: wsl-bash {0}
-        run: |
-          mkdir -p ~/ch && cd ~/ch
-          curl -fsSL https://clickhouse.com/ | sh
-          ./clickhouse --version
-
-      - name: "Windows: start ClickHouse in WSL, kept alive by a Windows process"
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          # A background process started inside the WSL shell step dies with it; one
-          # started from Windows (wsl.exe stays running) lives on for the later steps.
-          Start-Process -FilePath wsl -ArgumentList '-d','Ubuntu-24.04','--','bash','-lc','cd ~/ch && exec ./clickhouse server > ch.log 2>&1' -WindowStyle Hidden
-
       - name: "Windows: its own Postgres, trusting this computer"
         if: runner.os == 'Windows'
         shell: pwsh
@@ -121,10 +100,11 @@ jobs:
           cd "$RUNNER_TEMP/ddb"
           nohup java -Djava.library.path=./DynamoDBLocal_lib -jar DynamoDBLocal.jar -inMemory -sharedDb -port 8000 > ddb.log 2>&1 &
 
-      - name: Wait for all three
+      - name: Wait for the databases
         run: |
+          ch_up() { [ "$RUNNER_OS" = Windows ] || curl -s http://127.0.0.1:8123/ping | grep -q Ok; }
           for i in $(seq 1 90); do
-            pg_isready -h localhost -p 5432 -q && curl -s -o /dev/null http://127.0.0.1:8000 && curl -s http://127.0.0.1:8123/ping | grep -q Ok && { echo "all up"; exit 0; }
+            pg_isready -h localhost -p 5432 -q && curl -s -o /dev/null http://127.0.0.1:8000 && ch_up && { echo "all up"; exit 0; }
             sleep 2
           done
           echo "the databases didn't start"
@@ -156,17 +136,18 @@ jobs:
       - name: Go tests, with the databases
         env:
           SPYDB_DYNAMO_LOCAL: http://127.0.0.1:8000
-          SPYDB_CLICKHOUSE: http://127.0.0.1:8123
           SPYDB_TEST_HOST: localhost
           SPYDB_TEST_DATABASE: postgres
         run: |
           tags=""
           if [ "$RUNNER_OS" = Linux ]; then tags=gtk3; fi # Ubuntu 22.04's window libraries, as the .deb is built
+          if [ "$RUNNER_OS" != Windows ]; then export SPYDB_CLICKHOUSE=http://127.0.0.1:8123; fi # no ClickHouse on Windows: its tests skip
           SPYDB_TEST_USER="$E2E_PG_USER" go test -tags "$tags" ./... -count=1
 
       - name: The app in Chrome (e2e/run.mjs)
         if: ${{ !cancelled() }} # even if a Go test failed: this says what works for a person
-        run: node e2e/run.mjs
+        run: |
+          if [ "$RUNNER_OS" = Windows ]; then node e2e/run.mjs postgres dynamo; else node e2e/run.mjs; fi
 
       - name: "Ubuntu: the real window opens, on a virtual screen"
         if: ${{ !cancelled() && runner.os == 'Linux' }}
