@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/anujkaushik1/SpyDB/inlist"
 )
 
 // TableQuery asks for one page of a table tab.
@@ -65,10 +67,14 @@ type TablePage struct {
 
 // Filter SQL per operator; %s is the quoted column, %s the value as the
 // column's own type (typedValue), so `id = 5` works on a UInt32 column and
-// bad input ("abc" for a number) gets ClickHouse's own error.
+// bad input ("abc" for a number) gets ClickHouse's own error. in and
+// not_in get their values (inlist.Split) as a list of those, which the
+// primary key index answers as a set.
 var filterOperators = map[string]string{
 	"eq":          "%s = %s",
 	"neq":         "%s <> %s",
+	"in":          "%s IN (%s)",
+	"not_in":      "%s NOT IN (%s)",
 	"gt":          "%s > %s",
 	"gte":         "%s >= %s",
 	"lt":          "%s < %s",
@@ -263,6 +269,16 @@ func buildTableQuery(q TableQuery, columns []column, keyNames []string) (string,
 				value = "%" + value
 			}
 			where = append(where, fmt.Sprintf(pattern, col, p.add(value)))
+		case "in", "not_in":
+			values := inlist.Split(f.Value)
+			if len(values) == 0 {
+				return "", nil, fmt.Errorf("Give the %s filter on %s at least one value, separated by commas.", strings.ReplaceAll(f.Operator, "_", " "), c.Name)
+			}
+			typed := make([]string, len(values))
+			for i, v := range values {
+				typed[i] = typedValue(c.Type, v, p)
+			}
+			where = append(where, fmt.Sprintf(pattern, col, strings.Join(typed, ", ")))
 		default:
 			where = append(where, fmt.Sprintf(pattern, col, typedValue(c.Type, f.Value, p)))
 		}

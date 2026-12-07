@@ -452,6 +452,14 @@ func TestTableDataPagesSortFilters(t *testing.T) {
 		{"is_not_null and gt", []TableFilter{{"note", "is_not_null", ""}, {"id", "gt", "240"}}, "note IS NOT NULL AND id > 240"},
 		{"bool eq", []TableFilter{{"flag", "eq", "true"}, {"id", "lte", "10"}}, "flag AND id <= 10"},
 		{"nothing matches", []TableFilter{{"id", "eq", "999"}}, "id = 999"},
+		{"in", []TableFilter{{"id", "in", " 3, 5 ,7, 999,"}}, "id IN (3, 5, 7, 999)"},
+		{"in, one value", []TableFilter{{"id", "in", "7"}}, "id IN (7)"},
+		{"in on text, quotes keep a comma", []TableFilter{{"note", "in", `"note 50%1", 'note 50%2', "no, such"`}}, "note IN ('note 50%1', 'note 50%2', 'no, such')"},
+		{"not_in", []TableFilter{{"grp", "not_in", "A,C"}}, "grp NOT IN ('A', 'C')"},
+		{"not_in leaves NULL out, like <>", []TableFilter{{"note", "not_in", "note 50%1"}}, "note NOT IN ('note 50%1')"},
+		{"in on a bool", []TableFilter{{"flag", "in", "true"}, {"id", "lte", "10"}}, "flag IN (true) AND id <= 10"},
+		{"in and not_in together", []TableFilter{{"id", "in", "1,2,3,4,5"}, {"grp", "not_in", "B"}}, "id IN (1,2,3,4,5) AND grp NOT IN ('B')"},
+		{"in matches nothing", []TableFilter{{"id", "in", "998, 999"}}, "id IN (998, 999)"},
 	}
 	for _, c := range cases {
 		if g, w := got(c.filters...), ids(c.where); g != w {
@@ -463,6 +471,13 @@ func TestTableDataPagesSortFilters(t *testing.T) {
 	var qe *QueryError
 	if !errors.As(err, &qe) || qe.number != errCannotParseText || !strings.Contains(qe.Message, "Cannot parse string 'abc' as UInt32") {
 		t.Errorf("bad value: %v", err)
+	}
+	_, err = s.TableData(ctx, TableQuery{Schema: testDatabase, Table: "t_pages", PageSize: 10, Filters: []TableFilter{{"id", "in", "3, abc"}}})
+	if !errors.As(err, &qe) || qe.number != errCannotParseText || !strings.Contains(qe.Message, "Cannot parse string 'abc' as UInt32") {
+		t.Errorf("bad value in a list: %v", err)
+	}
+	if _, err := s.TableData(ctx, TableQuery{Schema: testDatabase, Table: "t_pages", PageSize: 10, Filters: []TableFilter{{"id", "in", ", ,"}}}); err == nil || err.Error() != "Give the in filter on id at least one value, separated by commas." {
+		t.Errorf("empty list: %v", err)
 	}
 	if _, err := s.TableData(ctx, TableQuery{Schema: testDatabase, Table: "t_pages", PageSize: 10, Filters: []TableFilter{{"nope", "eq", "1"}}}); err == nil || !strings.Contains(err.Error(), "Unknown column") {
 		t.Errorf("unknown column: %v", err)

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/anujkaushik1/SpyDB/inlist"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -51,9 +52,13 @@ type TablePage struct {
 // Filter SQL per operator; %s is the quoted column, $%d the value parameter.
 // Comparisons cast the value to the column's own type, so `id = 5` works on
 // an int column and bad input ("abc" for an int) gets Postgres's own error.
+// in and not_in take their values (inlist.Split) as one text array, each
+// cast the same way; the planner turns the subquery into an index lookup.
 var filterOperators = map[string]string{
 	"eq":          "%s = CAST($%d::text AS %s)",
 	"neq":         "%s <> CAST($%d::text AS %s)",
+	"in":          "%s IN (SELECT CAST(v AS %s) FROM unnest($%d::text[]) AS v)",
+	"not_in":      "%s NOT IN (SELECT CAST(v AS %s) FROM unnest($%d::text[]) AS v)",
 	"gt":          "%s > CAST($%d::text AS %s)",
 	"gte":         "%s >= CAST($%d::text AS %s)",
 	"lt":          "%s < CAST($%d::text AS %s)",
@@ -266,6 +271,13 @@ func buildTableQuery(q TableQuery, columns []column, extra []string) (string, []
 			}
 			args = append(args, value)
 			where = append(where, fmt.Sprintf(pattern, col, len(args)))
+		case "in", "not_in":
+			values := inlist.Split(f.Value)
+			if len(values) == 0 {
+				return "", nil, fmt.Errorf("Give the %s filter on %s at least one value, separated by commas.", strings.ReplaceAll(f.Operator, "_", " "), c.Name)
+			}
+			args = append(args, values)
+			where = append(where, fmt.Sprintf(pattern, col, c.sqlType, len(args)))
 		default:
 			args = append(args, f.Value)
 			where = append(where, fmt.Sprintf(pattern, col, len(args), c.sqlType))

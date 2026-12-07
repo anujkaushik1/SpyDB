@@ -319,6 +319,27 @@ func TestBuildTableQuery(t *testing.T) {
 	if err != nil || sql != "SELECT `id`, `name`, `n` FROM `db`.`t` LIMIT 11 OFFSET 0" {
 		t.Errorf("no key: %s %v", sql, err)
 	}
+	// in and not in: each value of the list typed like equals; quotes keep a comma.
+	sql, p, err = buildTableQuery(TableQuery{Schema: "db", Table: "t", PageSize: 10, Filters: []TableFilter{
+		{Column: "n", Operator: "in", Value: " 1, 2 ,3,"},
+		{Column: "name", Operator: "not_in", Value: `"a, b", c`},
+	}}, columns, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want = "SELECT `id`, `name`, `n` FROM `db`.`t` WHERE `n` IN (accurateCast({p0:String}, 'Int32'), accurateCast({p1:String}, 'Int32'), accurateCast({p2:String}, 'Int32')) AND `name` NOT IN (accurateCast({p3:String}, 'Nullable(String)'), accurateCast({p4:String}, 'Nullable(String)')) LIMIT 11 OFFSET 0"
+	if sql != want {
+		t.Errorf("in:\n%s\nwant:\n%s", sql, want)
+	}
+	if p.m["p0"] != "1" || p.m["p1"] != "2" || p.m["p2"] != "3" || p.m["p3"] != "a, b" || p.m["p4"] != "c" || len(p.m) != 5 {
+		t.Errorf("in params: %v", p.m)
+	}
+	if _, _, err := buildTableQuery(TableQuery{Schema: "db", Table: "t", PageSize: 10, Filters: []TableFilter{{Column: "n", Operator: "in", Value: " , ,"}}}, columns, nil); err == nil || err.Error() != "Give the in filter on n at least one value, separated by commas." {
+		t.Errorf("empty list: %v", err)
+	}
+	if _, _, err := buildTableQuery(TableQuery{Schema: "db", Table: "t", PageSize: 10, Filters: []TableFilter{{Column: "n", Operator: "not_in", Value: ""}}}, columns, nil); err == nil || err.Error() != "Give the not in filter on n at least one value, separated by commas." {
+		t.Errorf("empty not in list: %v", err)
+	}
 	if _, _, err := buildTableQuery(TableQuery{Schema: "db", Table: "t", PageSize: 10, Filters: []TableFilter{{Column: "nope", Operator: "eq"}}}, columns, nil); err == nil || !strings.Contains(err.Error(), "Unknown column") {
 		t.Errorf("unknown column: %v", err)
 	}

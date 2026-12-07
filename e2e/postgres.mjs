@@ -67,6 +67,16 @@ await setFilter(0, 'n', 'neq', '50'); await apply(); await filterCase('n ≠ 50'
 await addFilterRow(); await setFilter(0, 'n', 'gt', '50'); await setFilter(1, 'flag', 'eq', 'true'); await apply(); await filterCase('n > 50 AND flag = true', `n > 50 and flag`)
 await setFilter(1, 'parent_id', 'is_null'); await apply(); await filterCase('n > 50 AND parent_id is null', `n > 50 and parent_id is null`)
 await setFilter(1, 'parent_id', 'is_not_null'); await setFilter(0, 'n', 'lt', '40'); await apply(); await filterCase('n < 40 AND parent_id is not null', `n < 40 and parent_id is not null`)
+// in and not in: a list of values, spaces and a trailing comma ignored, quotes keeping a comma inside a value.
+await setFilter(0, 'id', 'in', ' 3, 5 ,7, 999,'); await setFilter(1, 'name', 'not_in', '"name 3", "no, such"'); await apply(); await filterCase('id in (3, 5, 7, 999) AND name not in ("name 3", "no, such")', `id in (3,5,7,999) and name not in ('name 3','no, such')`)
+await setFilter(0, 'name', 'in', 'name 2, name 4, nope'); await setFilter(1, 'n', 'gt', '0'); await apply(); await filterCase('name in (name 2, name 4, nope) AND n > 0', `name in ('name 2','name 4','nope') and n > 0`)
+// A column of lines pasted into an "in" value (copied from a spreadsheet) becomes the comma list.
+await setFilter(0, 'id', 'in', '')
+const pasted = await evaluate(`(() => { const input = ${filterRow(0)}.querySelector('.filter-value'); input.focus(); const dt = new DataTransfer(); dt.setData('text/plain', '2\\n4\\n6\\n'); input.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true })); return input.value })()`)
+check('a pasted column of lines becomes "2, 4, 6"', pasted === '2, 4, 6', pasted)
+await apply(); await filterCase('id in the pasted 2, 4, 6 AND n > 0', `id in (2,4,6) and n > 0`)
+await setFilter(0, 'id', 'in', ', ,'); await apply()
+check('an in filter with no values: told so', await waitFor(`__t.pane().querySelector('.table-error')?.innerText.includes('Give the in filter on id at least one value')`), await evaluate(`__t.pane().querySelector('.table-error')?.innerText`))
 await click(`[...__t.pane().querySelectorAll('.filter-bar .btn')].find((b) => b.innerText === 'Clear')`)
 check('Clear: all 20 rows again', await waitFor(`__t.grid()?.querySelectorAll('tbody tr').length === 20`), await evaluate(`__t.grid()?.querySelectorAll('tbody tr').length`))
 

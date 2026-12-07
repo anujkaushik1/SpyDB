@@ -112,6 +112,17 @@ await setFilter(0, 'tags', 'contains', 't1'); await apply(); await filterCase('a
 await addFilterRow(); await setFilter(0, 'n', 'gt', '50'); await setFilter(1, 'flag', 'eq', 'true'); await apply(); await filterCase('n > 50 AND flag = true', `n > 50 AND flag`)
 await setFilter(1, 'note', 'is_null'); await apply(); await filterCase('n > 50 AND note is null', `n > 50 AND note IS NULL`)
 await setFilter(1, 'note', 'is_not_null'); await setFilter(0, 'n', 'lt', '40'); await apply(); await filterCase('n < 40 AND note is not null', `n < 40 AND note IS NOT NULL`)
+// in and not in: a list of values, spaces and a trailing comma ignored, quotes keeping a comma inside a value.
+await setFilter(0, 'id', 'in', ' 3, 5 ,7, 999,'); await setFilter(1, 'name', 'not_in', '"name 3", "no, such"'); await apply(); await filterCase('id in (3, 5, 7, 999) AND name not in ("name 3", "no, such")', `id IN (3,5,7,999) AND name NOT IN ('name 3','no, such')`)
+await setFilter(0, 'name', 'in', 'name 2, name 4, nope'); await setFilter(1, 'n', 'gt', '0'); await apply(); await filterCase('name in (name 2, name 4, nope) AND n > 0', `name IN ('name 2','name 4','nope') AND n > 0`)
+await setFilter(0, 'tags', 'in', `"['t1']"`); await apply(); await filterCase(`tags in ("['t1']") AND n > 0`, `tags IN (['t1']) AND n > 0`)
+// A column of lines pasted into an "in" value (copied from a spreadsheet) becomes the comma list.
+await setFilter(0, 'id', 'in', '')
+const pasted = await evaluate(`(() => { const input = ${filterRow(0)}.querySelector('.filter-value'); input.focus(); const dt = new DataTransfer(); dt.setData('text/plain', '2\\n4\\n6\\n'); input.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true })); return input.value })()`)
+check('a pasted column of lines becomes "2, 4, 6"', pasted === '2, 4, 6', pasted)
+await apply(); await filterCase('id in the pasted 2, 4, 6 AND n > 0', `id IN (2,4,6) AND n > 0`)
+await setFilter(0, 'id', 'in', ', ,'); await apply()
+check('an in filter with no values: told so', await waitFor(`__t.pane().querySelector('.table-error')?.innerText.includes('Give the in filter on id at least one value')`), await evaluate(`__t.pane().querySelector('.table-error')?.innerText`))
 await setFilter(0, 'n', 'eq', 'abc'); await apply()
 check('a value of the wrong type: ClickHouse’s own error, shown', await waitFor(`__t.pane().querySelector('.table-error')?.innerText.includes('Cannot parse string \\'abc\\' as Int32')`), await evaluate(`__t.pane().querySelector('.table-error')?.innerText`))
 await clearFilters()

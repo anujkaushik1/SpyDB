@@ -9,6 +9,7 @@ import FieldPicker from './FieldPicker'
 import { ChevronIcon, ChevronLeftIcon, CodeIcon, PlusIcon, RefreshIcon, SearchIcon, Spinner, UploadIcon, XIcon } from './icons'
 import { shortcut } from './platform'
 import type { SqlApi, TablePageLike } from './sqlApi'
+import { LIST_OPERATORS, linesAsList } from './filterList'
 
 const PAGE_SIZE = 100
 
@@ -16,6 +17,8 @@ const PAGE_SIZE = 100
 const OPERATORS = [
   { value: 'eq', label: 'equals' },
   { value: 'neq', label: 'not equal' },
+  { value: 'in', label: 'in' },
+  { value: 'not_in', label: 'not in' },
   { value: 'contains', label: 'contains' },
   { value: 'starts', label: 'starts with' },
   { value: 'gt', label: '>' },
@@ -325,8 +328,22 @@ function TableView({ api, table, preset, onFollow, onFiltersChange, onImported, 
             aria-label="Filter value"
             value={NO_VALUE.has(f.operator) ? '' : f.value}
             disabled={NO_VALUE.has(f.operator)}
-            placeholder={NO_VALUE.has(f.operator) ? '' : 'Enter value'}
+            placeholder={NO_VALUE.has(f.operator) ? '' : LIST_OPERATORS.has(f.operator) ? 'Values, separated by commas' : 'Enter value'}
+            title={LIST_OPERATORS.has(f.operator) ? 'Separate the values with commas. Put a value in double quotes when it has a comma in it. Paste a column of values: each line becomes one.' : undefined}
             onChange={(e) => updateDraft(f.key, { value: e.target.value })}
+            onPaste={(e) => {
+              // A column of lines pasted into a list (copied from a
+              // spreadsheet) becomes a comma list; the input would drop
+              // the line breaks and run the values together.
+              if (!LIST_OPERATORS.has(f.operator)) return
+              const text = e.clipboardData.getData('text/plain')
+              const list = linesAsList(text)
+              if (list === text) return
+              e.preventDefault()
+              const el = e.currentTarget
+              el.setRangeText(list, el.selectionStart ?? el.value.length, el.selectionEnd ?? el.value.length, 'end')
+              updateDraft(f.key, { value: el.value })
+            }}
             spellCheck={false}
             autoCapitalize="off"
             autoCorrect="off"
