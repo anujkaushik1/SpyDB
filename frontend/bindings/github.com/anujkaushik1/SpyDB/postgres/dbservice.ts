@@ -230,6 +230,14 @@ export function PreviewImport(opts: $models.ImportOptions): $CancellablePromise<
 }
 
 /**
+ * ReadCreateTable reads a CREATE TABLE (and its COMMENT ON TABLE) back into
+ * the form's NewTable, so an edit in the SQL pane updates the form.
+ */
+export function ReadCreateTable(sql: string): $CancellablePromise<$models.TableRead> {
+    return $Call.ByID(3362400745, sql);
+}
+
+/**
  * RenameQuery changes only a saved query's name.
  */
 export function RenameQuery(id: string, name: string): $CancellablePromise<$models.SavedQuery> {

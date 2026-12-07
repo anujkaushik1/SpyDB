@@ -1,49 +1,79 @@
-import { useEffect, useRef, useState } from 'react'
-import { DBService, type NewColumn, type NewForeignKey, type NewTable, type SchemaInfo } from '../bindings/github.com/anujkaushik1/SpyDB/postgres'
+import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react'
+import { DBService, type NewTable, type SchemaInfo } from '../bindings/github.com/anujkaushik1/SpyDB/postgres'
 import Banner, { errorDetail, errorMessage } from './Banner'
+import { mergeParsed, problemText, upToDate, type Check, type Column, type Described, type ForeignKey, type ParseProblem, type Source, type Unique } from './createTableSync'
 import { PlusIcon, Spinner, XIcon } from './icons'
+import type { CompletionSchema } from './sqlCompletion'
+import SqlCodeEditor from './SqlCodeEditor'
 
-// New table, without writing the SQL: columns with their types, NOT NULL,
-// defaults, the primary key, uniques, checks and identities; foreign keys
-// to other tables with their actions; uniques over several columns; row
-// checks; a comment. The SQL SpyDB will run shows as you go
-// (DBService.CreateTableSQL), and Create table runs it (DBService.CreateTable).
+// New table: a form on the left (columns with their types, NOT NULL, defaults,
+// the primary key, uniques, checks and identities; foreign keys to other
+// tables with their actions; uniques over several columns; row checks; a
+// comment) and the SQL on the right, in step both ways. A form change makes
+// Go write the SQL again (DBService.CreateTableSQL); an edit in the SQL makes
+// Go read it back into the form (DBService.ReadCreateTable), and the SQL text
+// stays as typed. Create table runs the form (DBService.CreateTable).
 
 // Types offered as you type; any other goes in as typed.
 const TYPES = ['integer', 'bigint', 'smallint', 'numeric', 'numeric(12,2)', 'real', 'double precision', 'text', 'varchar(255)', 'boolean',
   'date', 'timestamp', 'timestamptz', 'time', 'interval', 'uuid', 'jsonb', 'json', 'bytea', 'inet', 'text[]', 'integer[]']
 const ACTIONS: [string, string][] = [['', 'no action'], ['RESTRICT', 'restrict'], ['CASCADE', 'cascade'], ['SET NULL', 'set null'], ['SET DEFAULT', 'set default']]
 const INTEGER_TYPE = /^(small|big)?int(eger)?$/i // an identity needs one of these
-
-type Column = NewColumn & { key: number }
-type ForeignKey = NewForeignKey & { key: number; refCols: string[] } // refCols: the pointed-at table's columns, once read
-type Unique = { key: number; columns: string[] }
-type Check = { key: number; text: string }
+const SYNC_DELAY = 150 // ms after the last keystroke before Go is asked, either way
 
 type Props = {
   schemas: SchemaInfo[]
   defaultSchema: string
+  schema?: CompletionSchema // tables and columns for the SQL pane's autocomplete
   onClose: () => void
   onCreated: (schema: string, name: string) => void
 }
 
-export default function CreateTableDialog({ schemas, defaultSchema, onClose, onCreated }: Props) {
+export default function CreateTableDialog({ schemas, defaultSchema, schema: completion, onClose, onCreated }: Props) {
   const nextKey = useRef(1)
   const key = () => nextKey.current++
-  const [schema, setSchema] = useState(defaultSchema)
-  const [name, setName] = useState('')
-  const [comment, setComment] = useState('')
+  const [schema, setSchemaState] = useState(defaultSchema)
+  const [name, setNameState] = useState('')
+  const [comment, setCommentState] = useState('')
   // A table nearly always wants an id: it's there to start with, and can go.
-  const [columns, setColumns] = useState<Column[]>(() => [
+  const [columns, setColumnsState] = useState<Column[]>(() => [
     { key: key(), name: 'id', type: 'bigint', notNull: true, default: '', primary: true, unique: false, identity: 'by default', check: '' },
   ])
-  const [uniques, setUniques] = useState<Unique[]>([])
-  const [checks, setChecks] = useState<Check[]>([])
-  const [fks, setFks] = useState<ForeignKey[]>([])
-  const [sql, setSql] = useState('')
-  const [problem, setProblem] = useState<string | null>(null)
+  const [uniques, setUniquesState] = useState<Unique[]>([])
+  const [checks, setChecksState] = useState<Check[]>([])
+  const [fks, setFksState] = useState<ForeignKey[]>([])
+  const [sql, setSql] = useState('') // the SQL pane's text
+  const [problem, setProblem] = useState<string | null>(null) // what the form still needs
+  const [parse, setParse] = useState<ParseProblem | null>(null) // what is wrong with the SQL
+  const [checkedSpec, setCheckedSpec] = useState('') // the form (as JSON) that CreateTableSQL last answered for
+  const [readSql, setReadSql] = useState<string | null>(null) // the SQL that ReadCreateTable last answered for
   const [creating, setCreating] = useState(false)
   const [error, setError] = useState<{ message: string; detail?: string } | null>(null)
+  // Which side changed last. A ref, set in the handlers before their state
+  // change, so the effects and the replies that follow read the newest value.
+  const source = useRef<Source>('form')
+  // The rows as last rendered, for a parse reply that arrives later.
+  const rows = useRef({ columns, uniques, checks, fks })
+  rows.current = { columns, uniques, checks, fks }
+  // The tables a foreign key points at, once read, and those asked for from
+  // the SQL side: each one is read once.
+  const described = useRef(new Map<string, Described>())
+  const asked = useRef(new Set<string>())
+
+  // A setter for the form's handlers: the change comes from the form, so the SQL follows it.
+  const fromForm = <T,>(set: Dispatch<SetStateAction<T>>) => (v: SetStateAction<T>) => {
+    source.current = 'form'
+    setParse(null)
+    setReadSql(null) // the form is no longer what that SQL gave
+    set(v)
+  }
+  const setSchema = fromForm(setSchemaState)
+  const setName = fromForm(setNameState)
+  const setComment = fromForm(setCommentState)
+  const setColumns = fromForm(setColumnsState)
+  const setUniques = fromForm(setUniquesState)
+  const setChecks = fromForm(setChecksState)
+  const setFks = fromForm(setFksState)
 
   const spec = (): NewTable => ({
     schema, name, comment,
@@ -54,26 +84,116 @@ export default function CreateTableDialog({ schemas, defaultSchema, onClose, onC
   })
   const specJson = JSON.stringify(spec())
 
-  // The SQL as you go: what Go will run, or what the form still needs.
+  // Form → SQL: what Go will run, or what the form still needs. After an edit
+  // in the SQL pane only the problem is taken: the text stays as typed. While
+  // the form has a problem the SQL pane keeps its last text (an empty pane at
+  // each half-filled row would jump about); the footer says what the form needs.
   useEffect(() => {
     let live = true
     const timer = setTimeout(() => {
       const call = DBService.CreateTableSQL(JSON.parse(specJson))
-      call.then((p) => { if (live) { setSql(p.sql); setProblem(p.problem || null) } }, (err) => { if (live) { setSql(''); setProblem(errorMessage(err)) } })
-    }, 120)
+      call.then((p) => {
+        if (!live) return
+        setProblem(p.problem || null)
+        setCheckedSpec(specJson)
+        if (source.current === 'form' && p.sql) setSql(p.sql)
+      }, (err) => {
+        if (!live) return
+        setProblem(errorMessage(err))
+        setCheckedSpec(specJson)
+      })
+    }, SYNC_DELAY)
     return () => { live = false; clearTimeout(timer) }
   }, [specJson])
 
+  // SQL → form: Go reads the SQL; the form takes what it says, row keys kept
+  // by position so the inputs stay put. While the SQL does not read, the form
+  // keeps its last state and the footer says what is wrong and where.
+  useEffect(() => {
+    if (source.current !== 'sql') return
+    let live = true
+    const timer = setTimeout(() => {
+      const text = sql
+      const call = DBService.ReadCreateTable(text)
+      call.then((r) => {
+        if (!live || source.current !== 'sql') return // the form was edited meanwhile: it wins
+        setReadSql(text)
+        if (r.problem) {
+          setParse({ message: r.problem, line: r.line, column: r.column })
+          return
+        }
+        setParse(null)
+        takeParsed(r.table)
+      }, (err) => {
+        if (!live) return
+        setReadSql(text)
+        setParse({ message: errorMessage(err), line: 0, column: 0 })
+      })
+    }, SYNC_DELAY)
+    return () => { live = false; clearTimeout(timer) }
+  }, [sql])
+
+  const tables = schemas.flatMap((s) => (s.tables ?? []).map((t) => ({ schema: s.name, name: t.name, label: `${s.name}.${t.name}` })))
+
+  // The columns and the primary key of a table a foreign key points at
+  // (DescribeTable), read once per table. null when Go cannot read it.
+  const describe = async (refSchema: string, refTable: string): Promise<Described | null> => {
+    const label = `${refSchema}.${refTable}`
+    const known = described.current.get(label)
+    if (known) return known
+    try {
+      const d = await DBService.DescribeTable(refSchema, refTable)
+      const read = { cols: (d.columns ?? []).map((c) => c.name), pk: (d.columns ?? []).filter((c) => c.primaryKey).map((c) => c.name) }
+      described.current.set(label, read)
+      return read
+    } catch {
+      return null // the chips stay empty; the footer says the columns are still to pick
+    }
+  }
+
+  // The form from a table read out of the SQL. A foreign key gets the columns
+  // of the table it points at for its chips; the columns the SQL named stay
+  // picked, and when it named none, the primary key is picked (as Postgres
+  // does). Only tables in the sidebar's list are read, so a name half typed
+  // in the SQL does not send a DescribeTable that fails.
+  const takeParsed = (t: NewTable) => {
+    const ownSchema = t.schema || schema
+    if (t.schema) setSchemaState(t.schema) // no schema in the SQL: the form keeps its own
+    setNameState(t.name)
+    setCommentState(t.comment)
+    const merged = mergeParsed(rows.current, t, key, tables, ownSchema, (s, n) => described.current.get(`${s}.${n}`))
+    setColumnsState(merged.columns)
+    setUniquesState(merged.uniques)
+    setChecksState(merged.checks)
+    setFksState(merged.fks)
+    for (const fk of merged.fks) {
+      const label = `${fk.refSchema}.${fk.refTable}`
+      if (!tables.some((x) => x.label === label) || described.current.has(label) || asked.current.has(label)) continue
+      asked.current.add(label)
+      describe(fk.refSchema, fk.refTable).then((d) => {
+        if (!d) return
+        // Not a form edit (the SQL stays as typed): the chips, and the key when the SQL named no columns.
+        setFksState((all) => all.map((x) => (x.refSchema === fk.refSchema && x.refTable === fk.refTable
+          ? { ...x, refCols: d.cols, refColumns: (x.refColumns ?? []).length === 0 && source.current === 'sql' ? d.pk : x.refColumns }
+          : x)))
+      })
+    }
+  }
+
   // Esc closes, unless the table is being made.
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && !creating) { e.preventDefault(); onClose() } }
+    // Not an Esc that the SQL pane used (to close its suggestions or its search).
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && !e.defaultPrevented && !creating) { e.preventDefault(); onClose() } }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [creating, onClose])
 
+  const shownProblem = problemText(source.current, parse, problem)
+  const canCreate = upToDate(source.current, specJson, checkedSpec, sql, readSql) && !shownProblem && sql.trim() !== '' && !creating
+
   const close = () => { if (!creating) onClose() }
   const create = async () => {
-    if (problem || creating) return
+    if (!canCreate) return
     setCreating(true)
     setError(null)
     try {
@@ -89,7 +209,6 @@ export default function CreateTableDialog({ schemas, defaultSchema, onClose, onC
   const updateColumn = (k: number, change: Partial<Column>) => setColumns((cs) => cs.map((c) => (c.key === k ? { ...c, ...change } : c)))
   const addColumn = () => setColumns((cs) => [...cs, { key: key(), name: '', type: 'text', notNull: false, default: '', primary: false, unique: false, identity: '', check: '' }])
   const columnNames = columns.map((c) => c.name.trim()).filter((n) => n !== '')
-  const tables = schemas.flatMap((s) => (s.tables ?? []).map((t) => ({ schema: s.name, name: t.name, label: `${s.name}.${t.name}` })))
 
   // A foreign key points at a table: its columns are read (DescribeTable),
   // and its primary key is picked to start with.
@@ -97,14 +216,8 @@ export default function CreateTableDialog({ schemas, defaultSchema, onClose, onC
     const t = tables.find((x) => x.label === label)
     setFks((all) => all.map((fk) => (fk.key === k ? { ...fk, refSchema: t?.schema ?? '', refTable: t?.name ?? '', refColumns: [], refCols: [] } : fk)))
     if (!t) return
-    try {
-      const d = await DBService.DescribeTable(t.schema, t.name)
-      const cols = (d.columns ?? []).map((c) => c.name)
-      const pk = (d.columns ?? []).filter((c) => c.primaryKey).map((c) => c.name)
-      setFks((all) => all.map((fk) => (fk.key === k && fk.refTable === t.name && fk.refSchema === t.schema ? { ...fk, refCols: cols, refColumns: pk } : fk)))
-    } catch {
-      // the chips stay empty; the SQL preview says the columns are still to pick
-    }
+    const d = await describe(t.schema, t.name)
+    if (d) setFks((all) => all.map((fk) => (fk.key === k && fk.refTable === t.name && fk.refSchema === t.schema ? { ...fk, refCols: d.cols, refColumns: d.pk } : fk)))
   }
   const toggle = (list: string[], item: string) => (list.includes(item) ? list.filter((x) => x !== item) : [...list, item])
   const chips = (names: string[], picked: string[], onPick: (next: string[]) => void, kind: string, disabled = false) => (
@@ -116,6 +229,12 @@ export default function CreateTableDialog({ schemas, defaultSchema, onClose, onC
       ))}
     </span>
   )
+  // A foreign key's referenced-column chips: the SQL can name columns that the chips do not list yet.
+  const refChips = (fk: ForeignKey) => {
+    const picked = fk.refColumns ?? []
+    const names = [...fk.refCols, ...picked.filter((c) => !fk.refCols.includes(c))]
+    return chips(names, picked, (next) => setFks((all) => all.map((x) => (x.key === fk.key ? { ...x, refColumns: next } : x))), 'ref', !fk.refTable)
+  }
 
   return (
     <div className="palette-backdrop import-backdrop" onMouseDown={close}>
@@ -127,7 +246,8 @@ export default function CreateTableDialog({ schemas, defaultSchema, onClose, onC
           </button>
         </header>
 
-        <div className="import-body">
+        <div className="ct-body">
+        <div className="import-body ct-form">
           <div className="ct-row">
             <label className="import-option">Schema
               <select className="select" value={schema} aria-label="Schema" onChange={(e) => setSchema(e.target.value)}>
@@ -198,9 +318,12 @@ export default function CreateTableDialog({ schemas, defaultSchema, onClose, onC
                 <select className="select ct-select ct-ref" value={fk.refTable ? `${fk.refSchema}.${fk.refTable}` : ''} aria-label="Referenced table"
                         onChange={(e) => pointAt(fk.key, e.target.value)}>
                   <option value="">a table…</option>
+                  {fk.refTable && !tables.some((t) => t.label === `${fk.refSchema}.${fk.refTable}`) && (
+                    <option value={`${fk.refSchema}.${fk.refTable}`}>{fk.refSchema ? `${fk.refSchema}.${fk.refTable}` : fk.refTable}</option>
+                  )}
                   {tables.map((t) => <option key={t.label} value={t.label}>{t.label}</option>)}
                 </select>
-                {chips(fk.refCols, fk.refColumns ?? [], (next) => setFks((all) => all.map((x) => (x.key === fk.key ? { ...x, refColumns: next } : x))), 'ref', !fk.refTable)}
+                {refChips(fk)}
                 <label className="ct-label">on delete{' '}
                   <select className="select ct-select" data-field="onDelete" value={fk.onDelete} onChange={(e) => setFks((all) => all.map((x) => (x.key === fk.key ? { ...x, onDelete: e.target.value } : x)))}>
                     {ACTIONS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
@@ -255,18 +378,35 @@ export default function CreateTableDialog({ schemas, defaultSchema, onClose, onC
                    onChange={(e) => setComment(e.target.value)} />
           </label>
 
-          <section className="ct-section">
-            <h3 className="ct-heading">SQL</h3>
-            <pre className={sql ? 'ct-sql' : 'ct-sql problem'}>{sql || problem || '…'}</pre>
-          </section>
-
           {error && <Banner tone="error" title="Postgres didn’t make it" message={error.message} detail={error.detail} />}
         </div>
 
+        <div className="ct-sql-pane">
+          <div className="ct-sql-head">
+            <h3 className="ct-heading">SQL</h3>
+            <span className="ct-sql-hint">Edit the form or the SQL: the other follows.</span>
+          </div>
+          <SqlCodeEditor
+            className="ct-sql"
+            initialValue=""
+            value={sql}
+            wrap
+            placeholderText="CREATE TABLE …"
+            schema={completion}
+            label="CREATE TABLE SQL"
+            onChange={(text) => { source.current = 'sql'; setSql(text) }}
+            onSelectionChange={() => {}}
+            onRun={create}
+            onRunCurrent={create}
+            onEscape={() => false}
+          />
+        </div>
+        </div>
+
         <footer className="import-footer">
-          <span className="import-muted">{creating ? <><Spinner /> Creating…</> : problem ?? 'One transaction: the whole table, or nothing.'}</span>
+          <span className="import-muted ct-footer-note">{creating ? <><Spinner /> Creating…</> : shownProblem ?? 'One transaction: the whole table, or nothing.'}</span>
           <button type="button" className="btn btn-secondary btn-sm" onClick={close} disabled={creating}>Cancel</button>
-          <button type="button" className="btn btn-primary btn-sm ct-create" onClick={create} disabled={!!problem || !sql || creating}>Create table</button>
+          <button type="button" className="btn btn-primary btn-sm ct-create" onClick={create} disabled={!canCreate}>Create table</button>
         </footer>
       </div>
     </div>

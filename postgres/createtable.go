@@ -240,3 +240,29 @@ func firstMissing(names []string, have map[string]bool) string {
 	}
 	return ""
 }
+
+// TableRead is what the New table form gets back for the SQL it holds (the
+// SQL pane is editable): the table the SQL describes, or what is wrong with
+// the SQL and where it starts (Line and Column are 1-based; 0 when there is
+// no problem). A problem is a value, not an error, so half-typed SQL does
+// not fill the log.
+type TableRead struct {
+	Table   NewTable `json:"table"`
+	Problem string   `json:"problem"`
+	Line    int      `json:"line"`
+	Column  int      `json:"column"`
+}
+
+// ReadCreateTable reads a CREATE TABLE (and its COMMENT ON TABLE) back into
+// the form's NewTable, so an edit in the SQL pane updates the form.
+func (s *DBService) ReadCreateTable(sql string) TableRead {
+	t, err := ParseCreateTable(sql)
+	if err != nil {
+		var pe *ParseError
+		if errors.As(err, &pe) {
+			return TableRead{Problem: pe.Message, Line: pe.Line, Column: pe.Column}
+		}
+		return TableRead{Problem: err.Error(), Line: 1, Column: 1}
+	}
+	return TableRead{Table: t}
+}

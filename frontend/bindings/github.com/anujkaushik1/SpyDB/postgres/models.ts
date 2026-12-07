@@ -891,3 +891,17 @@ export interface TableQuery {
      */
     "filters": TableFilter[] | null;
 }
+
+/**
+ * TableRead is what the New table form gets back for the SQL it holds (the
+ * SQL pane is editable): the table the SQL describes, or what is wrong with
+ * the SQL and where it starts (Line and Column are 1-based; 0 when there is
+ * no problem). A problem is a value, not an error, so half-typed SQL does
+ * not fill the log.
+ */
+export interface TableRead {
+    "table": NewTable;
+    "problem": string;
+    "line": number;
+    "column": number;
+}

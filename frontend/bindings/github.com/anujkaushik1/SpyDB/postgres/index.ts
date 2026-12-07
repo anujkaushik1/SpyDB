@@ -45,5 +45,6 @@ export type {
     TableInfo,
     TablePage,
     TablePreview,
-    TableQuery
+    TableQuery,
+    TableRead
 } from "./models.js";
