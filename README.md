@@ -38,8 +38,8 @@ SpyDB checks for a newer release each time it opens and offers to install it. To
 - **Switch** databases or saved connections from the top of the sidebar. Each connection keeps its own tabs.
 - **New table** from the sidebar's + button: columns with types, NOT NULL, defaults, the key, uniques, checks and identities; foreign keys to other tables with on delete / on update; uniques over several columns; row checks; a comment. The SQL shows as you go, and Create table runs it in one transaction.
 - **Browse** every schema's tables and views with approximate row counts. Filter by name, or press ⌘P / Ctrl+P to jump to any table.
-- **Table tabs:** 100 rows per page, sort by any column, filters (equals, contains, in, >, is null and 7 more), jump to a page, or write SQL right on the table with `</>`. Columns are as wide as their values (up to a point: drag or double-click an edge for more), never spread across the pane. An `in` or `not in` filter takes its values separated by commas (`3, 5, 7`; put a value in double quotes when it has a comma in it), and a column of values pasted from a spreadsheet becomes that list by itself.
-- **Query tabs** (⌘T / Ctrl+T):
+- **Table tabs:** 100 rows per page, sort by any column, filters (equals, contains, in, >, is null and 7 more; Apply reads the rows again every time), jump to a page, or write SQL right on the table with `</>`. Columns are as wide as their values (up to a point: drag or double-click an edge for more), never spread across the pane. An `in` or `not in` filter takes its values separated by commas (`3, 5, 7`; put a value in double quotes when it has a comma in it), and a column of values pasted from a spreadsheet becomes that list by itself.
+- **Query tabs** (⌘T / Ctrl+T, or the + after the last tab):
   - Run everything, the selection, or the statement at the cursor (⌘⇧↵).
   - Several statements can run at once, each with its own result.
   - Autocomplete knows your tables and columns. You can cancel a running query, and errors point at the exact spot in your SQL.

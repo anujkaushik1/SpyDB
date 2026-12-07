@@ -11,6 +11,11 @@ import { dirname, join } from 'node:path'
 
 const KEYS = ['bg', 'bgPanel', 'bgSurface', 'bgHover', 'border', 'fg', 'fgMuted', 'accent', 'accentFg', 'selection', 'cursor',
   'keyword', 'string', 'number', 'comment', 'function', 'type', 'variable', 'operator', 'red', 'green', 'yellow', 'blue', 'magenta', 'cyan']
+// blend is top drawn at opacity a over base, both #rrggbb.
+const blend = (base, top, a) => {
+  const c = (h, i) => parseInt(h.slice(1 + i * 2, 3 + i * 2), 16)
+  return '#' + [0, 1, 2].map((i) => Math.round(c(base, i) * (1 - a) + c(top, i) * a).toString(16).padStart(2, '0')).join('')
+}
 const file = process.argv[2]
 if (!file) { console.error('usage: node scripts/themes.mjs palettes.json'); process.exit(2) }
 const raw = JSON.parse(readFileSync(file, 'utf8'))
@@ -28,6 +33,15 @@ for (const t of raw) {
     const v = typeof t.colors?.[k] === 'string' ? t.colors[k].toLowerCase() : ''
     if (!/^#[0-9a-f]{6}$/.test(v)) problems.push(`${k} ${JSON.stringify(t.colors?.[k])}`)
     colors[k] = v
+  }
+  // A colour the theme gives with transparency (#rrggbbaa) is drawn over
+  // the editor's background (text on the accent: over the accent), so it
+  // is blended here: SpyDB's tokens are opaque.
+  if (!problems.length) {
+    for (const k of KEYS) {
+      const a = t.colors[`${k}Alpha`]
+      if (typeof a === 'number' && a >= 0 && a < 1) colors[k] = blend(k === 'accentFg' ? colors.accent : colors.bg, colors[k], a)
+    }
   }
   if (problems.length) { console.error(`skipped ${t.id ?? t.name}: ${problems.join(', ')}`); continue }
   seen.add(t.id)

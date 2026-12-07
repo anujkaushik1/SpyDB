@@ -27,9 +27,11 @@ test('the colour arithmetic', () => {
   assert.equal(alpha('#7aa2f7', 0.2), 'rgba(122, 162, 247, 0.2)')
   assert.ok(Math.abs(contrast('#000000', '#ffffff') - 21) < 0.01)
   assert.ok(Math.abs(contrast('#ffffff', '#ffffff') - 1) < 0.01)
-  // legible moves a faint colour up to the contrast asked, and leaves one that reads already.
-  const faint = legible('#2a2a2f', '#0e0e10', '#ececef', 3)
+  // legible moves a faint colour up to the contrast asked, on every background given, and leaves one that reads already.
+  const faint = legible('#2a2a2f', '#0e0e10', '#ffffff', 3)
   assert.ok(contrast(faint, '#0e0e10') >= 3, faint)
+  const both = legible('#777777', ['#ffffff', '#eeeeee'], '#000000', 4.5)
+  assert.ok(contrast(both, '#ffffff') >= 4.5 && contrast(both, '#eeeeee') >= 4.5, both)
   assert.equal(legible('#ececef', '#0e0e10', '#ffffff', 3), '#ececef')
 })
 
@@ -74,7 +76,13 @@ test('every theme reads: text, muted text, focus, values and code against the ba
       assert.ok(contrast(k[key], bg) >= 3, `${t.id}: ${key} ${k[key]} on ${bg} = ${contrast(k[key], bg).toFixed(2)}`)
     }
     assert.ok(contrast(k['--code-comment'], bg) >= 2.5, `${t.id}: comment`)
-    assert.ok(contrast(k['--btn-primary-text'], k['--btn-primary-bg']) >= 3, `${t.id}: primary button text`)
+    assert.ok(contrast(k['--btn-primary-text'], k['--btn-primary-bg']) >= 4.5, `${t.id}: primary button text`)
+    // The sidebar and dialogs: text and muted text read there too.
+    for (const panel of ['--sidebar', '--surface', '--titlebar', '--grid-head']) {
+      assert.ok(contrast(k['--text'], k[panel]) >= 4.5, `${t.id}: text on ${panel} = ${contrast(k['--text'], k[panel]).toFixed(2)}`)
+      assert.ok(contrast(k['--text-muted'], k[panel]) >= 3, `${t.id}: muted text on ${panel} = ${contrast(k['--text-muted'], k[panel]).toFixed(2)}`)
+    }
+    for (const key of ['--kind-table', '--kind-view', '--ok', '--error', '--focus']) assert.ok(contrast(k[key], k['--sidebar']) >= 3, `${t.id}: ${key} on the sidebar`)
     assert.equal(k['--grid-row'], bg)
   }
 })

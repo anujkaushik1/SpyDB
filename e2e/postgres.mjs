@@ -544,6 +544,33 @@ check('→ → walks on to name, the third shown (cell 0-1)', await waitFor(`__t
 await key('ArrowLeft', SHIFT)
 check('Shift+← from name puts id, the column between as shown, in the range', await waitFor(`__t.grid().querySelectorAll('td.cell-in-range').length === 1 && __t.grid().querySelector('td.cell-in-range')?.dataset.cell === '0-0'`), await evaluate(`[...__t.grid().querySelectorAll('td.cell-in-range')].map((td) => td.dataset.cell)`))
 await key('Escape')
+// Tab in the cell editor moves to the next column as shown: from n (first) to id (second).
+await dblclick(`__t.grid().querySelector('tbody tr').children[1]`)
+check('double-click on n opens its editor (cell 0-2)', await waitFor(`document.querySelector('.cell-editor')?.closest('td')?.dataset.cell === '0-2'`), await evaluate(`document.querySelector('.cell-editor')?.closest('td')?.dataset.cell`))
+await key('Tab')
+check('Tab goes on to id, the next column shown (cell 0-0)', await waitFor(`(document.querySelector('.cell-editor')?.closest('td') ?? document.querySelector('td.cell-selected'))?.dataset.cell === '0-0'`), await evaluate(`[document.querySelector('.cell-editor')?.closest('td')?.dataset.cell, document.querySelector('td.cell-selected')?.dataset.cell]`))
+await key('Escape')
+check('Esc: no editor, nothing changed', await waitFor(`!document.querySelector('.cell-editor')`) && (await changed()) === 0, await changed())
+// A pinned column comes before the filter's: name pinned, then n, then id; ← from n lands on name.
+await evaluate(`${headerOf('name')}.querySelector('.grid-pin').click()`)
+check('name pinned: name, then n, then id', await waitFor(`__t.col('name') === 1 && __t.col('n') === 2 && __t.col('id') === 3`), await evaluate(`[...__t.grid().querySelectorAll('thead th')].map((th) => th.querySelector('.grid-col-name')?.innerText)`))
+await click(`__t.grid().querySelector('tbody tr').children[2]`); await key('ArrowLeft')
+check('← from n selects name, the pinned one (cell 0-1)', await waitFor(`__t.grid().querySelector('td.cell-selected')?.dataset.cell === '0-1'`), await evaluate(`__t.grid().querySelector('td.cell-selected')?.dataset.cell`))
+await evaluate(`__t.grid().querySelector('th.pinned .grid-pin').click()`)
+check('unpinned: n, id, name again', await waitFor(`__t.col('n') === 1 && __t.col('id') === 2 && __t.col('name') === 3`), await evaluate(`[...__t.grid().querySelectorAll('thead th')].map((th) => th.querySelector('.grid-col-name')?.innerText)`))
+// ⌘C of a range over n, id, name copies them in that order, as shown; a paste on n fills n, then id, in that order too.
+await evaluate(CAPTURE_COPIES)
+await click(`__t.grid().querySelector('tbody tr').children[1]`); await clickWith(`__t.grid().querySelector('tbody tr').children[3]`, SHIFT)
+check('Shift+click from n to name: id, between them as shown, is in the range', await waitFor(`__t.grid().querySelectorAll('td.cell-in-range').length === 2`), await inRange())
+await key('c', MOD)
+const shownLine = await evaluate(`[1, 2, 3].map((i) => __t.grid().querySelector('tbody tr').children[i].innerText).join('\\t')`)
+check('⌘C copies n, id, name in the order shown', await waitFor(`window.__copied === ${JSON.stringify(shownLine)}`), [await evaluate(`window.__copied`), shownLine])
+await key('Escape')
+await click(`__t.grid().querySelector('tbody tr').children[1]`)
+await paste('7\t8')
+check('a paste of "7 ⇥ 8" on n fills n, then id (the next shown)', await waitFor(`${cellAt(0, 'n')}.innerText === '7' && ${cellAt(0, 'id')}.innerText === '8'`) && (await changed()) === 2, [await evaluate(`${cellAt(0, 'n')}.innerText`), await evaluate(`${cellAt(0, 'id')}.innerText`), await changed()])
+await click(`[...__t.pane().querySelectorAll('.changes-bar .btn')].find((b) => b.innerText === 'Discard')`)
+check('Discard: nothing changed', await waitFor(`!__t.pane().querySelector('.changes-bar')`) && (await changed()) === 0, await changed())
 await click(`[...__t.pane().querySelectorAll('.filter-bar .btn')].find((b) => b.innerText.includes('Clear'))`)
 check('Clear: id first again', await waitFor(`!__t.pane().querySelector('.grid-wrap.loading') && __t.col('id') === 1`), await evaluate(`__t.col('id')`))
 // A cell goes NULL from its right-click menu, or with Backspace on it; the editor itself shows no NULL.
@@ -686,6 +713,31 @@ check('typing a name and Enter keeps it: light, and remembered', await waitFor(`
 check('…the page is light: the stylesheet’s light background', (await themeVar('--bg')) === '#f6f6f8', await themeVar('--bg'))
 await click(`document.querySelector('.rail-theme')`)
 await type('spydb dark'); await key('Enter')
+// Every theme in the list: ↓ through all of them, each one applied at once (its id on the page, its background on the grid); a few pictured.
+await openTable('spydb_ui_test')
+await click(`document.querySelector('.rail-theme')`)
+await waitFor(`document.querySelector('.theme-picker .palette-item.active')`)
+const themeCount = await evaluate(`document.querySelectorAll('.theme-picker .palette-item').length`)
+check('the list holds SpyDB’s two and the 79 collected (81)', themeCount === 81, themeCount)
+await key('ArrowUp'); await key('ArrowUp') // to the top: SpyDB Dark
+const seenThemes = []
+const pictured = new Set(['dark-plus', 'light-plus', 'dracula', 'solarized-light', 'github-light-default', 'material-theme-lighter', 'slack-theme-aubergine', 'catppuccin-latte', 'beekeeper-default-dark', 'beekeeper-default-light', 'nord', 'monokai'])
+for (let i = 0; i < themeCount; i++) {
+  const want = await evaluate(`document.querySelector('.theme-picker .palette-item.active')?.dataset.themeId`)
+  const ok = await waitFor(`document.documentElement.dataset.themeId === ${JSON.stringify(want)}`, 3000)
+  const state = await evaluate(`(() => { const css = getComputedStyle(document.documentElement); const row = __t.grid().querySelector('tbody td[data-cell]'); return { bg: css.getPropertyValue('--grid-row').trim(), cell: row ? getComputedStyle(row.closest('tr')).backgroundColor : '' } })()`)
+  seenThemes.push({ id: want, ok, ...state })
+  if (pictured.has(want)) await shot(`${shots}/theme-${want}.png`)
+  await key('ArrowDown')
+}
+const notApplied = seenThemes.filter((t) => !t.ok).map((t) => t.id)
+check(`↓ through all ${themeCount}: every one applied at once`, seenThemes.length === themeCount && notApplied.length === 0 && new Set(seenThemes.map((t) => t.id)).size === themeCount, notApplied)
+await key('Escape')
+check('Esc after all that: SpyDB Dark, as kept', await waitFor(`document.documentElement.dataset.themeId === 'dark' && !document.documentElement.style.getPropertyValue('--bg')`), [await themeId(), await evaluate(`document.documentElement.style.getPropertyValue('--bg')`)])
+// Searching by maker: "beekeeper" lists Beekeeper Studio's eight, under its heading.
+await click(`document.querySelector('.rail-theme')`); await type('beekeeper')
+check('typing “beekeeper” lists Beekeeper Studio’s 8, under their heading', await waitFor(`document.querySelectorAll('.theme-picker .palette-item').length === 8 && document.querySelector('.theme-picker .palette-group')?.innerText.toLowerCase().includes('beekeeper')`), await evaluate(`[...document.querySelectorAll('.theme-picker .palette-item')].map((li) => li.dataset.themeId)`))
+await key('Escape')
 check('and back to SpyDB Dark', await waitFor(`document.documentElement.dataset.themeId === 'dark' && localStorage.getItem('spydb-theme') === 'dark'`), await themeId())
 await click(`document.querySelector('.sidebar-footer [aria-label="Disconnect"]')`)
 const pgGroup = `[...document.querySelectorAll('.conn-group')].find((g) => g.getAttribute('aria-label') === 'PostgreSQL connections')`
@@ -695,4 +747,11 @@ await click(`[...${pgGroup}.querySelectorAll('.link-btn')].find((b) => b.innerTe
 check('deleted: gone from the sidebar', await waitFor(`!${pgGroup}.innerText.includes('${pg.db} @ localhost')`), null)
 
 check('no page errors', p.errors.length === 0, p.errors)
+
+// The theme kept comes back after a reload (the next start).
+await click(`document.querySelector('.rail-theme')`); await type('spydb light'); await key('Enter')
+await waitFor(`document.documentElement.dataset.themeId === 'light'`)
+await evaluate(`setTimeout(() => location.reload(), 50)`); await sleep(2500)
+check('after a reload the page starts light, as kept', await waitFor(`document.documentElement.dataset.themeId === 'light' && document.documentElement.dataset.theme === 'light'`, 20000), await evaluate(`document.documentElement.dataset.themeId`))
+await evaluate(`localStorage.setItem('spydb-theme', 'dark')`)
 }

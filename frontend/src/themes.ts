@@ -61,13 +61,23 @@ export const contrast = (a: string, b: string) => {
   const la = luminance(a), lb = luminance(b)
   return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05)
 }
-// legible is color, moved towards `towards` until it reads on bg at `min`
-// contrast (or as far as that gets): a theme's subtle focus colour or
-// comment grey can be too faint for a value in a grid.
-export const legible = (color: string, bg: string, towards: string, min: number) => {
+// legible is color, moved towards `towards` until it reads at `min`
+// contrast on every background in bgs (or as far as that gets): a theme's
+// faint text, comment grey or pale focus colour must still read in a grid.
+export const legible = (color: string, bgs: string | string[], towards: string, min: number) => {
+  const all = Array.isArray(bgs) ? bgs : [bgs]
   let c = color
-  for (let i = 0; i < 24 && contrast(c, bg) < min; i++) c = mix(c, towards, 0.12)
+  for (let i = 0; i < 40 && all.some((bg) => contrast(c, bg) < min); i++) c = mix(c, towards, 0.1)
   return c
+}
+
+// behind is a panel colour (the sidebar, a dialog) blended towards the
+// editor's background until text reads on it at `min`: a theme whose
+// sidebar wants a text colour of its own (Slack's aubergine) gets a
+// lighter or darker shade of it instead.
+const behind = (panel: string, bg: string, text: string, min: number) => {
+  for (let x = 1; x > 0; x -= 0.1) { const c = mix(bg, panel, x); if (contrast(text, c) >= min) return c }
+  return bg
 }
 
 // tokens is every colour token of style.css's :root, derived from a
@@ -77,19 +87,25 @@ export function tokens(theme: Theme): Record<string, string> {
   const c = theme.colors
   if (!c) return {}
   const dark = theme.kind === 'dark'
-  const accent = legible(c.accent, c.bg, c.fg, 3)
-  const muted = legible(c.fgMuted, c.bg, c.fg, 3)
-  const vivid = (color: string) => legible(color, c.bg, c.fg, 3) // values and marks must read in the grid
-  const onAccent = legible(c.accentFg, accent, contrast(c.fg, accent) >= contrast(c.bg, accent) ? c.fg : c.bg, 3)
+  // Faint colours move towards white on a dark theme, black on a light one:
+  // the same hue, readable. Text reads at 4.5:1, everything else at 3:1.
+  const extreme = dark ? '#ffffff' : '#000000'
+  const text = legible(c.fg, c.bg, extreme, 4.5)
+  const panel = behind(c.bgPanel, c.bg, text, 4.5)
+  const surface = behind(c.bgSurface, c.bg, text, 4.5)
+  const muted = legible(c.fgMuted, [c.bg, panel, surface], extreme, 3)
+  const vivid = (color: string) => legible(color, [c.bg, panel], extreme, 3) // values in the grid, marks in the sidebar
+  const accent = vivid(c.accent)
+  const onAccent = legible(c.accentFg, accent, contrast('#ffffff', accent) >= contrast('#000000', accent) ? '#ffffff' : '#000000', 4.5)
   const brand = dark ? { pg: '#8fb8e0', dynamo: '#f5b45c', clickhouse: '#f2c94c' } : { pg: '#336791', dynamo: '#c2410c', clickhouse: '#b58a00' }
   return {
     '--bg': c.bg,
-    '--titlebar': c.bgPanel,
-    '--surface': c.bgSurface,
-    '--surface-sunken': mix(c.bg, c.bgPanel, 0.5),
+    '--titlebar': panel,
+    '--surface': surface,
+    '--surface-sunken': mix(c.bg, panel, 0.5),
     '--border': c.border,
-    '--border-hover': mix(c.border, c.fg, 0.2),
-    '--text': c.fg,
+    '--border-hover': mix(c.border, text, 0.2),
+    '--text': text,
     '--text-muted': muted,
     '--text-subtle': mix(muted, c.bg, 0.3),
     '--focus': accent,
@@ -98,13 +114,13 @@ export function tokens(theme: Theme): Record<string, string> {
     '--warn': vivid(c.yellow),
     '--error': vivid(c.red),
     '--error-ring': alpha(c.red, 0.2),
-    '--sidebar': c.bgPanel,
+    '--sidebar': panel,
     '--kind-table': vivid(c.blue),
     '--kind-view': vivid(c.magenta),
     '--kind-matview': vivid(c.yellow),
     '--kind-query': vivid(mix(c.magenta, c.red, 0.5)),
     '--kind-connections': vivid(c.green),
-    '--v-text': mix(c.fg, c.bg, 0.06),
+    '--v-text': text,
     '--v-number': vivid(c.number),
     '--v-time': vivid(c.magenta),
     '--v-json': vivid(c.cyan),
@@ -112,11 +128,11 @@ export function tokens(theme: Theme): Record<string, string> {
     '--v-false': vivid(c.red),
     '--v-null': mix(muted, c.bg, 0.45),
     '--fk': vivid(c.yellow),
-    '--grid-head': c.bgPanel,
+    '--grid-head': panel,
     '--grid-row': c.bg,
     '--grid-row-alt': mix(c.bg, c.fg, 0.025),
     '--grid-row-hover': c.bgHover,
-    '--grid-rownum': mix(c.bg, c.bgPanel, 0.6),
+    '--grid-rownum': mix(c.bg, panel, 0.6),
     '--grid-line': mix(c.bg, c.border, 0.6),
     '--grid-col-line': alpha(c.fg, 0.05),
     '--hover-weak': alpha(c.fg, 0.04),
@@ -125,7 +141,7 @@ export function tokens(theme: Theme): Record<string, string> {
     '--accent-bg': alpha(accent, 0.14),
     '--accent-bg-strong': alpha(accent, 0.24),
     '--btn-primary-bg': accent,
-    '--btn-primary-bg-hover': mix(accent, c.fg, 0.12),
+    '--btn-primary-bg-hover': mix(accent, extreme, 0.12),
     '--btn-primary-text': onAccent,
     '--btn-bg': mix(c.bg, c.fg, 0.07),
     '--btn-bg-hover': mix(c.bg, c.fg, 0.11),
@@ -140,7 +156,7 @@ export function tokens(theme: Theme): Record<string, string> {
     '--code-keyword': vivid(c.keyword),
     '--code-string': vivid(c.string),
     '--code-number': vivid(c.number),
-    '--code-comment': legible(c.comment, c.bg, c.fg, 2.5),
+    '--code-comment': legible(c.comment, c.bg, extreme, 2.5),
     '--code-type': vivid(c.type),
     '--code-name': vivid(c.function),
     '--code-punct': vivid(c.operator),
