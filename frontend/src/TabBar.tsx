@@ -2,12 +2,13 @@ import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, ty
 import type { DBConfig, TableInfo } from '../bindings/github.com/anujkaushik1/SpyDB/postgres'
 import { errorMessage } from './Banner'
 import { copyText } from './clipboard'
-import { ActivityIcon, CodeIcon, TableIcon, XIcon } from './icons'
+import { ActivityIcon, CodeIcon, PlusIcon, TableIcon, XIcon } from './icons'
 import { KindIcon, kindClass, tableTooltip } from './tableMeta'
 import type { CloseCommand } from './tabActions'
 import type { FilterPreset } from './TableTab'
 import type { SqlEngine } from './sqlApi'
 import ContextMenu from './ContextMenu'
+import { shortcut } from './platform'
 
 // workspace: the connection the tab belongs to (targetKey); other
 // connections' tabs stay open but hidden. engine: which SQL database a
@@ -27,6 +28,7 @@ type Props = {
   onDuplicate: (id: string) => void
   onReorder?: (id: string, beforeId: string | null) => void // a tab dragged: put it before beforeId (null: last)
   dirtyIds: Set<string> // tabs with unsaved cell edits, marked with a dot
+  onNewQuery?: () => void // the + after the last tab: a new query tab
 }
 
 // A tab being dragged: where it started (from, among rects, the tabs' places
@@ -37,7 +39,7 @@ const SETTLE_MS = 130 // the slide into the slot when a dragged tab is let go
 // Open tables, query tabs and the Connections list; every tab can be closed.
 // Right-click a tab for Close / Close Others / Close Tabs to Right / Close
 // All, Duplicate, and (table tabs) Copy Name.
-export default function TabBar({ tabs, activeId, onSelect, onClose, onDuplicate, onReorder, dirtyIds }: Props) {
+export default function TabBar({ tabs, activeId, onSelect, onClose, onDuplicate, onReorder, dirtyIds, onNewQuery }: Props) {
   // Dragging a tab: it follows the mouse while the tabs it passes slide
   // aside; letting go slides it into its slot, and then the order changes
   // for real (in the same render as the slide's end, so nothing jumps).
@@ -198,6 +200,11 @@ export default function TabBar({ tabs, activeId, onSelect, onClose, onDuplicate,
           </div>
         )
       })}
+      {onNewQuery && (
+        <button type="button" className="tab-add" onClick={onNewQuery} aria-label="New query tab" title={`New query (${shortcut('T')})`}>
+          <PlusIcon />
+        </button>
+      )}
       {menu && (() => {
         const at = tabs.findIndex((t) => t.id === menu.tab.id)
         const run = (action: () => void) => () => { setMenu(null); action() }

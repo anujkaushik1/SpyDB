@@ -142,6 +142,11 @@ export function RunQuery(tab: string, sql: string): $CancellablePromise<$models.
 
 /**
  * SaveConnection adds c to Saved, or updates the saved connection with c.ID.
+ * The connect screen calls it on every connect that works, so nothing has
+ * to be saved by hand: with no ID, a saved connection to the same server,
+ * login and database is updated rather than doubled, keeping its name
+ * unless c brings one; with no name, a new one is named after its database
+ * and host ("shop @ db.example").
  */
 export function SaveConnection(c: $models.SavedConnection): $CancellablePromise<$models.SavedConnection> {
     return $Call.ByID(208550273, c);

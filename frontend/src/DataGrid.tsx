@@ -140,23 +140,24 @@ export default function DataGrid(props: Props) {
   // Delete sets it to NULL.
   const [rangeTo, setRangeTo] = useState<Cell | null>(null)
   const dragFrom = useRef<Cell | null>(null) // the cell a mouse drag started on
-  // The range's corners, kept within the rows and columns there are now (a reload may have fewer).
+  // The range's corners (rows, and columns by their place as drawn), kept
+  // within the rows and columns there are now (a reload may have fewer).
   const rangeBox = () => {
     if (!selected || !rangeTo || rows.length === 0 || columns.length === 0) return null
     const last = (n: number, max: number) => Math.max(0, Math.min(max - 1, n))
     return {
       r0: last(Math.min(selected.row, rangeTo.row), rows.length), r1: last(Math.max(selected.row, rangeTo.row), rows.length),
-      c0: last(Math.min(selected.col, rangeTo.col), columns.length), c1: last(Math.max(selected.col, rangeTo.col), columns.length),
+      c0: last(Math.min(place(selected.col), place(rangeTo.col)), columns.length), c1: last(Math.max(place(selected.col), place(rangeTo.col)), columns.length),
     }
   }
   const rangeCells = (): Cell[] => {
     const box = rangeBox()
     if (!box) return []
     const cells: Cell[] = []
-    for (let r = box.r0; r <= box.r1; r++) for (let c = box.c0; c <= box.c1; c++) cells.push({ row: r, col: c })
+    for (let r = box.r0; r <= box.r1; r++) for (let p = box.c0; p <= box.c1; p++) cells.push({ row: r, col: order[p] })
     return cells
   }
-  const inRange = (r: number, c: number) => { const b = rangeBox(); return !!b && r >= b.r0 && r <= b.r1 && c >= b.c0 && c <= b.c1 }
+  const inRange = (r: number, c: number) => { const b = rangeBox(); return !!b && r >= b.r0 && r <= b.r1 && place(c) >= b.c0 && place(c) <= b.c1 }
   useEffect(() => {
     const up = () => { dragFrom.current = null; wrap.current?.classList.remove('range-dragging') }
     window.addEventListener('mouseup', up)
@@ -196,16 +197,16 @@ export default function DataGrid(props: Props) {
     if (lines.length > 1 && lines[lines.length - 1] === '') lines.pop()
     const grid = lines.map((l) => l.split('\t'))
     let cells = rangeCells()
-    if (cells.length === 0) { // no range: as many cells down and across as the text has
+    if (cells.length === 0) { // no range: as many cells down and across (as drawn) as the text has
       cells = []
       for (let r = 0; r < grid.length && selected.row + r < rows.length; r++)
-        for (let c = 0; c < grid[r].length && selected.col + c < columns.length; c++) cells.push({ row: selected.row + r, col: selected.col + c })
+        for (let c = 0; c < grid[r].length && place(selected.col) + c < columns.length; c++) cells.push({ row: selected.row + r, col: order[place(selected.col) + c] })
     }
-    const r0 = Math.min(...cells.map((c) => c.row)), c0 = Math.min(...cells.map((c) => c.col))
+    const r0 = Math.min(...cells.map((c) => c.row)), c0 = Math.min(...cells.map((c) => place(c.col)))
     const n = fillRange(cells, (_, cell) => {
       if (grid.length === 1 && grid[0].length === 1) return grid[0][0] // one value: every cell gets it
       const line = grid[(cell.row - r0) % grid.length]
-      return line[(cell.col - c0) % line.length] ?? ''
+      return line[(place(cell.col) - c0) % line.length] ?? ''
     })
     setCopied({ text: n === 0 ? 'Nothing pasted: these columns can’t be edited' : `Pasted into ${n} cell${n === 1 ? '' : 's'} (unsaved)`, error: n === 0 })
   }
@@ -266,6 +267,11 @@ export default function DataGrid(props: Props) {
   const order = pinnedIdx.length > 0 || leadIdx.length > 0
     ? [...pinnedIdx, ...leadIdx, ...columns.map((_, j) => j).filter((j) => !pinnedIdx.includes(j) && !leadIdx.includes(j))]
     : columns.map((_, j) => j)
+  // Where each column is drawn: its place in order. The arrow keys, Tab in
+  // the editor and a range of cells go by place, so ← from the second
+  // column shown lands on the first, whichever column that is.
+  const placeOf = new Map(order.map((j, p) => [j, p]))
+  const place = (col: number) => placeOf.get(col) ?? col
   const togglePin = (col: number) => {
     const name = columns[col].name
     // Pinned columns need known widths, for where each one sticks.
@@ -641,8 +647,8 @@ export default function DataGrid(props: Props) {
     setEditing(null)
     const moved =
       move === 'down' ? { row: Math.min(cell.row + 1, rows.length - 1), col: cell.col }
-      : move === 'right' ? { row: cell.row, col: Math.min(cell.col + 1, columns.length - 1) }
-      : move === 'left' ? { row: cell.row, col: Math.max(cell.col - 1, 0) }
+      : move === 'right' ? { row: cell.row, col: order[Math.min(place(cell.col) + 1, columns.length - 1)] }
+      : move === 'left' ? { row: cell.row, col: order[Math.max(place(cell.col) - 1, 0)] }
       : cell
     setSelected(moved)
     wrap.current?.focus({ preventScroll: true })
@@ -844,7 +850,7 @@ export default function DataGrid(props: Props) {
         const lines: string[] = []
         for (let r = r0; r <= r1; r++) {
           const vals: string[] = []
-          for (let c = c0; c <= c1; c++) { const v = shownValue(r, c); vals.push(v == null ? '' : v) }
+          for (let p = c0; p <= c1; p++) { const v = shownValue(r, order[p]); vals.push(v == null ? '' : v) }
           lines.push(vals.join('\t'))
         }
         copy(lines.join('\n'), `Copied ${range.length} cells`)
@@ -872,7 +878,7 @@ export default function DataGrid(props: Props) {
       e.preventDefault()
       const from = rangeTo ?? selected
       const d: Record<string, [number, number]> = { ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1] }
-      const to = { row: Math.max(0, Math.min(rows.length - 1, from.row + d[e.key][0])), col: Math.max(0, Math.min(columns.length - 1, from.col + d[e.key][1])) }
+      const to = { row: Math.max(0, Math.min(rows.length - 1, from.row + d[e.key][0])), col: order[Math.max(0, Math.min(columns.length - 1, place(from.col) + d[e.key][1]))] }
       setRangeTo(to.row === selected.row && to.col === selected.col ? null : to)
       wrap.current?.querySelector(`[data-cell="${to.row}-${to.col}"]`)?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
       return
@@ -921,7 +927,7 @@ export default function DataGrid(props: Props) {
       if (e.key === 'ArrowDown' && selected.row === rows.length - 1) askMore()
       const cell = {
         row: Math.max(0, Math.min(rows.length - 1, selected.row + dr)),
-        col: Math.max(0, Math.min(columns.length - 1, selected.col + dc)),
+        col: order[Math.max(0, Math.min(columns.length - 1, place(selected.col) + dc))],
       }
       setRangeTo(null)
       setSelected(cell)

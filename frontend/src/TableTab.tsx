@@ -255,13 +255,16 @@ function TableView({ api, table, preset, onFollow, onFiltersChange, onImported, 
   const updateDraft = (key: number, change: Partial<TableFilter>) =>
     setDraft((d) => d.map((f) => (f.key === key ? { ...f, ...change } : f)))
 
-  // Filters with no value (other than "is null") are ignored.
+  // Filters with no value (other than "is null") are ignored. Apply always
+  // reads the rows again, the same filters or not: what changed behind
+  // SpyDB's back shows without a reload by hand.
   const applyFilters = () => {
     const ready = draft
       .map((f) => ({ column: f.column || columns[0]?.name || '', operator: f.operator, value: f.value }))
       .filter((f) => f.column && (NO_VALUE.has(f.operator) || f.value !== ''))
     setApplied(ready)
     setPage(0)
+    setReloadToken((t) => t + 1)
   }
 
   const clearFilters = () => {

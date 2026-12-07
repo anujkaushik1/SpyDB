@@ -240,6 +240,12 @@ export const PinIcon = () => (
   </Icon>
 )
 
+export const PaletteIcon = () => (
+  <Icon>
+    <path d="M12 21a9 9 0 1 1 9-9c0 1.9-1.4 3-3 3h-2a2 2 0 0 0-1.5 3.3c.6.7.3 1.7-.6 1.7H12z"/>
+    <circle cx="7.5" cy="11" r="1"/><circle cx="11" cy="7" r="1"/><circle cx="16" cy="8.5" r="1"/>
+  </Icon>
+)
 export const SunIcon = () => (
   <Icon>
     <circle cx="12" cy="12" r="4"/>

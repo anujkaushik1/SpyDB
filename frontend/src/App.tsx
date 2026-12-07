@@ -22,10 +22,12 @@ import SchemaSidebar from './SchemaSidebar'
 import ServerConnectionsPanel from './ServerConnectionsPanel'
 import TabBar, { type Tab } from './TabBar'
 import TablePalette from './TablePalette'
+import ThemePicker from './ThemePicker'
+import { applyTheme, DEFAULT_THEME, themeById } from './themes'
 import TableTab, { type FollowTarget } from './TableTab'
 import TableDetails, { type DetailsTarget } from './TableDetails'
 import { targetKey } from './connectionSearch'
-import { CodeIcon, MoonIcon, SunIcon, TableIcon } from './icons'
+import { CodeIcon, PaletteIcon, TableIcon } from './icons'
 import { isWindows } from './platform'
 import { upsertQuery } from './savedQueries'
 import { activeAfterClose, tabsToClose, type CloseCommand } from './tabActions'
@@ -53,10 +55,11 @@ function App() {
   // connected. Each keeps its own connection while another is shown, so
   // switching back finds it (and its tabs) as it was.
   const [engine, setEngine] = useState<Engine>('postgres')
-  // Dark or light, remembered on this computer (the rail's last button).
-  const [theme, setTheme] = useState<Theme>(readTheme)
+  // The theme (its id), remembered on this computer; the rail's last button picks one.
+  const [theme, setTheme] = useState<string>(readTheme)
+  const [themePickerOpen, setThemePickerOpen] = useState(false)
   useEffect(() => {
-    document.documentElement.dataset.theme = theme
+    applyTheme(themeById(theme))
     try { localStorage.setItem(THEME_KEY, theme) } catch { /* private window: not remembered */ }
   }, [theme])
   // The DynamoDB sign-in's AWS profiles, for the connect screen's sidebar, and the one picked there.
@@ -650,10 +653,9 @@ function App() {
                 </button>
               </>
             )}
-            <button type="button" className="rail-btn rail-theme" onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
-                    aria-label={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
-                    title={theme === 'dark' ? 'Light mode' : 'Dark mode'}>
-              {theme === 'dark' ? <SunIcon /> : <MoonIcon />}
+            <button type="button" className="rail-btn rail-theme" onClick={() => setThemePickerOpen(true)}
+                    aria-label="Theme" title={`Theme: ${themeById(theme).name}`}>
+              <PaletteIcon />
             </button>
           </nav>
         {onConnectScreen && (
@@ -788,7 +790,7 @@ function App() {
           )}
           {workspace && workspaceTabs.length > 0 && (
             <TabBar tabs={workspaceTabs} activeId={activeTab} onSelect={setActiveTab} onClose={requestClose} onReorder={reorderTab}
-                    onDuplicate={duplicateTab} dirtyIds={dirtyTabs} />
+                    onDuplicate={duplicateTab} dirtyIds={dirtyTabs} onNewQuery={sqlEngine ? newQueryTab : newPartiqlTab} />
           )}
           {/* Every open tab stays mounted, other connections' and while disconnected too (hidden),
               so coming back keeps its page, filters, SQL, results and unsaved edits. */}
@@ -875,6 +877,11 @@ function App() {
         />
       )}
       {details && <TableDetails target={details} onClose={() => setDetails(null)} />}
+      {themePickerOpen && (
+        <ThemePicker currentId={theme} onPreview={applyTheme}
+                     onPick={(t) => { setTheme(t.id); setThemePickerOpen(false) }}
+                     onClose={() => { applyTheme(themeById(theme)); setThemePickerOpen(false) }} />
+      )}
       {shownPostgres && paletteOpen && (
         <TablePalette
           schemas={schemas ?? []}
@@ -901,15 +908,14 @@ function App() {
   )
 }
 
-type Theme = 'dark' | 'light'
 const THEME_KEY = 'spydb-theme'
 
-// The remembered theme, else dark (SpyDB's own look).
-function readTheme(): Theme {
+// The remembered theme's id, else SpyDB Dark (older copies kept "dark" or "light", which are ids still).
+function readTheme(): string {
   try {
-    return localStorage.getItem(THEME_KEY) === 'light' ? 'light' : 'dark'
+    return themeById(localStorage.getItem(THEME_KEY)).id
   } catch {
-    return 'dark'
+    return DEFAULT_THEME.id
   }
 }
 

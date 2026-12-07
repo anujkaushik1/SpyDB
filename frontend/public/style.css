@@ -1144,6 +1144,23 @@ kbd {
 .tab:hover .tab-close, .tab.active .tab-close, .tab-close:focus-visible { opacity: 1; }
 .tab-close:hover { color: var(--text); background: var(--hover-strong); }
 .tab-close svg { width: 12px; height: 12px; }
+/* The + after the last tab: a new query tab, as ⌘T does. */
+.tab-add {
+    flex: 0 0 auto;
+    display: grid;
+    place-items: center;
+    width: 28px;
+    height: 30px;
+    margin: 0 0 4px 2px;
+    border: none;
+    border-radius: var(--radius);
+    background: transparent;
+    color: var(--text-muted);
+    cursor: pointer;
+}
+.tab-add:hover { color: var(--text); background: var(--hover); }
+.tab-add:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.tab-add svg { width: 14px; height: 14px; }
 
 .tab-panel {
     flex: 1;
@@ -1509,6 +1526,15 @@ kbd {
 .palette-name mark { color: var(--text); font-weight: 700; background: none; }
 .palette-kind { font-size: 11px; color: var(--text-subtle); }
 .palette-empty { padding: 14px 10px; font-size: 13px; color: var(--text-subtle); }
+/* Theme…: the same palette, each theme with a swatch of its colours. */
+.theme-picker .palette-list { max-height: min(60vh, 560px); }
+.palette-group { padding: 10px 10px 3px; font-size: 10.5px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--text-subtle); }
+.theme-picker .palette-item { display: flex; align-items: center; gap: 10px; }
+.theme-swatch { flex: 0 0 auto; display: inline-flex; gap: 2px; align-items: center; width: 46px; height: 18px; padding: 3px; box-sizing: border-box; border: 1px solid var(--border); border-radius: 4px; }
+.theme-swatch i { flex: 1; height: 8px; border-radius: 2px; }
+.theme-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.theme-current { font-size: 11px; color: var(--focus); }
+.theme-kind { font-size: 11px; color: var(--text-subtle); }
 .palette-footer {
     flex: 0 0 auto;
     display: flex;
