@@ -7,6 +7,8 @@ import { formatRows, formatValue, rowsAsJson, type CopyFormat } from './copyForm
 import { dragX } from './resize'
 import DeleteRowsDialog from './DeleteRowsDialog'
 import RowMenu, { FORMAT_LABELS } from './RowMenu'
+import ContextMenu from './ContextMenu'
+import { onlyColumn } from './columnsView'
 import { rowJsonEdits } from './rowJsonEdits'
 import { cellClass, cellText } from './cellValues'
 import { arrayElement, arrayToJson, jsonToArray } from './pgArray'
@@ -115,6 +117,10 @@ type Props = {
   onFollow?: (key: GridForeignKey, values: string[]) => void // open the row a value points at
   onNearEnd?: () => void // scrolled near the last row, or ↓ on it: the tab loads the next rows (once per set of rows)
   leading?: string[] // columns shown first (after pinned ones): the filtered columns
+  // Columns not drawn (the table tab's Columns choice). Their values stay in
+  // the rows, so a save or a delete checks the whole row as before.
+  hiddenColumns?: string[]
+  onHideColumns?: (hidden: string[]) => void // a header's right-click menu: Hide, Show only this, Show all
 }
 
 // A foreign key (DBService.ForeignKeys), its column lists never null.
@@ -147,7 +153,7 @@ export default function DataGrid(props: Props) {
     const last = (n: number, max: number) => Math.max(0, Math.min(max - 1, n))
     return {
       r0: last(Math.min(selected.row, rangeTo.row), rows.length), r1: last(Math.max(selected.row, rangeTo.row), rows.length),
-      c0: last(Math.min(place(selected.col), place(rangeTo.col)), columns.length), c1: last(Math.max(place(selected.col), place(rangeTo.col)), columns.length),
+      c0: last(Math.min(place(selected.col), place(rangeTo.col)), order.length), c1: last(Math.max(place(selected.col), place(rangeTo.col)), order.length),
     }
   }
   const rangeCells = (): Cell[] => {
@@ -200,7 +206,7 @@ export default function DataGrid(props: Props) {
     if (cells.length === 0) { // no range: as many cells down and across (as drawn) as the text has
       cells = []
       for (let r = 0; r < grid.length && selected.row + r < rows.length; r++)
-        for (let c = 0; c < grid[r].length && place(selected.col) + c < columns.length; c++) cells.push({ row: selected.row + r, col: order[place(selected.col) + c] })
+        for (let c = 0; c < grid[r].length && place(selected.col) + c < order.length; c++) cells.push({ row: selected.row + r, col: order[place(selected.col) + c] })
     }
     const r0 = Math.min(...cells.map((c) => c.row)), c0 = Math.min(...cells.map((c) => place(c.col)))
     const n = fillRange(cells, (_, cell) => {
@@ -260,13 +266,26 @@ export default function DataGrid(props: Props) {
   // column names too.
   const [pins, setPins] = useState<{ key: string; names: string[] } | null>(null)
   const pinnedNames = pins?.key === columnKey ? pins.names : []
-  const pinnedIdx = pinnedNames.map((name) => columns.findIndex((c) => c.name === name)).filter((j) => j >= 0)
+  // Hidden columns are left out of the order (all of them hidden: none is).
+  const hiddenNames = props.hiddenColumns ?? []
+  const hiddenSet = new Set(columns.every((c) => hiddenNames.includes(c.name)) ? [] : hiddenNames)
+  const isShown = (j: number) => !hiddenSet.has(columns[j].name)
+  const pinnedIdx = pinnedNames.map((name) => columns.findIndex((c) => c.name === name)).filter((j) => j >= 0 && isShown(j))
   // The columns in the order drawn: pinned first, then the rest as they are.
   // Pinned columns first, then the leading ones (a filter's column, so what was searched for is in view), then the rest.
-  const leadIdx = [...new Set((props.leading ?? []).map((name) => columns.findIndex((c) => c.name === name)))].filter((j) => j >= 0 && !pinnedIdx.includes(j))
-  const order = pinnedIdx.length > 0 || leadIdx.length > 0
-    ? [...pinnedIdx, ...leadIdx, ...columns.map((_, j) => j).filter((j) => !pinnedIdx.includes(j) && !leadIdx.includes(j))]
+  const leadIdx = [...new Set((props.leading ?? []).map((name) => columns.findIndex((c) => c.name === name)))].filter((j) => j >= 0 && !pinnedIdx.includes(j) && isShown(j))
+  const order = pinnedIdx.length > 0 || leadIdx.length > 0 || hiddenSet.size > 0
+    ? [...pinnedIdx, ...leadIdx, ...columns.map((_, j) => j).filter((j) => !pinnedIdx.includes(j) && !leadIdx.includes(j) && isShown(j))]
     : columns.map((_, j) => j)
+  const orderKey = order.join(',')
+  // A column hidden while a cell of it was picked or open: let go of the cell.
+  const hiddenKey = [...hiddenSet].join('\u0000')
+  useEffect(() => {
+    if (selected && !isShown(selected.col)) setSelected(null)
+    if (editing && !isShown(editing.cell.col)) setEditing(null)
+  }, [hiddenKey])
+  // A header's right-click menu (when the tab lets columns be hidden).
+  const [headMenu, setHeadMenu] = useState<{ x: number; y: number; col: number } | null>(null)
   // Where each column is drawn: its place in order. The arrow keys, Tab in
   // the editor and a range of cells go by place, so ← from the second
   // column shown lands on the first, whichever column that is.
@@ -425,15 +444,16 @@ export default function DataGrid(props: Props) {
       const key = `${cell.row}-${cell.col}`
       if (!seen.has(key)) { seen.add(key); out.push(cell) }
     }
-    columns.forEach((c, j) => { if (c.name.toLowerCase().includes(findQuery)) add({ row: rows.length > 0 ? 0 : -1, col: j }) })
+    // Only the columns drawn, in their order: a hidden column has no cell to go to.
+    for (const j of order) if (columns[j].name.toLowerCase().includes(findQuery)) add({ row: rows.length > 0 ? 0 : -1, col: j })
     for (let i = 0; i < rows.length; i++) {
-      for (let j = 0; j < columns.length; j++) {
+      for (const j of order) {
         const v = shownValue(i, j)
         if (v != null && v.toLowerCase().includes(findQuery)) add({ row: i, col: j })
       }
     }
     return out
-  }, [findQuery, rows, columns, pending, saved])
+  }, [findQuery, rows, columns, pending, saved, orderKey])
   const found = useMemo(() => new Set(findMatches.map((m) => `${m.row}-${m.col}`)), [findMatches])
   const findAt = find ? Math.min(find.at, Math.max(0, findMatches.length - 1)) : 0
   // Goes to a match: the cell is selected and scrolled to, out from under the
@@ -650,7 +670,7 @@ export default function DataGrid(props: Props) {
     setEditing(null)
     const moved =
       move === 'down' ? { row: Math.min(cell.row + 1, rows.length - 1), col: cell.col }
-      : move === 'right' ? { row: cell.row, col: order[Math.min(place(cell.col) + 1, columns.length - 1)] }
+      : move === 'right' ? { row: cell.row, col: order[Math.min(place(cell.col) + 1, order.length - 1)] }
       : move === 'left' ? { row: cell.row, col: order[Math.max(place(cell.col) - 1, 0)] }
       : cell
     setSelected(moved)
@@ -698,7 +718,9 @@ export default function DataGrid(props: Props) {
   const pickedRows = () => [...rowSelection].sort((a, b) => a - b)
   // Rows top to bottom, as shown (unsaved edits included).
   const copyRows = (format: CopyFormat, indexes: number[]) => {
-    const text = store && format === 'json' ? store.rowsJson(indexes, editOf, true) : formatRows(format, columns, shownRows(indexes))
+    // The columns drawn (in the table's order): hidden ones are not copied.
+    const kept = columns.map((_, j) => j).filter(isShown)
+    const text = store && format === 'json' ? store.rowsJson(indexes, editOf, true) : formatRows(format, kept.map((j) => columns[j]), shownRows(indexes).map((r) => kept.map((j) => r[j])))
     copy(text, `Copied ${count(indexes.length)} as ${FORMAT_LABELS[format]}`)
   }
   const copyCell = (cell: Cell) =>
@@ -881,7 +903,7 @@ export default function DataGrid(props: Props) {
       e.preventDefault()
       const from = rangeTo ?? selected
       const d: Record<string, [number, number]> = { ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1] }
-      const to = { row: Math.max(0, Math.min(rows.length - 1, from.row + d[e.key][0])), col: order[Math.max(0, Math.min(columns.length - 1, place(from.col) + d[e.key][1]))] }
+      const to = { row: Math.max(0, Math.min(rows.length - 1, from.row + d[e.key][0])), col: order[Math.max(0, Math.min(order.length - 1, place(from.col) + d[e.key][1]))] }
       setRangeTo(to.row === selected.row && to.col === selected.col ? null : to)
       wrap.current?.querySelector(`[data-cell="${to.row}-${to.col}"]`)?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
       return
@@ -930,7 +952,7 @@ export default function DataGrid(props: Props) {
       if (e.key === 'ArrowDown' && selected.row === rows.length - 1) askMore()
       const cell = {
         row: Math.max(0, Math.min(rows.length - 1, selected.row + dr)),
-        col: order[Math.max(0, Math.min(columns.length - 1, place(selected.col) + dc))],
+        col: order[Math.max(0, Math.min(order.length - 1, place(selected.col) + dc))],
       }
       setRangeTo(null)
       setSelected(cell)
@@ -970,7 +992,7 @@ export default function DataGrid(props: Props) {
         )}
         {columns.length > 0 && (
           <table className={widths ? 'grid sized' : 'grid'} ref={table}
-                 style={widths ? { width: widths.reduce((sum, w) => sum + w, 0) } : undefined}>
+                 style={widths ? { width: widths[0] + order.reduce((sum, j) => sum + widths[j + 1], 0) } : undefined}>
             {widths && (
               <colgroup>
                 <col style={{ width: widths[0] }} />
@@ -999,6 +1021,7 @@ export default function DataGrid(props: Props) {
                   const pinned = pinnedIdx.includes(i)
                   return (
                     <th key={i} data-col={i} className={pinClass(i) || undefined} style={{ left: pinLeft(i) }}
+                        onContextMenu={props.onHideColumns ? (e) => { e.preventDefault(); setHeadMenu({ x: e.clientX, y: e.clientY, col: i }) } : undefined}
                         aria-sort={sorted === 'asc' ? 'ascending' : sorted === 'desc' ? 'descending' : undefined}>
                       {onSort ? (
                         <button type="button" className="grid-head" onClick={() => onSort(c.name)}
@@ -1127,6 +1150,18 @@ export default function DataGrid(props: Props) {
         {props.children}
       </div>
 
+      {headMenu && props.onHideColumns && (() => {
+        const name = columns[headMenu.col]?.name ?? ''
+        const hide = props.onHideColumns
+        const run = (action: () => void) => () => { setHeadMenu(null); action() }
+        return (
+          <ContextMenu x={headMenu.x} y={headMenu.y} onClose={() => setHeadMenu(null)} items={[
+            { label: `Hide ${name}`, onClick: run(() => hide([...hiddenSet, name])), disabled: order.length <= 1 },
+            { label: `Show only ${name}`, onClick: run(() => hide(onlyColumn(columns, name))), disabled: order.length <= 1 },
+            { label: 'Show all columns', onClick: run(() => hide([])), disabled: hiddenSet.size === 0 },
+          ]} />
+        )
+      })()}
       {menu && (
         <RowMenu
           x={menu.x}

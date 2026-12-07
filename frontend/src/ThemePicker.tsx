@@ -20,7 +20,13 @@ export default function ThemePicker({ currentId, onPreview, onPick, onClose }: P
   const [index, setIndex] = useState(() => Math.max(0, THEMES.findIndex((t) => t.id === currentId)))
 
   useEffect(() => { input.current?.focus() }, [])
-  useEffect(() => setIndex((i) => Math.min(i, Math.max(0, matches.length - 1))), [matches.length])
+  // Typing moves to the first match (Enter keeps what you see first); an
+  // empty search goes back to the theme in use.
+  const typed = useRef(false)
+  useEffect(() => {
+    if (!typed.current) { typed.current = true; return }
+    setIndex(q ? 0 : Math.max(0, THEMES.findIndex((t) => t.id === currentId)))
+  }, [q])
   useEffect(() => {
     const theme = matches[index]
     if (theme) onPreview(theme)

@@ -499,6 +499,82 @@ await click(`document.querySelector('.tab.active .tab-close')`)
 check('closed: no compare tab left', await waitFor(`![...document.querySelectorAll('.tabbar .tab-title')].some((t) => t.innerText.includes('⇄'))`), null)
 }
 
+// ----- Compare, the same table on both sides: the stale side can't save over a change, or touch a row the other side deleted -----
+{
+for (let i = 0; i < 8; i++) {
+  const open = `[...document.querySelectorAll('.tabbar .tab')].find((t) => t.querySelector('.tab-title')?.innerText === 'spydb_ui_test')`
+  if (!(await evaluate(`!!${open}`))) break
+  await click(`${open}.querySelector('.tab-close')`); await sleep(250)
+}
+await openTable('spydb_ui_test')
+const side = (s) => `document.querySelector('.tab-panel:not([hidden]) .compare-pane[data-side="${s}"]')`
+const sgrid = (s) => `${side(s)}?.querySelector('.rows-pane:not([hidden]) .grid-wrap')`
+const scol = (s, name) => `[...${sgrid(s)}.querySelectorAll('thead th')].findIndex((th) => th.querySelector('.grid-col-name')?.innerText === '${name}')`
+const srow = (s, id) => `[...(${sgrid(s)}?.querySelectorAll('tbody tr') ?? [])].find((tr) => tr.querySelector('td[data-col="0"]')?.innerText === '${id}')`
+const scell = (s, id, name) => `${srow(s, id)}?.children[${scol(s, name)}]`
+const rightError = () => evaluate(`${side('right')}.querySelector('.changes-error')?.innerText ?? ''`)
+await rightClick(`document.querySelector('.tab.active')`)
+await click(`[...document.querySelectorAll('.row-menu button')].find((b) => b.innerText.trim() === 'Compare')`)
+await waitFor(`document.querySelector('.tab.active .tab-title')?.innerText === 'spydb_ui_test ⇄ spydb_ui_test' && ${sgrid('left')}?.querySelectorAll('tbody tr').length > 0 && ${sgrid('right')}?.querySelectorAll('tbody tr').length > 0`)
+const [sa, sb] = (await ch(`SELECT arrayStringConcat(groupArray(toString(id)), ',') FROM (SELECT id FROM spydb_ui_test ORDER BY id LIMIT 2)`)).split(',')
+await dblclick(scell('left', sa, 'name')); await key('a', MOD); await type('left wins'); await key('Enter'); await key('s', MOD)
+check(`the left saves row ${sa}`, await waitFor(`!document.querySelector('.tab.active .tab-dirty')`) && (await ch(`SELECT name FROM spydb_ui_test WHERE id = ${sa}`)) === 'left wins', await ch(`SELECT name FROM spydb_ui_test WHERE id = ${sa}`))
+let snap = await snapshot('spydb_ui_test')
+// The same column: the right still shows the old name and changes it too: refused, naming the row and the column.
+await dblclick(scell('right', sa, 'name')); await key('a', MOD); await type('right loses'); await key('Enter'); await key('s', MOD)
+check('the right, still showing the old name, saves a name over it: refused, naming the row and the column', await waitFor(`/id = '?${sa}'?/.test(${side('right')}.querySelector('.changes-error')?.innerText ?? '') && /changed since you loaded it: name/.test(${side('right')}.querySelector('.changes-error')?.innerText ?? '')`), await rightError())
+{ const d = changedKeys(snap, await snapshot('spydb_ui_test')); check('…nothing written: the left’s name stays', d.length === 0 && (await ch(`SELECT name FROM spydb_ui_test WHERE id = ${sa}`)) === 'left wins', d) }
+await click(`[...${side('right')}.querySelectorAll('.changes-bar .btn')].find((b) => b.innerText === 'Discard')`)
+// Another column of that row: the right's save goes in, only that column; the left's name stays.
+await dblclick(scell('right', sa, 'n')); await key('a', MOD); await type('4321'); await key('Enter'); await key('s', MOD)
+check('the right saves n of that row (a column the left left alone); the left’s name stays', await waitFor(`!document.querySelector('.tab.active .tab-dirty')`) && (await ch(`SELECT n FROM spydb_ui_test WHERE id = ${sa}`)) === '4321' && (await ch(`SELECT name FROM spydb_ui_test WHERE id = ${sa}`)) === 'left wins', [await ch(`SELECT n, name FROM spydb_ui_test WHERE id = ${sa}`), await rightError()])
+{ const d = changedKeys(snap, await snapshot('spydb_ui_test')); check('…only that row changed', JSON.stringify(d) === JSON.stringify([sa]), d) }
+await rightClick(`${srow('left', sb)}.querySelector('td.grid-rownum')`)
+await click(`[...document.querySelectorAll('.row-menu button')].find((b) => b.innerText.includes('Delete whole row'))`)
+await waitFor(`!document.querySelector('.delete-rows .btn-danger')?.disabled`)
+await click(`document.querySelector('.delete-rows .btn-danger')`)
+check(`row ${sb} deleted on the left; the right still shows it`, await waitFor(`!${srow('left', sb)}`) && (await ch(`SELECT count() FROM spydb_ui_test WHERE id = ${sb}`)) === '0' && (await evaluate(`!!${srow('right', sb)}`)), null)
+snap = await snapshot('spydb_ui_test')
+await dblclick(scell('right', sb, 'name')); await key('a', MOD); await type('ghost'); await key('Enter'); await key('s', MOD)
+check('an edit of that deleted row from the right: refused (isn’t there any more)', await waitFor(`/isn't there any more/.test(${side('right')}.querySelector('.changes-error')?.innerText ?? '')`), await rightError())
+{ const d = changedKeys(snap, await snapshot('spydb_ui_test')); check('…nothing written, nothing put back', d.length === 0, d) }
+await click(`[...${side('right')}.querySelectorAll('.changes-bar .btn')].find((b) => b.innerText === 'Discard')`)
+await rightClick(`${srow('right', sb)}.querySelector('td.grid-rownum')`)
+await click(`[...document.querySelectorAll('.row-menu button')].find((b) => b.innerText.includes('Delete whole row'))`)
+await waitFor(`!document.querySelector('.delete-rows .btn-danger')?.disabled || /isn't there|changed|deleted/i.test(document.querySelector('.delete-rows')?.innerText ?? '')`)
+if (await evaluate(`!document.querySelector('.delete-rows .btn-danger')?.disabled`)) await click(`document.querySelector('.delete-rows .btn-danger')`)
+check('a delete of that row from the right: refused, saying so', await waitFor(`/isn't there|changed|deleted/i.test(document.querySelector('.delete-rows')?.innerText ?? '')`), await evaluate(`document.querySelector('.delete-rows')?.innerText`))
+{ const d = changedKeys(snap, await snapshot('spydb_ui_test')); check('…nothing else deleted', d.length === 0, d) }
+if (await evaluate(`!!document.querySelector('.delete-rows')`)) { await key('Escape'); await waitFor(`!document.querySelector('.delete-rows')`) }
+await click(`document.querySelector('.tab.active .tab-close')`)
+await waitFor(`![...document.querySelectorAll('.tabbar .tab-title')].some((t) => t.innerText.includes('⇄'))`)
+}
+
+// ----- Columns: draw only the columns picked; an edit with the key hidden still lands on its row (found by its sorting key) -----
+{
+// A fresh tab: the old ones keep the filters and sorts of earlier checks.
+for (let i = 0; i < 8; i++) {
+  const open = `[...document.querySelectorAll('.tabbar .tab')].find((t) => t.querySelector('.tab-title')?.innerText === 'spydb_ui_test')`
+  if (!(await evaluate(`!!${open}`))) break
+  await click(`${open}.querySelector('.tab-close')`); await sleep(250)
+}
+await openTable('spydb_ui_test')
+const shownCols = () => evaluate(`[...__t.grid().querySelectorAll('thead th[data-col]')].map((th) => th.querySelector('.grid-col-name')?.innerText)`)
+const all = (await shownCols()).length
+await click(`__t.pane().querySelector('.columns-btn')`)
+await evaluate(`[...__t.pane().querySelectorAll('.columns-item')].find((li) => li.querySelector('.columns-name').innerText === 'name').querySelector('.columns-only').click()`)
+await key('Escape')
+check(`“only” on name: just name drawn, the button says 1/${all}`, await waitFor(`__t.grid().querySelectorAll('thead th[data-col]').length === 1`) && JSON.stringify(await shownCols()) === '["name"]' && (await evaluate(`__t.pane().querySelector('.columns-btn').innerText.trim()`)) === `Columns 1/${all}`, [await shownCols(), await evaluate(`__t.pane().querySelector('.columns-btn').innerText.trim()`)])
+const firstId = await ch('SELECT toString(min(id)) FROM spydb_ui_test')
+const before = await snapshot('spydb_ui_test')
+await dblclick(`__t.grid().querySelector('tbody tr td[data-col="1"]')`); await key('a', MOD); await type('key hidden'); await key('Enter'); await key('s', MOD)
+check(`an edit with id hidden saves to id ${firstId}`, await waitFor(`!document.querySelector('.tab.active .tab-dirty')`) && (await ch(`SELECT name FROM spydb_ui_test WHERE id = ${firstId}`)) === 'key hidden', await ch(`SELECT name FROM spydb_ui_test WHERE id = ${firstId}`))
+{ const d = changedKeys(before, await snapshot('spydb_ui_test')); check('…only that row changed', JSON.stringify(d) === JSON.stringify([firstId]), d) }
+await rightClick(`[...__t.grid().querySelectorAll('thead th[data-col]')].find((th) => th.querySelector('.grid-col-name')?.innerText === 'name')`)
+await click(`[...document.querySelectorAll('.row-menu button')].find((b) => b.innerText.trim() === 'Show all columns')`)
+check(`Show all columns: all ${all} again`, await waitFor(`__t.grid().querySelectorAll('thead th[data-col]').length === ${all}`), await shownCols())
+}
+
 // ----- Switching engines keeps ClickHouse connected; disconnect; the saved connection connects again -----
 await click(`[...document.querySelectorAll('.rail-engine')].find((b) => b.innerText.trim() === 'Pg')`)
 check('Pg shows Postgres’s connect form; CH still marked connected', await waitFor(`document.querySelector('.card-subtitle')?.innerText === 'PostgreSQL'`) && (await evaluate(`!![...document.querySelectorAll('.rail-engine')].find((b) => b.innerText.trim() === 'CH').querySelector('.rail-engine-dot')`)), null)

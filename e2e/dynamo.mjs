@@ -793,6 +793,28 @@ await key('Escape')
 await shot(`${shots}/d-compare.png`)
 await click(`document.querySelector('.tab.active .tab-close')`)
 check('closed: no compare tab left', await waitFor(`![...document.querySelectorAll('.tabbar .tab-title')].some((t) => t.innerText.includes('⇄'))`), null)
+// The same table on both sides: the stale side can't save over a change made on the other side, nor delete it.
+await click(tabOf('orders')); await waitFor(`document.querySelector('.tab.active .tab-title')?.innerText === 'orders'`)
+await rightClick(`document.querySelector('.tab.active')`)
+await click(`[...document.querySelectorAll('.row-menu button')].find((b) => b.innerText.trim() === 'Compare')`)
+await waitFor(`document.querySelector('.tab.active .tab-title')?.innerText === 'orders ⇄ orders' && ${sgrid('left')}?.querySelectorAll('tbody tr').length > 0 && ${sgrid('right')}?.querySelectorAll('tbody tr').length > 0`, 15000)
+const same = await firstKey('left')
+await dblclick(scell('left', same, 'city')); await key('a', MOD); await type('LeftWins'); await key('Enter'); await key('s', MOD); await sleep(800)
+check(`the left saves ${same}’s city`, await waitFor(`!document.querySelector('.tab.active .tab-dirty') && ${scell('left', same, 'city')}?.innerText === 'LeftWins'`), await evaluate(`${scell('left', same, 'city')}?.innerText`))
+let ordersSnap = await snapshot('orders', KEYS)
+await dblclick(scell('right', same, 'city')); await key('a', MOD); await type('RightLoses'); await key('Enter'); await key('s', MOD); await sleep(800)
+check('the right, still showing the old city, saves over it: refused', await waitFor(`/changed since you loaded it/.test(${side('right')}.querySelector('.changes-error')?.innerText ?? '')`), await evaluate(`${side('right')}.querySelector('.changes-error')?.innerText`))
+{ const d = changedKeys(ordersSnap, await snapshot('orders', KEYS)); check('…nothing written: the left’s city stays', d.length === 0, d) }
+await click(`[...${side('right')}.querySelectorAll('.changes-bar .btn')].find((b) => b.innerText === 'Discard')`)
+await rightClick(`${srow('right', same)}.children[0]`)
+await click(`[...document.querySelectorAll('.row-menu button')].find((b) => b.innerText.trim() === 'Delete whole item…')`)
+await waitFor(`!!document.querySelector('.delete-rows .btn-danger')`)
+await click(`document.querySelector('.delete-rows .btn-danger')`)
+check('the right deletes the item it shows with the old city: refused, nothing deleted', await waitFor(`/changed since you loaded it|Nothing was deleted/.test((document.querySelector('.delete-rows')?.innerText ?? '') + (${side('right')}.querySelector('.changes-error')?.innerText ?? ''))`), [await evaluate(`document.querySelector('.delete-rows')?.innerText`), await evaluate(`${side('right')}.querySelector('.changes-error')?.innerText`)])
+{ const d = changedKeys(ordersSnap, await snapshot('orders', KEYS)); check('…orders is as it was', d.length === 0, d) }
+if (await evaluate(`!!document.querySelector('.delete-rows')`)) { await key('Escape'); await waitFor(`!document.querySelector('.delete-rows')`) }
+await click(`document.querySelector('.tab.active .tab-close')`)
+await waitFor(`![...document.querySelectorAll('.tabbar .tab-title')].some((t) => t.innerText.includes('⇄'))`)
 // The events items changed by this block go back as they were, for later runs.
 await ddb('PutItem', { TableName: 'events', Item: { id: { S: ev }, kind: { S: 'click' } } })
 }

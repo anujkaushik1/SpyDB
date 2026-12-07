@@ -10,6 +10,8 @@ import { ChevronIcon, ChevronLeftIcon, CodeIcon, PlusIcon, RefreshIcon, SearchIc
 import { shortcut } from './platform'
 import type { SqlApi, TablePageLike } from './sqlApi'
 import { LIST_OPERATORS, linesAsList } from './filterList'
+import ColumnsPicker from './ColumnsPicker'
+import { cleanHidden, shownCount } from './columnsView'
 
 const PAGE_SIZE = 100
 
@@ -129,6 +131,8 @@ function TableView({ api, table, preset, onFollow, onFiltersChange, onImported, 
     filters.length > 0 ? filters.map((f) => ({ ...f, key: nextKey.current++ })) : [emptyFilter(nextKey.current++)]
   const [draft, setDraft] = useState<DraftFilter[]>(() => draftOf(preset?.filters ?? []))
   const [applied, setApplied] = useState<TableFilter[]>(preset?.filters ?? [])
+  // The columns not drawn (Columns, or a header's right-click menu): only drawn, never read less.
+  const [hiddenColumns, setHiddenColumns] = useState<string[]>([])
   useEffect(() => onFiltersChange?.(applied), [applied])
   const [foreignKeys, setForeignKeys] = useState<GridForeignKey[]>([])
   const [reloadToken, setReloadToken] = useState(0)
@@ -376,6 +380,7 @@ function TableView({ api, table, preset, onFollow, onFiltersChange, onImported, 
               {filtered && (
                 <button type="button" className="btn btn-secondary btn-sm" onClick={clearFilters}>Clear</button>
               )}
+              {columns.length > 0 && <ColumnsPicker columns={columns} hidden={hiddenColumns} onChange={setHiddenColumns} />}
             </>
           )}
         </div>
@@ -408,6 +413,8 @@ function TableView({ api, table, preset, onFollow, onFiltersChange, onImported, 
         foreignKeys={foreignKeys}
         onNearEnd={loadMore}
         leading={applied.map((f) => f.column)}
+        hiddenColumns={cleanHidden(hiddenColumns, columns)}
+        onHideColumns={setHiddenColumns}
         onFollow={(key, values) => onFollow({
           schema: key.refSchema,
           table: key.refTable,
@@ -433,6 +440,7 @@ function TableView({ api, table, preset, onFollow, onFiltersChange, onImported, 
             : estimate != null ? `~${estimate.toLocaleString()} rows` : table.kind}
           {rows.length > 0 && ` · rows ${first.toLocaleString()}–${(first + rows.length - 1).toLocaleString()}`}
           {sort && ` · sorted by ${sort.column} ${sort.desc ? '↓' : '↑'}`}
+          {cleanHidden(hiddenColumns, columns).length > 0 && ` · ${shownCount(hiddenColumns, columns)} of ${columns.length} columns`}
           {data && ` · ${data.durationMs} ms`}
           {readOnlyReason && ` · read-only: ${readOnlyReason}`}
           {target && api.editsNote && ` · ${api.editsNote}`}

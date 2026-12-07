@@ -1,4 +1,5 @@
 import { Events } from '@wailsio/runtime'
+import { ThemeService } from '../bindings/github.com/anujkaushik1/SpyDB'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { DBService, type ConnectionInfo, type ConnectionLists, type SavedConnection, type SavedQuery, type SchemaInfo, type TableFilter, type TableInfo } from '../bindings/github.com/anujkaushik1/SpyDB/postgres'
 import { Service as Dynamo, type AWSIdentity, type AWSProfile, type Connection as DynamoConnection, type SavedKeys, type TableSummary } from '../bindings/github.com/anujkaushik1/SpyDB/dynamo'
@@ -57,13 +58,28 @@ function App() {
   // connected. Each keeps its own connection while another is shown, so
   // switching back finds it (and its tabs) as it was.
   const [engine, setEngine] = useState<Engine>('postgres')
-  // The theme (its id), remembered on this computer; the rail's last button picks one.
+  // The theme (its id); the rail's last button picks one. It is kept in a
+  // file in SpyDB's settings folder (ThemeService), so SpyDB opens with it
+  // next time. The web view's storage is a fast first guess for the first
+  // paint; the file, read once at the start, has the last word, unless a
+  // theme was picked before it answered.
   const [theme, setTheme] = useState<string>(readTheme)
   const [themePickerOpen, setThemePickerOpen] = useState(false)
+  const themePicked = useRef(false)
   useEffect(() => {
     applyTheme(themeById(theme))
     try { localStorage.setItem(THEME_KEY, theme) } catch { /* private window: not remembered */ }
   }, [theme])
+  useEffect(() => {
+    ThemeService.Theme().then((id) => {
+      if (id && !themePicked.current) setTheme(themeById(id).id)
+    }, () => { /* no file service (a browser): the web view's storage stands */ })
+  }, [])
+  const keepTheme = (id: string) => {
+    themePicked.current = true
+    setTheme(id)
+    ThemeService.SetTheme(id).catch(() => { /* not kept on disk: the web view's storage still has it */ })
+  }
   // The DynamoDB sign-in's AWS profiles, for the connect screen's sidebar, and the one picked there.
   const [dynamoProfiles, setDynamoProfiles] = useState<AWSProfile[] | null>(null)
   const [dynamoProfilesError, setDynamoProfilesError] = useState<string | null>(null)
@@ -929,7 +945,7 @@ function App() {
       {details && <TableDetails target={details} onClose={() => setDetails(null)} />}
       {themePickerOpen && (
         <ThemePicker currentId={theme} onPreview={applyTheme}
-                     onPick={(t) => { setTheme(t.id); setThemePickerOpen(false) }}
+                     onPick={(t) => { keepTheme(t.id); setThemePickerOpen(false) }}
                      onClose={() => { applyTheme(themeById(theme)); setThemePickerOpen(false) }} />
       )}
       {shownPostgres && paletteOpen && (

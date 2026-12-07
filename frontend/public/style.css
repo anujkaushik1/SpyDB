@@ -1163,6 +1163,36 @@ kbd {
 .tab-add:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 .tab-add svg { width: 14px; height: 14px; }
 
+/* ----- Columns: which of the table's columns the grid draws ------------------ */
+.columns-picker { position: relative; margin-left: auto; }
+.columns-btn { display: inline-flex; align-items: center; gap: 6px; }
+.columns-btn svg { width: 14px; height: 14px; }
+.columns-btn.on { color: var(--focus); border-color: var(--accent-bg-strong); background: var(--accent-bg); }
+.columns-menu {
+    position: absolute;
+    right: 0;
+    top: calc(100% + 6px);
+    z-index: 40;
+    width: 320px;
+    display: flex;
+    flex-direction: column;
+    background: var(--surface);
+    border: 1px solid var(--border-hover);
+    border-radius: var(--radius);
+    box-shadow: 0 12px 32px var(--shadow);
+    overflow: hidden;
+}
+.columns-menu-bar { display: flex; align-items: center; justify-content: space-between; padding: 6px 12px; font-size: 12px; color: var(--text-muted); border-bottom: 1px solid var(--border); }
+.columns-list { list-style: none; margin: 0; padding: 4px 0; max-height: min(50vh, 420px); overflow-y: auto; }
+.columns-item { display: flex; align-items: center; gap: 6px; padding: 0 10px 0 12px; }
+.columns-item:hover { background: var(--hover-weak); }
+.columns-item label { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; padding: 5px 0; font-size: 13px; cursor: pointer; }
+.columns-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
+.columns-type { margin-left: auto; font-family: var(--font-mono); font-size: 11px; color: var(--text-subtle); white-space: nowrap; }
+.columns-only { font-size: 12px; opacity: 0; }
+.columns-item:hover .columns-only, .columns-only:focus-visible { opacity: 1; }
+.columns-empty { padding: 10px 12px; font-size: 13px; color: var(--text-subtle); }
+
 /* ----- Compare: two tables side by side ----------------------------------- */
 .tab-panel-compare { display: flex; }
 .compare { flex: 1; min-width: 0; min-height: 0; display: flex; }
@@ -2903,6 +2933,7 @@ body.resizing-rows * { cursor: row-resize !important; user-select: none !importa
 .ct-input { width: 100%; min-width: 80px; height: 28px; padding: 0 8px; font-size: 12.5px; box-sizing: border-box; }
 .ct-input.mono { font-family: var(--font-mono); }
 .ct-select { height: 28px; font-size: 12.5px; }
+.ct-columns select[data-field="identity"] { min-width: 112px; } /* "by default" in full; the table scrolls sideways when narrow */
 .ct-center { text-align: center; }
 .ct-fk, .ct-unique, .ct-check { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--radius); }
 .ct-check .input { flex: 1; min-width: 240px; font-family: var(--font-mono); font-size: 12.5px; }

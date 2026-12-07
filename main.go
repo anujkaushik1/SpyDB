@@ -38,6 +38,7 @@ func main() {
 			application.NewService(&dynamo.Service{}),
 			application.NewService(&clickhouse.Service{}),
 			application.NewService(zoom),
+			application.NewService(&ThemeService{}),
 			application.NewService(&updater.Service{}),
 		},
 		Assets: application.AssetOptions{
