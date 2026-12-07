@@ -25,6 +25,8 @@ import TablePalette from './TablePalette'
 import ThemePicker from './ThemePicker'
 import { applyTheme, DEFAULT_THEME, themeById } from './themes'
 import TableTab, { type FollowTarget } from './TableTab'
+import CompareTab from './CompareTab'
+import { compareTitle, withSide, type Side } from './compare'
 import TableDetails, { type DetailsTarget } from './TableDetails'
 import { targetKey } from './connectionSearch'
 import { CodeIcon, PaletteIcon, TableIcon } from './icons'
@@ -577,6 +579,9 @@ function App() {
     } else if (tab.kind === 'dynamo-query') {
       queryNumber.current += 1
       copy = { id: `query-${queryNumber.current}`, workspace, kind: 'dynamo-query', title: `${tab.title} (copy)`, initialStatement: state?.sql ?? tab.initialStatement ?? '' }
+    } else if (tab.kind === 'compare') {
+      duplicateSeq.current += 1
+      copy = { ...tab, id: `${workspace}|compare#${duplicateSeq.current}` }
     } else {
       return
     }
@@ -587,6 +592,44 @@ function App() {
     setActiveTab(copy.id)
   }
 
+  // Compare: a table tab's table on both sides of a new tab, after it; both
+  // sides start with the filters it has applied.
+  const compareTab = (id: string) => {
+    const tab = workspaceTabs.find((t) => t.id === id)
+    if (!tab || !workspace) return
+    let copy: Tab
+    duplicateSeq.current += 1
+    const newId = `${workspace}|compare#${duplicateSeq.current}`
+    if (tab.kind === 'table') {
+      const filters = tabState.current[id]?.filters ?? tab.preset?.filters ?? []
+      const presets = filters.length > 0 ? { left: { filters, seq: ++presetSeq.current }, right: { filters, seq: ++presetSeq.current } } : undefined
+      copy = { id: newId, workspace, kind: 'compare', engine: tab.engine, title: compareTitle(tab.table, tab.table), left: tab.table, right: tab.table, presets }
+    } else if (tab.kind === 'dynamo-table') {
+      const table = dynamoTableInfo(tab.table)
+      copy = { id: newId, workspace, kind: 'compare', engine: 'dynamo', title: compareTitle(table, table), left: table, right: table }
+    } else {
+      return
+    }
+    setTabs((current) => {
+      const at = current.findIndex((t) => t.id === id)
+      return [...current.slice(0, at + 1), copy, ...current.slice(at + 1)]
+    })
+    setActiveTab(copy.id)
+  }
+  // A compare side shows another table: the tab's name follows, and that
+  // side's starting filters (for the table before) are dropped.
+  const pickCompareSide = (id: string, side: Side, table: TableInfo) => {
+    setTabs((current) => current.map((t) => {
+      if (t.id !== id || t.kind !== 'compare') return t
+      const pair = withSide(t, side, table)
+      return { ...t, ...pair, title: compareTitle(pair.left, pair.right), presets: { ...t.presets, [side]: undefined } }
+    }))
+  }
+  // The tables a compare side can show: the connection's, as the sidebar lists them.
+  const compareTables = (engine: SqlEngine | 'dynamo'): TableInfo[] =>
+    engine === 'dynamo' ? (dynamoTables ?? []).map((t) => dynamoTableInfo(t.name, t.itemCount))
+    : ((engine === 'clickhouse' ? chSchemas : schemas) ?? []).flatMap((s) => s.tables ?? [])
+
   const active = workspaceTabs.find((t) => t.id === activeTab)
 
   // Reload the open tab's rows, if it's a table tab (Postgres or DynamoDB):
@@ -596,7 +639,7 @@ function App() {
   // counts once.
   refreshActive.current = () => {
     const now = Date.now()
-    if (now - lastRefresh.current < 300 || (active?.kind !== 'table' && active?.kind !== 'dynamo-table')) return
+    if (now - lastRefresh.current < 300 || (active?.kind !== 'table' && active?.kind !== 'dynamo-table' && active?.kind !== 'compare')) return
     lastRefresh.current = now
     setRefreshes((current) => ({ ...current, [active.id]: (current[active.id] ?? 0) + 1 }))
   }
@@ -790,15 +833,15 @@ function App() {
           )}
           {workspace && workspaceTabs.length > 0 && (
             <TabBar tabs={workspaceTabs} activeId={activeTab} onSelect={setActiveTab} onClose={requestClose} onReorder={reorderTab}
-                    onDuplicate={duplicateTab} dirtyIds={dirtyTabs} onNewQuery={sqlEngine ? newQueryTab : newPartiqlTab} />
+                    onDuplicate={duplicateTab} onCompare={compareTab} dirtyIds={dirtyTabs} onNewQuery={sqlEngine ? newQueryTab : newPartiqlTab} />
           )}
           {/* Every open tab stays mounted, other connections' and while disconnected too (hidden),
               so coming back keeps its page, filters, SQL, results and unsaved edits. */}
           {tabs.map((tab) => {
             const shown = tab.workspace === workspace && tab.id === activeTab
             // A SQL tab's engine: its calls, its sidebar to reload, and its autocomplete (ClickHouse's columns over Postgres's).
-            const ch = (tab.kind === 'table' || tab.kind === 'query') && tab.engine === 'clickhouse'
-            const onSchemaChange = ch ? loadChSchemas : loadSchemas
+            const ch = (tab.kind === 'table' || tab.kind === 'query' || tab.kind === 'compare') && tab.engine === 'clickhouse'
+            const onSchemaChange = tab.kind === 'compare' && tab.engine === 'dynamo' ? loadDynamoTables : ch ? loadChSchemas : loadSchemas
             const panel = (
               <div key={tab.id} role="tabpanel" className={`tab-panel tab-panel-${tab.kind}`} hidden={!shown}>
                 {tab.kind === 'table' && (
@@ -819,6 +862,12 @@ function App() {
                 )}
                 {tab.kind === 'dynamo-table' && (
                   <DynamoTableTab table={tab.table} refreshSignal={refreshes[tab.id]} onDirtyChange={(dirty) => setTabDirty(tab.id, dirty)} />
+                )}
+                {tab.kind === 'compare' && (
+                  <CompareTab tabId={tab.id} engine={tab.engine} left={tab.left} right={tab.right} presets={tab.presets}
+                              tables={compareTables(tab.engine)} refreshSignal={refreshes[tab.id]}
+                              onPick={(side, table) => pickCompareSide(tab.id, side, table)} onSchemaChange={onSchemaChange}
+                              onDirtyChange={(dirty) => setTabDirty(tab.id, dirty)} onFollow={followKey} />
                 )}
                 {tab.kind === 'dynamo-query' && (
                   <DynamoQueryTab initialStatement={tab.initialStatement ?? ''} active={shown}
@@ -907,6 +956,10 @@ function App() {
     </div>
   )
 }
+
+// A DynamoDB table as the table lists and Compare take it: no schema, its name for both names.
+const dynamoTableInfo = (name: string, items?: number | null): TableInfo =>
+  ({ schema: '', name, kind: 'table', qualifiedName: name, estimatedRows: items ?? null } as TableInfo)
 
 const THEME_KEY = 'spydb-theme'
 

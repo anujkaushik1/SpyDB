@@ -79,3 +79,14 @@ func TestZoomWithoutWindow(t *testing.T) {
 		t.Errorf("zoom.json written without a window: %v", err)
 	}
 }
+
+// A pinch on a Mac trackpad magnifies the window: WKWebView needs it allowed.
+func TestWindowAllowsPinch(t *testing.T) {
+	options := windowOptions("darwin")
+	if !options.Mac.WebviewPreferences.AllowsMagnification.IsSet() || !options.Mac.WebviewPreferences.AllowsMagnification.Get() {
+		t.Fatal("pinch to zoom is off on macOS")
+	}
+	if options.Zoom != 0 || options.Title != "SpyDB" || options.MinWidth != 760 {
+		t.Fatalf("the window changed: %+v", options)
+	}
+}

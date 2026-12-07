@@ -2,7 +2,8 @@ import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, ty
 import type { DBConfig, TableInfo } from '../bindings/github.com/anujkaushik1/SpyDB/postgres'
 import { errorMessage } from './Banner'
 import { copyText } from './clipboard'
-import { ActivityIcon, CodeIcon, PlusIcon, TableIcon, XIcon } from './icons'
+import { ActivityIcon, CodeIcon, CompareIcon, PlusIcon, TableIcon, XIcon } from './icons'
+import { compareTooltip, type Side } from './compare'
 import { KindIcon, kindClass, tableTooltip } from './tableMeta'
 import type { CloseCommand } from './tabActions'
 import type { FilterPreset } from './TableTab'
@@ -19,6 +20,8 @@ export type Tab =
   | { id: string; workspace: string; kind: 'table'; engine: SqlEngine; title: string; table: TableInfo; preset?: FilterPreset }
   | { id: string; workspace: string; kind: 'dynamo-table'; title: string; table: string } // table: its name
   | { id: string; workspace: string; kind: 'dynamo-query'; title: string; initialStatement?: string } // a PartiQL tab
+  // Two tables side by side (Compare); DynamoDB's have no schema (schema '', qualifiedName = name).
+  | { id: string; workspace: string; kind: 'compare'; engine: SqlEngine | 'dynamo'; title: string; left: TableInfo; right: TableInfo; presets?: Partial<Record<Side, FilterPreset>> }
 
 type Props = {
   tabs: Tab[]
@@ -29,6 +32,7 @@ type Props = {
   onReorder?: (id: string, beforeId: string | null) => void // a tab dragged: put it before beforeId (null: last)
   dirtyIds: Set<string> // tabs with unsaved cell edits, marked with a dot
   onNewQuery?: () => void // the + after the last tab: a new query tab
+  onCompare?: (id: string) => void // a table tab's menu: Compare, the table side by side with itself (or another)
 }
 
 // A tab being dragged: where it started (from, among rects, the tabs' places
@@ -39,7 +43,7 @@ const SETTLE_MS = 130 // the slide into the slot when a dragged tab is let go
 // Open tables, query tabs and the Connections list; every tab can be closed.
 // Right-click a tab for Close / Close Others / Close Tabs to Right / Close
 // All, Duplicate, and (table tabs) Copy Name.
-export default function TabBar({ tabs, activeId, onSelect, onClose, onDuplicate, onReorder, dirtyIds, onNewQuery }: Props) {
+export default function TabBar({ tabs, activeId, onSelect, onClose, onDuplicate, onReorder, dirtyIds, onNewQuery, onCompare }: Props) {
   // Dragging a tab: it follows the mouse while the tabs it passes slide
   // aside; letting go slides it into its slot, and then the order changes
   // for real (in the same render as the slide's end, so nothing jumps).
@@ -179,13 +183,14 @@ export default function TabBar({ tabs, activeId, onSelect, onClose, onDuplicate,
             onKeyDown={onKeyDown}
             onAuxClick={onAuxClick}
             onContextMenu={onContextMenu}
-            title={tab.kind === 'table' ? tableTooltip(tab.table) : tab.title}
+            title={tab.kind === 'table' ? tableTooltip(tab.table) : tab.kind === 'compare' ? compareTooltip(tab.left, tab.right) : tab.title}
           >
             <span className="tab-icon">
               {(tab.kind === 'query' || tab.kind === 'dynamo-query') && <CodeIcon />}
               {tab.kind === 'connections' && <ActivityIcon />}
               {tab.kind === 'table' && <KindIcon kind={tab.table.kind} />}
               {tab.kind === 'dynamo-table' && <TableIcon />}
+              {tab.kind === 'compare' && <CompareIcon />}
             </span>
             <span className="tab-title">{tab.title}</span>
             {dirtyIds.has(tab.id) && <span className="tab-dirty" title="Unsaved changes" aria-label="Unsaved changes" />}
@@ -217,6 +222,7 @@ export default function TabBar({ tabs, activeId, onSelect, onClose, onDuplicate,
             { label: 'Close All', onClick: run(() => onClose(id, 'all')) },
             'separator',
             ...(menu.tab.kind === 'connections' ? [] : [{ label: 'Duplicate', onClick: run(() => onDuplicate(id)) }]),
+            ...((menu.tab.kind === 'table' || menu.tab.kind === 'dynamo-table') && onCompare ? [{ label: 'Compare', onClick: run(() => onCompare(id)) }] : []),
             ...(tableName(menu.tab) !== null ? [{ label: 'Copy Name', onClick: run(() => copyName(menu.tab)) }] : []),
           ]} />
         )

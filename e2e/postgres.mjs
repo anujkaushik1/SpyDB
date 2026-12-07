@@ -698,6 +698,205 @@ await waitFor(`!document.querySelector('.create-table')`)
 await openTable('spydb_ui_pair')
 check('three short columns stay short: the last ends well before the pane’s edge, the rest is filler', await evaluate(`(() => { const g = __t.grid(); const w = g.getBoundingClientRect(); const ths = [...g.querySelectorAll('thead th[data-col]')]; const last = ths[ths.length - 1].getBoundingClientRect(); return ths.length === 3 && last.width < 220 && last.right < w.right - 300 && !!g.querySelector('th.grid-filler') })()`),
   await evaluate(`[...__t.grid().querySelectorAll('thead th[data-col]')].map((th) => Math.round(th.getBoundingClientRect().width))`))
+// ===== Compare: two tables side by side in one tab. Each side is a whole table tab (filters, pages, edits, deletes, SQL)
+// and touches only its own table; a side's picker shows another table there (asking first over unsaved edits). =====
+const cmpSide = (s) => `document.querySelector('.tab-panel:not([hidden]) .compare-pane[data-side="${s}"]')`
+const cmpGrid = (s) => `${cmpSide(s)}?.querySelector('.rows-pane:not([hidden]) .grid-wrap')`
+const cmpResults = (s) => `${cmpSide(s)}?.querySelector('.results-pane:not([hidden]) .grid-wrap')`
+const cmpIds = (s) => evaluate(`[...(${cmpGrid(s)}?.querySelectorAll('tbody tr') ?? [])].map((tr) => tr.querySelector('td[data-col="0"]').innerText).sort((a, b) => a - b).join(',')`)
+const cmpCol = (s, name) => `[...${cmpGrid(s)}.querySelectorAll('thead th')].findIndex((th) => th.querySelector('.grid-col-name')?.innerText === '${name}')`
+const cmpRow = (s, id) => `[...(${cmpGrid(s)}?.querySelectorAll('tbody tr') ?? [])].find((tr) => tr.querySelector('td[data-col="0"]')?.innerText === '${id}')`
+const cmpCell = (s, id, name) => `${cmpRow(s, id)}?.children[${cmpCol(s, name)}]`
+const cmpLoaded = async (s) => { await sleep(250); return waitFor(`!!${cmpGrid(s)} && !${cmpSide(s)}.querySelector('.grid-wrap.loading')`) }
+const cmpPicked = (s) => evaluate(`${cmpSide(s)}?.querySelector('.compare-head .field-picker-btn')?.dataset.value ?? null`)
+const cmpFilter = async (s, i, column, operator, value) => {
+  const row = `${cmpSide(s)}.querySelectorAll('.filter-bar .filter-row')[${i}]`
+  await click(`${row}.querySelector('.field-picker-btn')`); await type(column); await key('Enter')
+  await waitFor(`${row}.querySelector('.field-picker-btn').dataset.value === '${column}'`)
+  await setValue(`${row}.querySelector('select[aria-label="Filter operator"]')`, operator)
+  if (value !== undefined) await setValue(`${row}.querySelector('.filter-value')`, value)
+}
+const cmpButton = (s, label) => `[...${cmpSide(s)}.querySelectorAll('.filter-bar .btn')].find((b) => b.innerText.trim() === '${label}' || b.innerText.includes('${label}'))`
+const cmpPick = async (s, table) => { await click(`${cmpSide(s)}.querySelector('.compare-head .field-picker-btn')`); await type(table); await key('Enter') }
+const activeTitle = () => evaluate(`document.querySelector('.tab.active .tab-title')?.innerText`)
+const truth = (table, where) => sql(`select coalesce(string_agg(id::text, ',' order by id), '') from ${table} where ${where}`)
+const dialog = `document.querySelector('.save-query[role="alertdialog"]')`
+const dialogButton = (label) => `[...document.querySelectorAll('.save-query-actions .btn')].find((b) => b.innerText.startsWith('${label}'))`
+const tabMenuItems = () => evaluate(`[...document.querySelectorAll('.row-menu button')].map((b) => b.innerText.trim())`)
+
+await openTable('spydb_ui_test')
+await setFilter(0, 'n', 'gte', '100'); await apply()
+await rightClick(`document.querySelector('.tab.active')`)
+let items = await tabMenuItems()
+check('a table tab’s menu: Compare, right after Duplicate', items.includes('Compare') && items.indexOf('Compare') === items.indexOf('Duplicate') + 1, items)
+await click(`[...document.querySelectorAll('.row-menu button')].find((b) => b.innerText.trim() === 'Compare')`)
+check('Compare opens “spydb_ui_test ⇄ spydb_ui_test”, a left side and a right side', await waitFor(`document.querySelector('.tab.active .tab-title')?.innerText === 'spydb_ui_test ⇄ spydb_ui_test' && !!${cmpSide('left')} && !!${cmpSide('right')}`), await activeTitle())
+let titles2 = await tabTitles()
+check('…as the tab right after the one it came from, which stays open', titles2[titles2.indexOf('spydb_ui_test ⇄ spydb_ui_test') - 1] === 'spydb_ui_test', titles2)
+check('…its tooltip names both tables in full', (await evaluate(`document.querySelector('.tab.active').title`)) === 'Compare public.spydb_ui_test (left) with public.spydb_ui_test (right)', await evaluate(`document.querySelector('.tab.active').title`))
+await cmpLoaded('left'); await cmpLoaded('right')
+const nBig = truth('spydb_ui_test', 'n >= 100')
+check('both sides start with the tab’s filter (n ≥ 100): exactly the rows Postgres says', (await cmpIds('left')) === nBig && (await cmpIds('right')) === nBig, [await cmpIds('left'), await cmpIds('right'), nBig])
+check('…and both pickers show spydb_ui_test', (await cmpPicked('left')) === 'public.spydb_ui_test' && (await cmpPicked('right')) === 'public.spydb_ui_test', [await cmpPicked('left'), await cmpPicked('right')])
+await click(cmpButton('right', 'Clear')); await cmpLoaded('right')
+check('Clear on the right: every row there; the left keeps n ≥ 100', (await cmpIds('right')) === truth('spydb_ui_test', 'true') && (await cmpIds('left')) === nBig, [await cmpIds('right'), await cmpIds('left')])
+const twoIds = sql(`select string_agg(id::text, ',' order by id) from (select id from spydb_ui_test order by id limit 2) q`).split(',')
+await cmpFilter('left', 0, 'id', 'in', twoIds.join(', ')); await click(cmpButton('left', 'Apply')); await cmpLoaded('left')
+check(`a filter on the left (id in ${twoIds.join(', ')}): exactly those there; the right untouched`, (await cmpIds('left')) === twoIds.join(',') && (await cmpIds('right')) === truth('spydb_ui_test', 'true'), [await cmpIds('left'), await cmpIds('right')])
+
+// The right picker: another table there.
+await click(`${cmpSide('right')}.querySelector('.compare-head .field-picker-btn')`)
+const pickerOptions = await evaluate(`[...${cmpSide('right')}.querySelectorAll('.field-picker-item .field-picker-name')].map((e) => e.innerText)`)
+check('the picker lists the connection’s tables by schema and name', ['public.spydb_ui_big', 'public.spydb_ui_parent', 'public.spydb_ui_pair', 'public.spydb_ui_test'].every((t) => pickerOptions.includes(t)), pickerOptions)
+await key('Escape')
+await cmpPick('right', 'spydb_ui_big')
+check('picking spydb_ui_big on the right: its first 100 rows and its own columns there', await waitFor(`${cmpGrid('right')}?.querySelectorAll('tbody tr').length === 100 && ${cmpCol('right', 'grp')} > 0`) && (await cmpPicked('right')) === 'public.spydb_ui_big', [await cmpPicked('right'), await evaluate(`${cmpGrid('right')}?.querySelectorAll('tbody tr').length`)])
+check('…the tab’s name follows: “spydb_ui_test ⇄ spydb_ui_big”', (await activeTitle()) === 'spydb_ui_test ⇄ spydb_ui_big', await activeTitle())
+check('…and the left is as it was', (await cmpIds('left')) === twoIds.join(','), await cmpIds('left'))
+
+// An edit on each side saves to its own table, and only there.
+const bigId = sql('select min(id) from spydb_ui_big')
+let testSnap = tableSnap('spydb_ui_test', 'id'), bigSnap = tableSnap('spydb_ui_big', 'id')
+await dblclick(cmpCell('right', bigId, 'val')); await key('a', MOD); await type('777'); await key('Enter')
+check('an edit on the right: the compare tab shows unsaved', await waitFor(`!!document.querySelector('.tab.active .tab-dirty')`), null)
+await key('s', MOD); await sleep(800)
+check('⌘S on the right saves it: the dot goes, spydb_ui_big has 777', await waitFor(`!document.querySelector('.tab.active .tab-dirty')`) && sql(`select val from spydb_ui_big where id = ${bigId}`) === '777', sql(`select val from spydb_ui_big where id = ${bigId}`))
+onlyThese('the right side’s save', 'spydb_ui_big', 'id', bigSnap, [bigId])
+onlyThese('the right side’s save', 'spydb_ui_test', 'id', testSnap, [])
+testSnap = tableSnap('spydb_ui_test', 'id'); bigSnap = tableSnap('spydb_ui_big', 'id')
+await dblclick(cmpCell('left', twoIds[0], 'name')); await key('a', MOD); await type('left side'); await key('Enter'); await key('s', MOD); await sleep(800)
+check('an edit on the left saves to spydb_ui_test', await waitFor(`!document.querySelector('.tab.active .tab-dirty')`) && sql(`select name from spydb_ui_test where id = ${twoIds[0]}`) === 'left side', sql(`select name from spydb_ui_test where id = ${twoIds[0]}`))
+onlyThese('the left side’s save', 'spydb_ui_test', 'id', testSnap, [twoIds[0]])
+onlyThese('the left side’s save', 'spydb_ui_big', 'id', bigSnap, [])
+
+// A delete on each side removes the row from its own table, and only there.
+const bigDel = sql('select id from spydb_ui_big order by id offset 1 limit 1')
+testSnap = tableSnap('spydb_ui_test', 'id'); bigSnap = tableSnap('spydb_ui_big', 'id')
+await rightClick(`${cmpRow('right', bigDel)}.querySelector('td.grid-rownum')`)
+await click(`[...document.querySelectorAll('.row-menu button')].find((b) => b.innerText.trim() === 'Delete whole row…')`)
+check('a delete on the right: the dialog names public.spydb_ui_big', await waitFor(`document.querySelector('.delete-rows')?.innerText.includes('public.spydb_ui_big')`), await evaluate(`document.querySelector('.delete-rows')?.innerText`))
+await waitFor(`!document.querySelector('.delete-rows .btn-danger')?.disabled`)
+await click(`document.querySelector('.delete-rows .btn-danger')`)
+check('…deleted: gone from the right', await waitFor(`!${cmpRow('right', bigDel)}`), null)
+onlyThese('the right side’s delete', 'spydb_ui_big', 'id', bigSnap, [bigDel])
+onlyThese('the right side’s delete', 'spydb_ui_test', 'id', testSnap, [])
+check('…the left still shows its two rows', (await cmpIds('left')) === twoIds.join(','), await cmpIds('left'))
+testSnap = tableSnap('spydb_ui_test', 'id'); bigSnap = tableSnap('spydb_ui_big', 'id')
+await rightClick(`${cmpRow('left', twoIds[1])}.querySelector('td.grid-rownum')`)
+await click(`[...document.querySelectorAll('.row-menu button')].find((b) => b.innerText.trim() === 'Delete whole row…')`)
+check('a delete on the left: the dialog names public.spydb_ui_test', await waitFor(`document.querySelector('.delete-rows')?.innerText.includes('public.spydb_ui_test')`), await evaluate(`document.querySelector('.delete-rows')?.innerText`))
+await waitFor(`!document.querySelector('.delete-rows .btn-danger')?.disabled`)
+await click(`document.querySelector('.delete-rows .btn-danger')`)
+check('…deleted: the left shows the one row left', await waitFor(`!${cmpRow('left', twoIds[1])}`) && (await cmpIds('left')) === twoIds[0], await cmpIds('left'))
+onlyThese('the left side’s delete', 'spydb_ui_test', 'id', testSnap, [twoIds[1]])
+onlyThese('the left side’s delete', 'spydb_ui_big', 'id', bigSnap, [])
+
+// SQL on each side (</>): each keeps its own result; Go keeps them apart.
+await click(`${cmpSide('left')}.querySelector('.sql-toggle')`)
+await click(`${cmpSide('left')}.querySelector('.cm-content')`); await key('a', MOD); await type('SELECT * FROM spydb_ui_test ORDER BY id'); await key('Enter', MOD)
+const testCount = Number(sql('select count(*) from spydb_ui_test'))
+check(`SQL on the left: its ${testCount} rows there`, await waitFor(`${cmpResults('left')}?.querySelectorAll('tbody tr').length === ${testCount}`), await evaluate(`${cmpResults('left')}?.querySelectorAll('tbody tr').length`))
+await click(`${cmpSide('right')}.querySelector('.sql-toggle')`)
+await click(`${cmpSide('right')}.querySelector('.cm-content')`); await key('a', MOD); await type('SELECT * FROM spydb_ui_big WHERE id <= 30 ORDER BY id'); await key('Enter', MOD)
+const big30 = Number(sql('select count(*) from spydb_ui_big where id <= 30'))
+check(`SQL on the right: its ${big30} rows there; the left still shows its ${testCount}`, await waitFor(`${cmpResults('right')}?.querySelectorAll('tbody tr').length === ${big30}`) && (await evaluate(`${cmpResults('left')}?.querySelectorAll('tbody tr').length`)) === testCount, [await evaluate(`${cmpResults('right')}?.querySelectorAll('tbody tr').length`), await evaluate(`${cmpResults('left')}?.querySelectorAll('tbody tr').length`)])
+await click(`${cmpSide('left')}.querySelector('.sql-toggle')`); await click(`${cmpSide('right')}.querySelector('.sql-toggle')`)
+await cmpLoaded('left'); await cmpLoaded('right')
+check('back to the table view on both sides: the rows as before', await waitFor(`${cmpGrid('right')}?.querySelectorAll('tbody tr').length === 100`) && (await cmpIds('left')) === twoIds[0], [await cmpIds('left'), await evaluate(`${cmpGrid('right')}?.querySelectorAll('tbody tr').length`)])
+
+// ⌘F opens the find bar of the side last clicked, never both.
+await click(`${cmpGrid('right')}.querySelector('tbody td[data-cell]')`); await key('f', MOD)
+check('⌘F after a click on the right: the find bar on the right only', await waitFor(`!!${cmpSide('right')}.querySelector('.grid-find') && !${cmpSide('left')}.querySelector('.grid-find')`), [await evaluate(`!!${cmpSide('right')}.querySelector('.grid-find')`), await evaluate(`!!${cmpSide('left')}.querySelector('.grid-find')`)])
+await key('Escape')
+await click(`${cmpGrid('left')}.querySelector('tbody td[data-cell]')`); await key('f', MOD)
+check('…after a click on the left: on the left only', await waitFor(`!!${cmpSide('left')}.querySelector('.grid-find') && !${cmpSide('right')}.querySelector('.grid-find')`), [await evaluate(`!!${cmpSide('left')}.querySelector('.grid-find')`), await evaluate(`!!${cmpSide('right')}.querySelector('.grid-find')`)])
+await key('Escape')
+
+// ⌘R reads both sides again.
+sql(`update spydb_ui_test set name = 'reloaded left' where id = ${twoIds[0]}`)
+sql(`update spydb_ui_big set val = 4242 where id = ${bigId}`)
+await key('r', MOD)
+check('⌘R: both sides show what changed behind SpyDB’s back', await waitFor(`${cmpCell('left', twoIds[0], 'name')}?.innerText === 'reloaded left' && ${cmpCell('right', bigId, 'val')}?.innerText === '4242'`), [await evaluate(`${cmpCell('left', twoIds[0], 'name')}?.innerText`), await evaluate(`${cmpCell('right', bigId, 'val')}?.innerText`)])
+
+// The divider: half and half to start; dragged; the keys; a double-click halves it again.
+const divider = `document.querySelector('.tab-panel:not([hidden]) .compare-divider')`
+const sideWidths = () => evaluate(`[${cmpSide('left')}.getBoundingClientRect().width, ${cmpSide('right')}.getBoundingClientRect().width].map(Math.round)`)
+let [lw, rw] = await sideWidths()
+check('the two sides start half and half', Math.abs(lw - rw) <= 8, [lw, rw])
+await p.drag(divider, divider, { dx: 150 })
+let [lw2, rw2] = await sideWidths()
+check('dragging the divider 150 px right: the left grows by that, the right shrinks', Math.abs((lw2 - lw) - 150) <= 12 && Math.abs((rw - rw2) - 150) <= 12, [lw, rw, lw2, rw2])
+await dblclick(divider)
+;[lw2, rw2] = await sideWidths()
+check('a double-click on the divider: half and half again', Math.abs(lw2 - rw2) <= 8, [lw2, rw2])
+await evaluate(`${divider}.focus()`)
+await key('ArrowRight'); await key('ArrowRight')
+check('→ → on the divider: 60%', (await evaluate(`${divider}.getAttribute('aria-valuenow')`)) === '60', await evaluate(`${divider}.getAttribute('aria-valuenow')`))
+await key('End')
+const [lw3, rw3] = await sideWidths()
+check('End: 80%, and no further', (await evaluate(`${divider}.getAttribute('aria-valuenow')`)) === '80' && lw3 / (lw3 + rw3) > 0.77 && lw3 / (lw3 + rw3) < 0.82, [lw3, rw3])
+await key('ArrowRight')
+check('…→ at the end stays at 80%', (await evaluate(`${divider}.getAttribute('aria-valuenow')`)) === '80', null)
+await key('Home')
+check('Home: 20%', (await evaluate(`${divider}.getAttribute('aria-valuenow')`)) === '20', null)
+await key('Enter')
+check('Enter: 50%', (await evaluate(`${divider}.getAttribute('aria-valuenow')`)) === '50', null)
+await shot(`${shots}/compare.png`)
+
+// A foreign key followed from a side opens its table in a tab of its own, as from a table tab.
+const parentOf = sql(`select parent_id from spydb_ui_test where id = ${twoIds[0]}`)
+if (parentOf) {
+  await evaluate(`${cmpCell('left', twoIds[0], 'parent_id')}.querySelector('.cell-link').click()`)
+  check('following a foreign key from the left: spydb_ui_parent opens in its own tab on that row', await waitFor(`document.querySelector('.tab.active .tab-title')?.innerText === 'spydb_ui_parent' && __t.grid()?.querySelectorAll('tbody tr').length === 1`), await activeTitle())
+  await click(`document.querySelector('.tab.active .tab-close')`)
+  await click(`[...document.querySelectorAll('.tabbar .tab')].find((t) => t.querySelector('.tab-title')?.innerText === 'spydb_ui_test ⇄ spydb_ui_big')`)
+  await waitFor(`document.querySelector('.tab.active .tab-title')?.innerText === 'spydb_ui_test ⇄ spydb_ui_big'`)
+}
+
+// Switching away and back keeps both sides as they were.
+await click(`[...document.querySelectorAll('.tabbar .tab')].find((t) => t.querySelector('.tab-title')?.innerText === 'spydb_ui_test')`)
+await click(`[...document.querySelectorAll('.tabbar .tab')].find((t) => t.querySelector('.tab-title')?.innerText === 'spydb_ui_test ⇄ spydb_ui_big')`)
+check('away and back: the left’s filter and the right’s table as they were', await waitFor(`document.querySelector('.tab.active .tab-title')?.innerText === 'spydb_ui_test ⇄ spydb_ui_big'`) && (await cmpIds('left')) === twoIds[0] && (await cmpPicked('right')) === 'public.spydb_ui_big' && (await evaluate(`${cmpSide('left')}.querySelector('.filter-value')?.value`)) === twoIds.join(', '), [await cmpIds('left'), await cmpPicked('right')])
+
+// Another table over unsaved edits asks first: Cancel keeps them, the second button throws them away.
+await dblclick(cmpCell('right', bigId, 'val')); await key('a', MOD); await type('5'); await key('Enter')
+check('an unsaved edit on the right: the tab shows the dot', await waitFor(`!!document.querySelector('.tab.active .tab-dirty')`), null)
+await cmpPick('right', 'spydb_ui_parent')
+check('picking another table there asks first, naming both tables', await waitFor(`${dialog}?.innerText.includes('spydb_ui_big') && ${dialog}?.innerText.includes('spydb_ui_parent')`), await evaluate(`${dialog}?.innerText`))
+await click(dialogButton('Cancel'))
+check('Cancel: still spydb_ui_big, the edit still pending', await waitFor(`!${dialog}`) && (await cmpPicked('right')) === 'public.spydb_ui_big' && (await evaluate(`${cmpGrid('right')}.querySelectorAll('td.cell-changed').length`)) === 1, [await cmpPicked('right'), await evaluate(`${cmpGrid('right')}.querySelectorAll('td.cell-changed').length`)])
+bigSnap = tableSnap('spydb_ui_big', 'id')
+await cmpPick('right', 'spydb_ui_parent')
+await waitFor(`!!${dialog}`)
+await click(dialogButton('Show spydb_ui_parent'))
+const parentCount = Number(sql('select count(*) from spydb_ui_parent'))
+check('confirmed: spydb_ui_parent on the right, the edit dropped, the tab saved again', await waitFor(`${cmpGrid('right')}?.querySelectorAll('tbody tr').length === ${parentCount} && !document.querySelector('.tab.active .tab-dirty')`) && (await cmpPicked('right')) === 'public.spydb_ui_parent', [await cmpPicked('right'), await evaluate(`${cmpGrid('right')}?.querySelectorAll('tbody tr').length`)])
+onlyThese('the dropped edit', 'spydb_ui_big', 'id', bigSnap, [])
+check('…the name follows: “spydb_ui_test ⇄ spydb_ui_parent”', (await activeTitle()) === 'spydb_ui_test ⇄ spydb_ui_parent', await activeTitle())
+await cmpPick('left', 'spydb_ui_big')
+check('the left side can show another table too, without asking (nothing unsaved): “spydb_ui_big ⇄ spydb_ui_parent”', await waitFor(`document.querySelector('.tab.active .tab-title')?.innerText === 'spydb_ui_big ⇄ spydb_ui_parent' && ${cmpGrid('left')}?.querySelectorAll('tbody tr').length === 100`) && !(await evaluate(`!!${dialog}`)), await activeTitle())
+check('…with no filter: the filter was for spydb_ui_test', (await evaluate(`${cmpSide('left')}.querySelector('.filter-value')?.value ?? ''`)) === '', await evaluate(`${cmpSide('left')}.querySelector('.filter-value')?.value`))
+
+// Duplicate on a compare tab: another with the same two tables. A compare tab's menu has no Compare.
+await rightClick(`document.querySelector('.tab.active')`)
+items = await tabMenuItems()
+check('a compare tab’s menu: Duplicate, no Compare, no Copy Name', items.includes('Duplicate') && !items.includes('Compare') && !items.includes('Copy Name'), items)
+await click(`[...document.querySelectorAll('.row-menu button')].find((b) => b.innerText.trim() === 'Duplicate')`)
+titles2 = await tabTitles()
+check('Duplicate: a second “spydb_ui_big ⇄ spydb_ui_parent”, both sides there', await waitFor(`[...document.querySelectorAll('.tabbar .tab-title')].filter((t) => t.innerText === 'spydb_ui_big ⇄ spydb_ui_parent').length === 2 && ${cmpGrid('left')}?.querySelectorAll('tbody tr').length === 100 && ${cmpGrid('right')}?.querySelectorAll('tbody tr').length === ${parentCount}`), titles2)
+await click(`document.querySelector('.tab.active .tab-close')`)
+
+// Closing a compare tab with an unsaved edit asks first, as any tab does; nothing is written.
+await waitFor(`document.querySelector('.tab.active .tab-title')?.innerText === 'spydb_ui_big ⇄ spydb_ui_parent'`)
+const parentId = sql('select min(id) from spydb_ui_parent')
+await dblclick(cmpCell('right', parentId, 'label')); await key('a', MOD); await type('never saved'); await key('Enter')
+const cmpParentSnap = tableSnap('spydb_ui_parent', 'id')
+await click(`document.querySelector('.tab.active .tab-close')`)
+check('closing it with an unsaved edit asks first', await waitFor(`${dialog}?.innerText.toLowerCase().includes('unsaved')`), await evaluate(`${dialog}?.innerText`))
+await click(dialogButton('Close and discard'))
+check('Close and discard: no compare tab left, nothing written', await waitFor(`![...document.querySelectorAll('.tabbar .tab-title')].some((t) => t.innerText.includes('⇄'))`), await tabTitles())
+onlyThese('closing over an unsaved edit', 'spydb_ui_parent', 'id', cmpParentSnap, [])
+
 // ===== Theme…: the rail's last button; ↑ ↓ show a theme at once, Esc goes back, Enter keeps it (remembered) =====
 const themeVar = (name) => evaluate(`getComputedStyle(document.documentElement).getPropertyValue('${name}').trim()`)
 const themeId = () => evaluate(`document.documentElement.dataset.themeId ?? null`)

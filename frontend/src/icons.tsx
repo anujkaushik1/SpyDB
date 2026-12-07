@@ -117,6 +117,15 @@ export const ArrowUpRightIcon = () => (
   </Icon>
 )
 
+// Two tables side by side (Compare).
+export const CompareIcon = () => (
+  <Icon>
+    <rect width="8" height="16" x="2.5" y="4" rx="1.5"/>
+    <rect width="8" height="16" x="13.5" y="4" rx="1.5"/>
+    <path d="M2.5 9h8M13.5 9h8"/>
+  </Icon>
+)
+
 export const CodeIcon = () => (
   <Icon>
     <polyline points="16 18 22 12 16 6"/>

@@ -433,6 +433,72 @@ await click(`__t.pane().querySelector('.export-btn')`)
 check('Export offers the full table as CSV and Excel', await waitFor(`document.querySelector('.export-dropdown')?.innerText.includes('Full table') && document.querySelector('.export-dropdown')?.innerText.includes('CSV')`), await evaluate(`document.querySelector('.export-dropdown')?.innerText`))
 await key('Escape')
 
+// ----- Compare: two ClickHouse tables side by side; each side edits and deletes in its own table only (rows found by its sorting key) -----
+{
+const side = (s) => `document.querySelector('.tab-panel:not([hidden]) .compare-pane[data-side="${s}"]')`
+const sgrid = (s) => `${side(s)}?.querySelector('.rows-pane:not([hidden]) .grid-wrap')`
+const sids = (s) => evaluate(`[...(${sgrid(s)}?.querySelectorAll('tbody tr') ?? [])].map((tr) => tr.querySelector('td[data-col="0"]').innerText).sort((a, b) => a - b).join(',')`)
+const scol = (s, name) => `[...${sgrid(s)}.querySelectorAll('thead th')].findIndex((th) => th.querySelector('.grid-col-name')?.innerText === '${name}')`
+const srow = (s, id) => `[...(${sgrid(s)}?.querySelectorAll('tbody tr') ?? [])].find((tr) => tr.querySelector('td[data-col="0"]')?.innerText === '${id}')`
+const scell = (s, id, name) => `${srow(s, id)}?.children[${scol(s, name)}]`
+const sloaded = async (s) => { await sleep(250); return waitFor(`!!${sgrid(s)} && !${side(s)}.querySelector('.grid-wrap.loading')`) }
+const spicked = (s) => evaluate(`${side(s)}?.querySelector('.compare-head .field-picker-btn')?.dataset.value ?? ''`)
+const title = () => evaluate(`document.querySelector('.tab.active .tab-title')?.innerText`)
+await openTable('spydb_ui_test')
+await rightClick(`document.querySelector('.tab.active')`)
+const menu = await evaluate(`[...document.querySelectorAll('.row-menu button')].map((b) => b.innerText.trim())`)
+check('a ClickHouse table tab’s menu: Compare, right after Duplicate', menu.indexOf('Compare') === menu.indexOf('Duplicate') + 1 && menu.includes('Compare'), menu)
+await click(`[...document.querySelectorAll('.row-menu button')].find((b) => b.innerText.trim() === 'Compare')`)
+check('Compare: “spydb_ui_test ⇄ spydb_ui_test”, both sides with the 20 rows', await waitFor(`document.querySelector('.tab.active .tab-title')?.innerText === 'spydb_ui_test ⇄ spydb_ui_test' && ${sgrid('left')}?.querySelectorAll('tbody tr').length > 0 && ${sgrid('right')}?.querySelectorAll('tbody tr').length > 0`) && (await sids('left')) === (await trueIds('true')) && (await sids('right')) === (await trueIds('true')), [await title(), await sids('left'), await sids('right')])
+await click(`${side('right')}.querySelector('.compare-head .field-picker-btn')`); await type('spydb_ui_big'); await key('Enter')
+check('the right shows spydb_ui_big: its first 100 rows, the name follows', await waitFor(`${sgrid('right')}?.querySelectorAll('tbody tr').length === 100 && document.querySelector('.tab.active .tab-title')?.innerText === 'spydb_ui_test ⇄ spydb_ui_big'`) && (await spicked('right')).endsWith('spydb_ui_big'), [await title(), await spicked('right')])
+// Ids that are there now (earlier sections deleted some): three on the left, two on the right.
+const leftIds = (await ch(`SELECT arrayStringConcat(groupArray(toString(id)), ',') FROM (SELECT id FROM spydb_ui_test ORDER BY id LIMIT 3)`)).split(',')
+const [r1, r2] = (await ch(`SELECT arrayStringConcat(groupArray(toString(id)), ',') FROM (SELECT id FROM spydb_ui_big ORDER BY id LIMIT 2)`)).split(',')
+const leftIn = `id IN (${leftIds.join(', ')})`
+// A filter on the left only.
+const lrow = `${side('left')}.querySelectorAll('.filter-bar .filter-row')[0]`
+await click(`${lrow}.querySelector('.field-picker-btn')`); await type('id'); await key('Enter')
+await waitFor(`${lrow}.querySelector('.field-picker-btn').dataset.value === 'id'`)
+await setValue(`${lrow}.querySelector('select[aria-label="Filter operator"]')`, 'in')
+await setValue(`${lrow}.querySelector('.filter-value')`, leftIds.join(', '))
+await click(`[...${side('left')}.querySelectorAll('.filter-bar .btn')].find((b) => b.innerText.includes('Apply'))`); await sloaded('left')
+check(`a filter on the left (${leftIn}): exactly those; the right keeps its 100`, (await sids('left')) === leftIds.join(',') && (await evaluate(`${sgrid('right')}.querySelectorAll('tbody tr').length`)) === 100, [await sids('left'), await evaluate(`${sgrid('right')}.querySelectorAll('tbody tr').length`)])
+// An edit on each side: each in its own table only.
+let testBefore = await snapshot('spydb_ui_test'), bigBefore = await snapshot('spydb_ui_big')
+await dblclick(scell('right', r1, 'val')); await key('a', MOD); await type('321'); await key('Enter'); await key('s', MOD)
+check(`an edit on the right, saved: spydb_ui_big id ${r1} has val 321`, await waitFor(`!document.querySelector('.tab.active .tab-dirty') && ${scell('right', r1, 'val')}?.innerText === '321'`) && (await ch(`SELECT val FROM spydb_ui_big WHERE id = ${r1}`)) === '321', await ch(`SELECT val FROM spydb_ui_big WHERE id = ${r1}`))
+{ const d1 = changedKeys(bigBefore, await snapshot('spydb_ui_big')), d2 = changedKeys(testBefore, await snapshot('spydb_ui_test')); check('…only that row of spydb_ui_big changed, nothing in spydb_ui_test', JSON.stringify(d1) === JSON.stringify([r1]) && d2.length === 0, [d1, d2]) }
+testBefore = await snapshot('spydb_ui_test'); bigBefore = await snapshot('spydb_ui_big')
+await dblclick(scell('left', leftIds[1], 'name')); await key('a', MOD); await type('left five'); await key('Enter'); await key('s', MOD)
+check(`an edit on the left, saved: spydb_ui_test id ${leftIds[1]} is “left five”`, await waitFor(`!document.querySelector('.tab.active .tab-dirty') && ${scell('left', leftIds[1], 'name')}?.innerText === 'left five'`) && (await ch(`SELECT name FROM spydb_ui_test WHERE id = ${leftIds[1]}`)) === 'left five', await ch(`SELECT name FROM spydb_ui_test WHERE id = ${leftIds[1]}`))
+{ const d1 = changedKeys(testBefore, await snapshot('spydb_ui_test')), d2 = changedKeys(bigBefore, await snapshot('spydb_ui_big')); check('…only that row of spydb_ui_test changed, nothing in spydb_ui_big', JSON.stringify(d1) === JSON.stringify([leftIds[1]]) && d2.length === 0, [d1, d2]) }
+// A delete on the right: only that row of spydb_ui_big.
+testBefore = await snapshot('spydb_ui_test'); bigBefore = await snapshot('spydb_ui_big')
+await rightClick(`${srow('right', r2)}.querySelector('td.grid-rownum')`)
+await click(`[...document.querySelectorAll('.row-menu button')].find((b) => b.innerText.includes('Delete whole row'))`)
+check('a delete on the right: the dialog names spydb_ui_big and its key', await waitFor(`document.querySelector('.delete-rows')?.innerText.includes('spydb_ui_big') && document.querySelector('.delete-rows')?.innerText.includes('id = ${r2}')`), await evaluate(`document.querySelector('.delete-rows')?.innerText`))
+await waitFor(`!document.querySelector('.delete-rows .btn-danger')?.disabled`)
+await click(`document.querySelector('.delete-rows .btn-danger')`)
+check('…gone from the right', await waitFor(`!${srow('right', r2)}`), null)
+{ const d1 = changedKeys(bigBefore, await snapshot('spydb_ui_big')), d2 = changedKeys(testBefore, await snapshot('spydb_ui_test')); check(`…only id ${r2} left spydb_ui_big; spydb_ui_test untouched`, JSON.stringify(d1) === JSON.stringify([r2]) && d2.length === 0, [d1, d2]) }
+check('…the left still shows its three', (await sids('left')) === leftIds.join(','), await sids('left'))
+// SQL on each side keeps its own result: Go keeps each side's rows under its own tab id.
+await click(`${side('left')}.querySelector('.sql-toggle')`); await click(`${side('left')}.querySelector('.cm-content')`); await key('a', MOD); await type('SELECT * FROM spydb_ui_test ORDER BY id'); await key('Enter', MOD)
+await click(`${side('right')}.querySelector('.sql-toggle')`); await click(`${side('right')}.querySelector('.cm-content')`); await key('a', MOD); await type('SELECT * FROM spydb_ui_big WHERE id <= 30 ORDER BY id'); await key('Enter', MOD)
+const testRows = Number(await ch('SELECT count() FROM spydb_ui_test')), big30 = Number(await ch('SELECT count() FROM spydb_ui_big WHERE id <= 30'))
+check(`SQL on each side: ${testRows} rows on the left, ${big30} on the right`, await waitFor(`${side('left')}.querySelector('.results-pane:not([hidden]) .grid-wrap')?.querySelectorAll('tbody tr').length === ${testRows} && ${side('right')}.querySelector('.results-pane:not([hidden]) .grid-wrap')?.querySelectorAll('tbody tr').length === ${big30}`), [await evaluate(`${side('left')}.querySelector('.results-pane:not([hidden]) .grid-wrap')?.querySelectorAll('tbody tr').length`), await evaluate(`${side('right')}.querySelector('.results-pane:not([hidden]) .grid-wrap')?.querySelectorAll('tbody tr').length`)])
+await click(`${side('left')}.querySelector('.sql-toggle')`); await click(`${side('right')}.querySelector('.sql-toggle')`)
+// ⌘R reads both again.
+await ch(`ALTER TABLE spydb_ui_test UPDATE name = 'reloaded' WHERE id = ${leftIds[0]} SETTINGS mutations_sync = 2`)
+await ch(`ALTER TABLE spydb_ui_big UPDATE val = 999 WHERE id = ${r1} SETTINGS mutations_sync = 2`)
+await key('r', MOD)
+check('⌘R: both sides show what changed behind SpyDB’s back', await waitFor(`${scell('left', leftIds[0], 'name')}?.innerText === 'reloaded' && ${scell('right', r1, 'val')}?.innerText === '999'`), [await evaluate(`${scell('left', leftIds[0], 'name')}?.innerText`), await evaluate(`${scell('right', r1, 'val')}?.innerText`)])
+await shot(`${shots}/c-compare.png`)
+await click(`document.querySelector('.tab.active .tab-close')`)
+check('closed: no compare tab left', await waitFor(`![...document.querySelectorAll('.tabbar .tab-title')].some((t) => t.innerText.includes('⇄'))`), null)
+}
+
 // ----- Switching engines keeps ClickHouse connected; disconnect; the saved connection connects again -----
 await click(`[...document.querySelectorAll('.rail-engine')].find((b) => b.innerText.trim() === 'Pg')`)
 check('Pg shows Postgres’s connect form; CH still marked connected', await waitFor(`document.querySelector('.card-subtitle')?.innerText === 'PostgreSQL'`) && (await evaluate(`!![...document.querySelectorAll('.rail-engine')].find((b) => b.innerText.trim() === 'CH').querySelector('.rail-engine-dot')`)), null)

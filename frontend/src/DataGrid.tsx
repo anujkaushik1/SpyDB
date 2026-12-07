@@ -489,6 +489,9 @@ export default function DataGrid(props: Props) {
       if (!(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey || e.key.toLowerCase() !== 'f' || e.defaultPrevented) return
       const w = wrap.current
       if (!w || w.offsetParent === null) return
+      // Two grids on screen (Compare): only the side last clicked or typed in.
+      const pane = w.closest('.compare-pane')
+      if (pane && pane.getAttribute('data-active') !== 'true') return
       e.preventDefault()
       openFind()
     }

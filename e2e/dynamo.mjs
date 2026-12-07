@@ -740,10 +740,62 @@ await click(`${tabOf('events')}.querySelector('.tab-close')`)
 await waitFor(`!${tabOf('events')}`)
 await click(`[...document.querySelectorAll('.dynamo-sidebar .tree-item')].find((b) => b.innerText.startsWith('events'))`)
 await waitFor(`${tabOf('events')}?.classList.contains('active')`)
-const barNow = () => evaluate(`(() => { const bar = document.querySelector('.tabbar'); const t = bar.querySelector('.tab.active'); const b = bar.getBoundingClientRect(), r = t.getBoundingClientRect(); return { title: t.innerText, overflow: bar.scrollWidth > bar.clientWidth, scrollLeft: bar.scrollLeft, inView: r.left >= b.left - 1 && r.right <= b.right + 1, last: bar.lastElementChild === t } })()`)
-check('events opened from the sidebar is the last tab, and the bar scrolled to it', await waitFor(`(() => { const bar = document.querySelector('.tabbar'); const t = bar.querySelector('.tab.active'); const b = bar.getBoundingClientRect(), r = t.getBoundingClientRect(); return bar.scrollWidth > bar.clientWidth && bar.lastElementChild === t && r.left >= b.left - 1 && r.right <= b.right + 1 })()`), await barNow())
+const barNow = () => evaluate(`(() => { const bar = document.querySelector('.tabbar'); const t = bar.querySelector('.tab.active'); const b = bar.getBoundingClientRect(), r = t.getBoundingClientRect(); return { title: t.innerText, overflow: bar.scrollWidth > bar.clientWidth, scrollLeft: bar.scrollLeft, inView: r.left >= b.left - 1 && r.right <= b.right + 1, last: [...bar.querySelectorAll('.tab')].at(-1) === t } })()`)
+check('events opened from the sidebar is the last tab, and the bar scrolled to it', await waitFor(`(() => { const bar = document.querySelector('.tabbar'); const t = bar.querySelector('.tab.active'); const b = bar.getBoundingClientRect(), r = t.getBoundingClientRect(); return bar.scrollWidth > bar.clientWidth && [...bar.querySelectorAll('.tab')].at(-1) === t && r.left >= b.left - 1 && r.right <= b.right + 1 })()`), await barNow())
 
 check('the events table never moved', JSON.stringify(await snapshot('events', ['id'])) === eventsBefore, null)
+
+// ===== Compare on DynamoDB: orders on the left, events on the right; each side edits and deletes in its own table only =====
+{
+const side = (s) => `document.querySelector('.tab-panel:not([hidden]) .compare-pane[data-side="${s}"]')`
+const sgrid = (s) => `${side(s)}?.querySelector('.rows-pane .grid-wrap')`
+const srows = (s) => evaluate(`${sgrid(s)}?.querySelectorAll('tbody tr').length ?? -1`)
+const scol = (s, name) => `[...${sgrid(s)}.querySelectorAll('thead th')].findIndex((th) => th.querySelector('.grid-col-name')?.innerText === '${name}')`
+const srow = (s, k) => `[...(${sgrid(s)}?.querySelectorAll('tbody tr') ?? [])].find((tr) => tr.querySelector('td[data-col="0"]')?.innerText === '${k}')`
+const scell = (s, k, name) => `${srow(s, k)}?.children[${scol(s, name)}]`
+const firstKey = (s) => evaluate(`${sgrid(s)}?.querySelector('tbody tr td[data-col="0"]')?.innerText`)
+const title = () => evaluate(`document.querySelector('.tab.active .tab-title')?.innerText`)
+await click(tabOf('orders')); await waitFor(`document.querySelector('.tab.active .tab-title')?.innerText === 'orders'`)
+await rightClick(`document.querySelector('.tab.active')`)
+const tabMenu2 = await evaluate(`[...document.querySelectorAll('.row-menu button')].map((b) => b.innerText.trim())`)
+check('a DynamoDB table tab’s menu: Compare, right after Duplicate', tabMenu2.includes('Compare') && tabMenu2.indexOf('Compare') === tabMenu2.indexOf('Duplicate') + 1, tabMenu2)
+await click(`[...document.querySelectorAll('.row-menu button')].find((b) => b.innerText.trim() === 'Compare')`)
+check('Compare: “orders ⇄ orders”, items on both sides', await waitFor(`document.querySelector('.tab.active .tab-title')?.innerText === 'orders ⇄ orders' && ${sgrid('left')}?.querySelectorAll('tbody tr').length > 0 && ${sgrid('right')}?.querySelectorAll('tbody tr').length > 0`, 15000), [await title(), await srows('left'), await srows('right')])
+await click(`${side('right')}.querySelector('.compare-head .field-picker-btn')`); await type('events'); await key('Enter')
+const eventCount = Object.keys(await snapshot('events', ['id'])).length
+check(`the right shows events (${eventCount} items), the name follows`, await waitFor(`document.querySelector('.tab.active .tab-title')?.innerText === 'orders ⇄ events' && ${sgrid('right')}?.querySelectorAll('tbody tr').length === ${eventCount}`, 15000), [await title(), await srows('right')])
+// An edit on the right: one item of events, nothing in orders.
+let ordersBefore = await snapshot('orders', KEYS), eventsBefore2 = await snapshot('events', ['id'])
+const ev = await firstKey('right')
+await dblclick(scell('right', ev, 'kind')); await key('a', MOD); await type('compared'); await key('Enter')
+check('an edit on the right: the compare tab shows unsaved', await waitFor(`!!document.querySelector('.tab.active .tab-dirty')`), null)
+await key('s', MOD); await sleep(800)
+check(`⌘S on the right: events ${ev} has kind “compared”`, await waitFor(`!document.querySelector('.tab.active .tab-dirty')`) && (await getItem('events', { id: { S: ev } }))?.kind?.S === 'compared', await getItem('events', { id: { S: ev } }))
+{ const d1 = changedKeys(eventsBefore2, await snapshot('events', ['id'])), d2 = changedKeys(ordersBefore, await snapshot('orders', KEYS)); check('…only that item of events changed, nothing in orders', JSON.stringify(d1) === JSON.stringify([ev]) && d2.length === 0, [d1, d2]) }
+// An edit on the left: one item of orders, nothing in events.
+ordersBefore = await snapshot('orders', KEYS); eventsBefore2 = await snapshot('events', ['id'])
+const ord = await firstKey('left')
+await dblclick(scell('left', ord, 'city')); await key('a', MOD); await type('Compared'); await key('Enter'); await key('s', MOD); await sleep(800)
+check('an edit on the left saves to orders: the dot goes', await waitFor(`!document.querySelector('.tab.active .tab-dirty') && ${scell('left', ord, 'city')}?.innerText === 'Compared'`), await evaluate(`${scell('left', ord, 'city')}?.innerText`))
+{ const d1 = changedKeys(ordersBefore, await snapshot('orders', KEYS)), d2 = changedKeys(eventsBefore2, await snapshot('events', ['id'])); check('…only one item of orders changed, nothing in events', d1.length === 1 && d1[0].startsWith(ord + '|') && d2.length === 0, [d1, d2]) }
+// A delete on the right: that item of events only.
+ordersBefore = await snapshot('orders', KEYS); eventsBefore2 = await snapshot('events', ['id'])
+await rightClick(`${srow('right', ev)}.children[0]`)
+await click(`[...document.querySelectorAll('.row-menu button')].find((b) => b.innerText.trim() === 'Delete whole item…')`)
+check(`a delete on the right names events’ item id = ${ev}`, await waitFor(`document.querySelector('.delete-rows')?.innerText.includes('id = ${ev}')`), await evaluate(`document.querySelector('.delete-rows')?.innerText`))
+await click(`document.querySelector('.delete-rows .btn-danger')`)
+check('…gone from the right', await waitFor(`!${srow('right', ev)}`), await srows('right'))
+{ const d1 = changedKeys(eventsBefore2, await snapshot('events', ['id'])), d2 = changedKeys(ordersBefore, await snapshot('orders', KEYS)); check('…only that item left events; orders untouched', JSON.stringify(d1) === JSON.stringify([ev]) && d2.length === 0, [d1, d2]) }
+// ⌘F opens on the side last clicked only.
+await click(`${sgrid('left')}.querySelector('tbody td[data-cell]')`); await key('f', MOD)
+check('⌘F after a click on the left: the find bar there only', await waitFor(`!!${side('left')}.querySelector('.grid-find') && !${side('right')}.querySelector('.grid-find')`), null)
+await key('Escape')
+await shot(`${shots}/d-compare.png`)
+await click(`document.querySelector('.tab.active .tab-close')`)
+check('closed: no compare tab left', await waitFor(`![...document.querySelectorAll('.tabbar .tab-title')].some((t) => t.innerText.includes('⇄'))`), null)
+// The events items changed by this block go back as they were, for later runs.
+await ddb('PutItem', { TableName: 'events', Item: { id: { S: ev }, kind: { S: 'click' } } })
+}
 
 check('no page errors', p.errors.length === 0, p.errors)
 }

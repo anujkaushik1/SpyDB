@@ -87,6 +87,23 @@ test('every theme reads: text, muted text, focus, values and code against the ba
   }
 })
 
+test('table icons take the theme’s accent; views, materialized views and queries other colours, kept apart', () => {
+  const d = (a: string, b: string) => { const h = (x: string) => [1, 3, 5].map((i) => parseInt(x.slice(i, i + 2), 16)); const [p, q] = [h(a), h(b)]; return Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]) }
+  let apartAll = 0
+  for (const t of [sampleTheme, ...THEMES]) {
+    if (!t.colors) continue
+    const k = tokens(t)
+    assert.equal(k['--kind-table'], k['--focus'], `${t.id}: tables take the accent`)
+    assert.notEqual(k['--kind-view'], k['--kind-table'], `${t.id}: a view looks like a table`)
+    if (d(k['--kind-view'], k['--kind-table']) >= 70 && d(k['--kind-matview'], k['--kind-table']) >= 70 && d(k['--kind-matview'], k['--kind-view']) >= 70) apartAll++
+  }
+  // Nearly every theme keeps all three clearly apart (a few have too few colours for that).
+  assert.ok(apartAll >= THEMES.filter((t) => t.colors).length - 4, `${apartAll} themes keep table, view and materialized view apart`)
+  // The Dracula-like sample: tables purple (its accent), views pink (its keywords).
+  assert.equal(tokens(sampleTheme)['--kind-table'], '#bd93f9')
+  assert.equal(tokens(sampleTheme)['--kind-view'], '#ff79c6')
+})
+
 test('the swatch is five colours, from the palette or SpyDB’s own', () => {
   assert.deepEqual(swatch(sampleTheme), ['#282a36', '#bd93f9', '#ff79c6', '#f1fa8c', '#bd93f9'])
   assert.equal(swatch(SPYDB_DARK)[0], '#0e0e10')

@@ -54,12 +54,26 @@ func main() {
 
 	setMenu(app) // macOS: ⌘R reloads the open tab's rows, not the window (menu_darwin.go)
 
-	// On macOS the title bar is hidden so the frontend's own header (.titlebar)
-	// sits under the traffic lights; InvisibleTitleBarHeight keeps it draggable.
-	// Linux and Windows keep the system title bar, and the frontend hides its
-	// header there (see main.tsx / style.css). Windows draws it dark, as macOS
-	// draws its own, to match the window.
-	zoom.window = app.Window.NewWithOptions(application.WebviewWindowOptions{
+	zoom.window = app.Window.NewWithOptions(windowOptions(runtime.GOOS))
+
+	// Run the application. This blocks until the application has been exited.
+	if err := app.Run(); err != nil {
+		log.Fatal(err)
+	}
+}
+
+// windowOptions is SpyDB's one window. On macOS the title bar is hidden so
+// the frontend's own header (.titlebar) sits under the traffic lights;
+// InvisibleTitleBarHeight keeps it draggable. Linux and Windows keep the
+// system title bar, and the frontend hides its header there (see main.tsx /
+// style.css). Windows draws it dark, as macOS draws its own, to match the
+// window.
+//
+// A pinch on a Mac trackpad magnifies the window around the fingers, as in
+// Safari or Chrome, and a pinch back (or ⌘0) returns to 100%: WKWebView does
+// it once allowed. WebView2 on Windows has pinch zoom on by default.
+func windowOptions(goos string) application.WebviewWindowOptions {
+	options := application.WebviewWindowOptions{
 		Title:     "SpyDB",
 		Width:     1120,
 		Height:    720,
@@ -75,11 +89,8 @@ func main() {
 		},
 		BackgroundColour: application.NewRGB(14, 14, 16),
 		URL:              "/",
-		Zoom:             startZoom(runtime.GOOS), // Linux and Windows: the zoom from last time (see zoom.go)
-	})
-
-	// Run the application. This blocks until the application has been exited.
-	if err := app.Run(); err != nil {
-		log.Fatal(err)
+		Zoom:             startZoom(goos), // Linux and Windows: the zoom from last time (see zoom.go)
 	}
+	options.Mac.WebviewPreferences.AllowsMagnification.Set(true)
+	return options
 }

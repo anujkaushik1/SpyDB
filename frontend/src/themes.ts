@@ -80,6 +80,13 @@ const behind = (panel: string, bg: string, text: string, min: number) => {
   return bg
 }
 
+// apart is the first of candidates that differs clearly from every colour
+// in taken (or the last, when none does): a view's icon must not look like
+// a table's when a theme's accent and keyword colours are alike.
+const distance = (a: string, b: string) => { const x = rgb(a), y = rgb(b); return Math.hypot(x[0] - y[0], x[1] - y[1], x[2] - y[2]) }
+const apart = (candidates: string[], taken: string[], min = 70) =>
+  candidates.find((c) => taken.every((t) => distance(c, t) >= min)) ?? candidates[candidates.length - 1]
+
 // tokens is every colour token of style.css's :root, derived from a
 // theme's palette; SpyDB's own two give none (the stylesheet holds theirs).
 // The names match style.css: a test keeps them so.
@@ -96,6 +103,13 @@ export function tokens(theme: Theme): Record<string, string> {
   const muted = legible(c.fgMuted, [c.bg, panel, surface], extreme, 3)
   const vivid = (color: string) => legible(color, [c.bg, panel], extreme, 3) // values in the grid, marks in the sidebar
   const accent = vivid(c.accent)
+  // The icons of tables (the sidebar, tabs, pickers) take the theme's accent,
+  // as its buttons do; views, materialized views and queries take other
+  // colours of the theme, each clearly apart from the ones before.
+  const kindTable = accent
+  const kindView = apart([vivid(c.keyword), vivid(c.magenta), vivid(c.type)], [kindTable])
+  const kindMatview = apart([vivid(c.number), vivid(c.yellow), vivid(c.cyan)], [kindTable, kindView])
+  const kindQuery = apart([vivid(c.string), vivid(c.green), vivid(c.function)], [kindTable, kindView, kindMatview])
   const onAccent = legible(c.accentFg, accent, contrast('#ffffff', accent) >= contrast('#000000', accent) ? '#ffffff' : '#000000', 4.5)
   const brand = dark ? { pg: '#8fb8e0', dynamo: '#f5b45c', clickhouse: '#f2c94c' } : { pg: '#336791', dynamo: '#c2410c', clickhouse: '#b58a00' }
   return {
@@ -115,10 +129,10 @@ export function tokens(theme: Theme): Record<string, string> {
     '--error': vivid(c.red),
     '--error-ring': alpha(c.red, 0.2),
     '--sidebar': panel,
-    '--kind-table': vivid(c.blue),
-    '--kind-view': vivid(c.magenta),
-    '--kind-matview': vivid(c.yellow),
-    '--kind-query': vivid(mix(c.magenta, c.red, 0.5)),
+    '--kind-table': kindTable,
+    '--kind-view': kindView,
+    '--kind-matview': kindMatview,
+    '--kind-query': kindQuery,
     '--kind-connections': vivid(c.green),
     '--v-text': text,
     '--v-number': vivid(c.number),
