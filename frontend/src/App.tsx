@@ -849,6 +849,7 @@ function App() {
       {connection && newTableOpen && (
         <CreateTableDialog
           schemas={schemas ?? []}
+          schema={completion}
           defaultSchema={schemas?.some((s) => s.name === 'public') ? 'public' : schemas?.[0]?.name ?? 'public'}
           onClose={() => setNewTableOpen(false)}
           onCreated={async (schema, name) => {
