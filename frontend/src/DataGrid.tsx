@@ -456,6 +456,24 @@ export default function DataGrid(props: Props) {
   }, [findQuery, rows, columns, pending, saved, orderKey])
   const found = useMemo(() => new Set(findMatches.map((m) => `${m.row}-${m.col}`)), [findMatches])
   const findAt = find ? Math.min(find.at, Math.max(0, findMatches.length - 1)) : 0
+  // Scrolls a cell into view clear of what sticks: the header above, and the
+  // row numbers and pinned columns on the left (scrollIntoView alone leaves a
+  // cell under them: the first column shown, after ←, was half hidden).
+  // Sideways only for a cell; a row (horizontal false) only moves up or down.
+  const reveal = (el: HTMLElement | null | undefined, horizontal = true) => {
+    const w = wrap.current
+    if (!w || !el) return
+    el.scrollIntoView({ block: 'nearest', inline: horizontal ? 'nearest' : undefined })
+    const box = w.getBoundingClientRect(), r = el.getBoundingClientRect()
+    const thead = w.querySelector('thead')
+    const head = thead ? thead.getBoundingClientRect().bottom - box.top : 0 // the sticky header's bottom, under the find strip
+    if (r.top < box.top + head) w.scrollTop -= box.top + head - r.top
+    if (!horizontal || el.classList.contains('pinned')) return
+    const stuck = Math.max(0, ...[...w.querySelectorAll<HTMLElement>('thead th.pinned, thead th.grid-rownum')].map((th) => th.getBoundingClientRect().right - box.left))
+    if (r.left < box.left + stuck) w.scrollLeft -= box.left + stuck - r.left
+  }
+  const revealCell = (cell: Cell) => reveal(wrap.current?.querySelector<HTMLElement>(`[data-cell="${cell.row}-${cell.col}"]`))
+
   // Goes to a match: the cell is selected and scrolled to, out from under the
   // sticky header and a pinned column; a column with no rows just scrolls into view.
   const showMatch = (m: Cell) => {
@@ -467,16 +485,7 @@ export default function DataGrid(props: Props) {
     }
     setRangeTo(null)
     setSelected(m)
-    const cell = w.querySelector<HTMLElement>(`[data-cell="${m.row}-${m.col}"]`)
-    if (!cell) return
-    cell.scrollIntoView({ block: 'nearest', inline: 'nearest' })
-    const box = w.getBoundingClientRect(), r = cell.getBoundingClientRect()
-    const thead = w.querySelector('thead')
-    const head = thead ? thead.getBoundingClientRect().bottom - box.top : 0 // the sticky header's bottom, under the find strip
-    const pinned = cell.classList.contains('pinned') ? 0
-      : Math.max(0, ...[...w.querySelectorAll<HTMLElement>('thead th.pinned, thead th.grid-rownum')].map((th) => th.getBoundingClientRect().right - box.left))
-    if (r.top < box.top + head) w.scrollTop -= box.top + head - r.top
-    if (r.left < box.left + pinned) w.scrollLeft -= box.left + pinned - r.left
+    revealCell(m)
   }
   const stepFind = (by: number) => {
     if (!find || findMatches.length === 0) return
@@ -675,6 +684,7 @@ export default function DataGrid(props: Props) {
       : cell
     setSelected(moved)
     wrap.current?.focus({ preventScroll: true })
+    if (moved !== cell) requestAnimationFrame(() => revealCell(moved)) // Enter and Tab can move to a cell out of view
     if (saveAfter) save(next)
   }
 
@@ -905,7 +915,7 @@ export default function DataGrid(props: Props) {
       const d: Record<string, [number, number]> = { ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1] }
       const to = { row: Math.max(0, Math.min(rows.length - 1, from.row + d[e.key][0])), col: order[Math.max(0, Math.min(order.length - 1, place(from.col) + d[e.key][1]))] }
       setRangeTo(to.row === selected.row && to.col === selected.col ? null : to)
-      wrap.current?.querySelector(`[data-cell="${to.row}-${to.col}"]`)?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+      revealCell(to)
       return
     }
     if ((e.key === 'Backspace' || e.key === 'Delete') && rangeCells().length > 1) {
@@ -916,7 +926,7 @@ export default function DataGrid(props: Props) {
     if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && !mod && rows.length > 0) {
       const step = e.key === 'ArrowDown' ? 1 : -1
       const clamp = (row: number) => Math.max(0, Math.min(rows.length - 1, row))
-      const scrollTo = (row: number) => wrap.current?.querySelectorAll('tbody tr')[row]?.scrollIntoView({ block: 'nearest' })
+      const scrollTo = (row: number) => reveal(wrap.current?.querySelectorAll<HTMLElement>('tbody tr')[row], false)
       if (e.shiftKey) {
         // Shift+↑/↓ grows or shrinks the row selection from the row it started
         // on: the selected cell's row, or the rows picked before.
@@ -956,7 +966,7 @@ export default function DataGrid(props: Props) {
       }
       setRangeTo(null)
       setSelected(cell)
-      wrap.current?.querySelector(`[data-cell="${cell.row}-${cell.col}"]`)?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+      revealCell(cell)
     } else if (e.key === 'Enter' || e.key === 'F2') {
       e.preventDefault()
       startEdit(selected)
