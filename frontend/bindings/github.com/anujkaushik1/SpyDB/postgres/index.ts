@@ -7,7 +7,9 @@ export {
 };
 
 export type {
+    Changes,
     Column,
+    ColumnDescription,
     ConnectionInfo,
     ConnectionLists,
     DBConfig,
@@ -21,10 +23,15 @@ export type {
     ImportRequest,
     ImportResult,
     ImportTargetColumn,
+    IndexDescription,
+    NewColumn,
+    NewForeignKey,
+    NewTable,
     QueryResult,
     ResultPage,
     RowDelete,
     RowEdit,
+    RowInsert,
     SavedConnection,
     SavedQuery,
     SavedRow,
@@ -34,9 +41,12 @@ export type {
     StatementResult,
     TableColumn,
     TableColumns,
+    TableDescription,
     TableExport,
     TableFilter,
     TableInfo,
     TablePage,
-    TableQuery
+    TablePreview,
+    TableQuery,
+    TableRead
 } from "./models.js";

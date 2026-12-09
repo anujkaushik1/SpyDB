@@ -1,6 +1,6 @@
 # SpyDB
 
-A fast, lightweight desktop client for Postgres, DynamoDB and MongoDB on macOS, Ubuntu and Windows, built with Go ([Wails v3](https://v3.wails.io/)) and React. The whole app is 21 MB.
+A fast, lightweight desktop client for Postgres, DynamoDB, ClickHouse and MongoDB on macOS, Ubuntu and Windows, built with Go ([Wails v3](https://v3.wails.io/)) and React. The whole app is 21 MB.
 
 ## Install or update
 
@@ -34,11 +34,12 @@ SpyDB checks for a newer release each time it opens and offers to install it. To
 
 ## Features
 
-- **Connect** from a form or a pasted `postgres://` URL. Test first, and save connections by name. Errors are in plain language ("Nothing is accepting connections on localhost:5433").
+- **Connect** from a form or a pasted `postgres://` URL. Test first. A connection that works is kept in the sidebar by itself (name it if you like); the same server, login and database is one entry. Errors are in plain language ("Nothing is accepting connections on localhost:5433").
 - **Switch** databases or saved connections from the top of the sidebar. Each connection keeps its own tabs.
+- **New table** from the sidebar's + button: columns with types, NOT NULL, defaults, the key, uniques, checks and identities; foreign keys to other tables with on delete / on update; uniques over several columns; row checks; a comment. The form is on the left and the SQL on the right, in step both ways: change the form and the SQL follows; edit the SQL (with highlighting and autocomplete) and the form follows, or the footer says what is wrong and on which line. Create table runs it in one transaction.
 - **Browse** every schema's tables and views with approximate row counts. Filter by name, or press ⌘P / Ctrl+P to jump to any table.
-- **Table tabs:** 100 rows per page, sort by any column, filters (equals, contains, >, is null and 6 more), jump to a page, or write SQL right on the table with `</>`.
-- **Query tabs** (⌘T / Ctrl+T):
+- **Table tabs:** 100 rows per page, sort by any column, filters (equals, contains, in, >, is null and 7 more; Apply reads the rows again every time), jump to a page, or write SQL right on the table with `</>`. Columns are as wide as their values (up to a point: drag or double-click an edge for more), never spread across the pane. **Columns** (in the filter bar, or a column header's right-click menu) draws only the columns you pick; the rows still carry every value, so edits and deletes check whole rows as before. An `in` or `not in` filter takes its values separated by commas (`3, 5, 7`; put a value in double quotes when it has a comma in it), and a column of values pasted from a spreadsheet becomes that list by itself.
+- **Query tabs** (⌘T / Ctrl+T, or the + after the last tab):
   - Run everything, the selection, or the statement at the cursor (⌘⇧↵).
   - Several statements can run at once, each with its own result.
   - Autocomplete knows your tables and columns. You can cancel a running query, and errors point at the exact spot in your SQL.
@@ -57,11 +58,19 @@ SpyDB checks for a newer release each time it opens and offers to install it. To
 
 ### DynamoDB
 
-- **Sign in** with an AWS profile from `~/.aws` (keys, SSO or browser sign-in); SpyDB stores no keys.
-- **Tables:** 50 items at a time with Load more, sort the loaded items by any column, and filters that use a table or index key when they can (it says which) instead of reading every item.
+- **Sign in** with an AWS profile from `~/.aws` (keys, SSO or browser sign-in), or type an access key and secret key, which you can save on your computer for next time.
+- **Tables:** 50 items at a time with Load more, or Load all to read on to the end with the counts climbing (Stop any time; it asks first before walking a big table without a key), sort the loaded items by any column, and filters that use a table or index key when they can (it says which) instead of reading every item.
 - **Edit in place:** type in a cell, or edit an item as JSON, where adding a key adds the field (a new column) and deleting one removes it; ✕ in a cell removes a field. Fields keep their DynamoDB type (a number stays a number; sets stay sets). Saves are checked like Postgres's: every item must still hold what you saw, and several items save in one transaction, all or none.
 - **Delete** items from the right-click menu, after a confirmation.
-- **PartiQL** (DynamoDB's SQL): `</>` in a table tab, or ⌘T / Ctrl+T for a PartiQL tab. `SELECT` reads 50 items at a time and its results from one table are editable; `INSERT`, `UPDATE` and `DELETE` work too.
+- **PartiQL** (DynamoDB's SQL): `</>` in a table tab, or ⌘T / Ctrl+T for a PartiQL tab. `SELECT` reads 50 items at a time (Load more, or Load all to the end) and says how many were read for the items shown; its results from one table are editable; `INSERT`, `UPDATE` and `DELETE` work too.
+
+### ClickHouse
+
+- **Connect** over ClickHouse's HTTP interface (port 8123, or 8443 with Secure for HTTPS and ClickHouse Cloud). Test first; a connection that works is kept in the sidebar by itself. Switch between databases on the server from the top of the sidebar.
+- **Browse** every database's tables, views, materialized views and dictionaries with their engines and row counts; Table details shows the engine, the sorting, primary and partition keys, each column's default and comment, and the full `SHOW CREATE TABLE`.
+- **Table tabs** work as Postgres's: 100 rows a page, sort, the same filters (each value is read as the column's own type, strictly: `200` won't go into an `Int8`), rows loading on as you scroll, find, copy, export to CSV or Excel.
+- **Edit in place:** cells save as `ALTER TABLE … UPDATE` mutations and deletes as lightweight `DELETE FROM`, each waited for. A row is found again by its sorting key, or by every one of its values when the table has none (`ORDER BY tuple()`, Memory); it must still hold what you saw and be the only row with that key, or nothing happens. Key columns, MATERIALIZED, ALIAS and JSON columns can't be changed (ClickHouse can't update them); views, Log tables and the like are read-only, with the reason shown.
+- **Query tabs:** statements split on `;` and run one by one in one session, so `SET` and `USE` carry over; errors point at the spot; Cancel kills the query on the server; results page 1,000 rows at a time; a query with its own `FORMAT` shows its output as text.
 
 ### MongoDB
 
@@ -73,16 +82,37 @@ SpyDB checks for a newer release each time it opens and offers to install it. To
 - **Queries:** `</>` in a collection tab, or ⌘T / Ctrl+T for a query tab, in mongosh's syntax: `db.orders.find({status: "PAID"}).sort({_id: -1})`, `aggregate`, `countDocuments`, `distinct`, `insertOne` / `insertMany`, `updateOne` / `updateMany`, `replaceOne`, `deleteOne` / `deleteMany`, with `ObjectId(…)`, `ISODate(…)`, `NumberLong(…)` and the like. Results come 50 at a time; `find` results are editable. Esc cancels.
 - **Export** filtered documents or a whole collection to CSV or Excel.
 
-### The three together
+### Your data stays on your computer
 
-- **One connect screen:** the left sidebar lists every saved connection under its database's heading (PostgreSQL, DynamoDB's AWS profiles, MongoDB), each with its logo. Click one to see it in its form, double-click to connect.
+SpyDB has no server and no account. It talks only to the databases you connect to. Saved connections (passwords included, for Postgres, ClickHouse and MongoDB), saved queries and saved AWS access keys live in one folder on your computer, readable only by your user: `~/Library/Application Support/SpyDB` on a Mac, `~/.config/SpyDB` on Ubuntu, `%AppData%\SpyDB` on Windows. Nothing is sent anywhere else, and SpyDB never writes to `~/.aws`.
+
+### All of them together
+
+- **One connect screen:** the left sidebar lists every saved connection under its database's heading (PostgreSQL, DynamoDB's AWS profiles, ClickHouse, MongoDB), each with its logo. Click one to see it in its form, double-click to connect.
 - **The left rail** has a button per database, lit in its colour when that's the one on screen, with a green dot on each that's connected.
-- **Switch without disconnecting:** each database stays connected, with its tabs as you left them, while you use another. Postgres, DynamoDB and MongoDB are separate parts of the app that share only the grid, tabs and dialogs: nothing one does reaches another.
-- **Dark or light:** the sun / moon button at the bottom of the rail; SpyDB remembers your choice.
+- **Switch without disconnecting:** each database stays connected, with its tabs as you left them, while you use another. Postgres, DynamoDB, ClickHouse and MongoDB are separate parts of the app that share only the grid, tabs and dialogs: nothing one does reaches another.
+- **Themes:** the palette button at the bottom of the rail lists 81: SpyDB Dark and Light, VS Code's own (Dark+, Light+, Monokai, Solarized…), the most used VS Code themes (One Dark Pro, Dracula, GitHub, Catppuccin, Tokyo Night, Nord, Gruvbox, Material…) and Beekeeper Studio's. Type to search, ↑ ↓ to see each one at once, Enter to keep it. Every theme is checked to keep text and values readable.
+- **Compare:** right-click a table tab → Compare puts the table on both sides of a new tab. Pick another table on either side; each side has its own filters, pages, edits, deletes and SQL, and touches only its own table. Drag the divider (or focus it and use ← →; double-click for half and half).
+- **Zoom:** pinch on a Mac trackpad to magnify the window around your fingers, as in Safari; ⌘+ / ⌘- / ⌘0 (Ctrl on Linux and Windows) too.
+- **Rows** are picked by clicking their numbers on the left (⌘ / Ctrl adds one, Shift a run of them); clicks on cells, with any key held, pick cells. The arrow keys, Tab and cell ranges follow the columns in the order shown (a filter's or a pinned column first).
+- **Cell ranges:** drag down (or across) cells, Shift-click, or Shift+arrows to pick a block. ⌘C / Ctrl+C copies it as tab-separated lines, a paste fills it (one value into every cell, or several lines cell by cell), and Backspace sets every cell to NULL (one cell too, or right-click it → Set to NULL); all as unsaved edits you save with ⌘S / Ctrl+S, and only those cells change.
+- **Scroll on** and the next rows load by themselves (↓ on the last row does it too); a filter's column moves to the front; a read that takes long has a Cancel button beside Apply.
+- **Find** in the rows with ⌘F / Ctrl+F: it matches cell text and column names, Enter goes to the next match, and the grid scrolls there, sideways too.
+- **Tabs** can be dragged into another order, and the bar scrolls to the tab you open or pick.
 
 ## Benchmarks vs Beekeeper Studio
 
-Measured on 9 Nov 2026 against Beekeeper Studio 5.2.12: each app's own database code ran the same jobs on an Apple M4 (16 GB), local Postgres 15, a 1M-row table among 257 tables. Medians of 7 runs. Lower is better.
+Measured on 9 Nov 2026 against Beekeeper Studio 5.2.12 (Electron 31, Node 20). Setup: Apple M4 (10 cores, 16 GB), macOS 26.5.1, local Postgres 15.15, a 1M-row table among 257 tables.
+
+**How:** each app's real database code ran the same jobs:
+- SpyDB: its `DBService` methods.
+- Beekeeper: its own bundled database process (`dist/utility.js`), run on its own Electron binary and sent the same requests its window sends.
+
+Times are medians of 7 runs after a warm-up, and include handing the data to the window (JSON for SpyDB, Electron's structured clone for Beekeeper). Drawing the grid on screen isn't measured. App figures come from launching each app 3 times in the background.
+
+### The apps
+
+Lower is better in every row.
 
 | | SpyDB | Beekeeper | Better |
 |---|---:|---:|---|
@@ -93,6 +123,8 @@ Measured on 9 Nov 2026 against Beekeeper Studio 5.2.12: each app's own database 
 | CPU while idle | 0.12 % | 3.47 % | SpyDB 29× less |
 
 ### Speed
+
+Time for each job. Lower is better.
 
 | Job | SpyDB | Beekeeper | Better |
 |---|---:|---:|---|
@@ -105,26 +137,72 @@ Measured on 9 Nov 2026 against Beekeeper Studio 5.2.12: each app's own database 
 | Query returning 100,000 rows | 45.7 ms | 146 ms | SpyDB 3.2× faster |
 | Query returning 1,000,000 rows | 0.40 s | 1.95 s | SpyDB 4.9× faster |
 
-SpyDB sends the window at most 1,000 rows at a time and uses the system web view; Beekeeper sends every row to its window and bundles its own Chromium and Node. Small queries and saves are a millisecond or two slower in SpyDB because it does extra lookups and checks so results can be edited safely.
+### CPU time per job
 
-## Benchmark: DynamoDB
+Processor time the app spent on the job. Lower is better: less battery, more room for everything else.
 
-The real app in headless Chrome against DynamoDB Local (2,000 items), timed from the click to the frame that shows the result, so it's the wait a person sees. Every step is checked against DynamoDB Local itself. Run it with `node e2e/bench.mjs`.
+| Job | SpyDB | Beekeeper | Better |
+|---|---:|---:|---|
+| Connect + sidebar | 3.6 ms | 19.5 ms | SpyDB, 5.5× less |
+| Open a 1M-row table | 0.5 ms | 5.2 ms | SpyDB, 11× less |
+| Jump to page 5,000 | 0.8 ms | 3.4 ms | SpyDB, 4.2× less |
+| Save one cell | 0.5 ms | 1.3 ms | SpyDB, 2.5× less |
+| Query, 1,000 rows | 2.1 ms | 3.5 ms | SpyDB, 1.6× less |
+| Query, 10,000 rows | 11 ms | 20 ms | SpyDB, 1.8× less |
+| Query, 100,000 rows | 50 ms | 188 ms | SpyDB, 3.8× less |
+| Query, 1,000,000 rows | 0.20 s | 3.18 s | SpyDB, 16× less |
 
-| What a person does | Screen (ms) | DynamoDB Local (ms) | Runs | Checked against DynamoDB Local |
-|---|---:|---:|---:|---|
-| Sign in and list the tables | 549 | — | 1 | ✓ the table is listed |
-| Open a table: its first 50 items on screen | 29 | 4.0 | 5 | ✓ 50 rows shown, each an item in the table with its city |
-| Load more: the next 50 items | 38 | — | 5 | ✓ 300 rows, all different, all items in the table |
-| Filter by the key (userId = u01000) | 28 | 3.0 | 5 | ✓ the one item, with its amount, read by its key |
-| Filter on a field (city = Goa): first page of matches | 33 | 4.0 | 1 | ✓ 400 found of 2000, the same 400 a direct scan finds |
-| …and Load more with the filter: the next 50 checked (40 pages, until every item was) | 37 | — | 40 | ✓ every match shown once, none missing |
-| Edit a cell and save | 24 | — | 5 | ✓ the 5 edited items hold the new value; the other items are untouched |
-| Delete an item | 34 | — | 3 | ✓ the 3 items are gone from the table, 1997 remain |
-| PartiQL: SELECT one item by its key | 39 | — | 5 | ✓ the one item comes back |
-| Open an item as JSON | 20 | — | 5 | ✓ the JSON matches the item, numbers as numbers |
+### Peak memory per job
 
-Measured on 15 Nov 2026, Apple M4 (16 GB), DynamoDB Local in Docker. "DynamoDB Local (ms)" is what the database itself reported; the rest is SpyDB and the grid. Signing in runs the AWS CLI once.
+Most memory the app's process used during the job. Lower is better. Before any work, that's about 20 MB for SpyDB's Go process and 254 MB for Beekeeper's database process.
+
+| Job | SpyDB | Beekeeper | Better |
+|---|---:|---:|---|
+| Connect + sidebar | 28 MB | 258 MB | SpyDB, 9.1× less |
+| Open a 1M-row table | 26 MB | 258 MB | SpyDB, 10× less |
+| Jump to page 5,000 | 26 MB | 257 MB | SpyDB, 9.8× less |
+| Save one cell | 26 MB | 257 MB | SpyDB, 9.9× less |
+| Query, 1,000 rows | 28 MB | 260 MB | SpyDB, 9.4× less |
+| Query, 10,000 rows | 35 MB | 299 MB | SpyDB, 8.5× less |
+| Query, 100,000 rows | 94 MB | 719 MB | SpyDB, 7.7× less |
+| Query, 1,000,000 rows | 95 MB | 2,210 MB | SpyDB, 23× less |
+
+### Data sent to the window per job
+
+How much data the app copied from its database part to its window. Lower is better: less to copy and draw.
+
+| Job | SpyDB | Beekeeper | Better |
+|---|---:|---:|---|
+| Connect + sidebar | 52 KB | 35 KB | Beekeeper, 1.5× less (SpyDB also sends every column, for autocomplete) |
+| Open a 1M-row table | 13 KB | 17 KB | SpyDB, 1.3× less |
+| Jump to page 5,000 | 14 KB | 16 KB | about even |
+| Save one cell | 53 B | 171 B | SpyDB, 3.2× less |
+| Query, 1,000 rows | 129 KB | 136 KB | about even |
+| Query, 10,000 rows | 129 KB | 1.3 MB | SpyDB, 11× less |
+| Query, 100,000 rows | 129 KB | 13 MB | SpyDB, 106× less |
+| Query, 1,000,000 rows | 129 KB | 135 MB | SpyDB, 1,068× less |
+
+### Round trips to Postgres per job
+
+How many times the app sent something to Postgres and waited for the answer. Lower is better, and it matters most on a remote database, where each round trip is a network delay (often 20–80 ms). Counted by a relay between each app and Postgres, in a separate pass.
+
+| Job | SpyDB | Beekeeper | Better |
+|---|---:|---:|---|
+| Connect + sidebar | 9 | 10 | SpyDB, 1 fewer |
+| Open a 1M-row table | 3 | 4 | SpyDB, 1 fewer |
+| Jump to page 5,000 | 3 | 1 | Beekeeper, 2 fewer |
+| Save one cell | 6 | 6 | even |
+| Query, 1,000 rows | 5 | 2 | Beekeeper, 3 fewer |
+| Query, 10,000 rows | 5 | 2 | Beekeeper, 3 fewer |
+| Query, 100,000 rows | 5 | 2 | Beekeeper, 3 fewer |
+| Query, 1,000,000 rows | 6 | 2 | Beekeeper, 4 fewer |
+
+### Why
+
+- **Big results:** SpyDB sends the window at most 1,000 rows and keeps at most 100,000. Beekeeper sends every row to its window, then keeps 50,000. That's the gap in time, memory and data at 100k and 1M rows.
+- **Small queries and saves:** after each query SpyDB makes three small lookups so results can be edited (5 round trips against 2). Its saves also run safety checks. That costs 1–2 ms locally, and more on a remote database, where every round trip is a network delay.
+- **Paging** in a table tab takes 3 round trips against Beekeeper's 1, because SpyDB re-reads the table's columns and key for each page.
+- **The app itself:** SpyDB uses the system web view. Beekeeper bundles its own Chromium and Node and runs 5 processes.
 
 ## Requirements
 
@@ -139,14 +217,15 @@ wails3 dev                                # run with hot reload
 cd frontend && npm test                   # window unit tests
 SPYDB_TEST_DATABASE=mydb go test ./...    # Go tests against a local Postgres (they create and drop their own schemas)
 SPYDB_DYNAMO_LOCAL=http://127.0.0.1:8000 go test ./dynamo/   # DynamoDB writes, against DynamoDB Local (docker run -p 8000:8000 amazon/dynamodb-local)
+SPYDB_CLICKHOUSE=http://127.0.0.1:8123 go test ./clickhouse/   # against a local ClickHouse (docker run -p 8123:8123 clickhouse/clickhouse-server); it makes and uses the database spydb_test
 SPYDB_MONGO_URL=mongodb://127.0.0.1:27017 go test ./mongodb/   # MongoDB, in databases named spydb_test_* it makes and drops (docker run -p 27017:27017 mongo:8.0)
-go build -tags server -o bin/spydb-server . && E2E_PG_USER=me E2E_PG_DB=mydb node e2e/run.mjs   # the app in headless Chrome
-E2E_DDB=http://127.0.0.1:8000 node e2e/bench.mjs   # the DynamoDB benchmark above, against DynamoDB Local
+go build -tags server -o bin/spydb-server . && E2E_PG_USER=me E2E_PG_DB=mydb node e2e/run.mjs   # the app in headless Chrome: postgres, dynamo, clickhouse (E2E_CH) and mongo (E2E_MONGO_URL)
+E2E_DDB=http://127.0.0.1:8000 node e2e/bench.mjs   # times the app against DynamoDB Local, checking every step
 wails3 build                              # binary in bin/
 wails3 task package                       # macOS app bundle in bin/spydb.app
 ```
 
-The end-to-end tests click through the real app in headless Chrome against test databases with made-up data; GitHub runs them on Ubuntu 22.04 and 24.04, Windows and macOS on every push.
+The end-to-end tests click through the real app in headless Chrome against test databases with made-up data; GitHub runs them on Ubuntu 22.04 and 24.04, Windows and macOS on every push, with Postgres, DynamoDB Local and MongoDB on each and ClickHouse on Ubuntu and macOS (it has no Windows build, and its Linux build doesn't run under the WSL the runners have; its code is plain HTTP, the same on every OS).
 ## Building for Ubuntu and Windows
 
 ```sh

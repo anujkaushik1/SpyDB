@@ -63,6 +63,36 @@ export interface AWSProfile {
 }
 
 /**
+ * AccessKeys is what signing in with keys takes.
+ */
+export interface AccessKeys {
+    /**
+     * what to save them as; "" for the access key ID
+     */
+    "name": string;
+
+    /**
+     * AKIA…
+     */
+    "accessKeyId": string;
+
+    /**
+     * never listed back out
+     */
+    "secretAccessKey": string;
+
+    /**
+     * e.g. "ap-south-1"
+     */
+    "region": string;
+
+    /**
+     * keep them on this computer
+     */
+    "save": boolean;
+}
+
+/**
  * Connection is the AWS profile and region whose DynamoDB tables SpyDB shows.
  */
 export interface Connection {
@@ -167,6 +197,12 @@ export interface IndexDetails {
      * it keeps every field of an item (projection ALL), not just some
      */
     "allFields": boolean;
+
+    /**
+     * AWS's count of the items in it (updated about every 6 hours)
+     */
+    "itemCount": number;
+    "sizeBytes": number;
 }
 
 /**
@@ -267,6 +303,21 @@ export interface PartiQLResult {
 }
 
 /**
+ * SavedKeys is a saved pair as listed: the secret stays in the file.
+ */
+export interface SavedKeys {
+    "id": string;
+    "name": string;
+
+    /**
+     * shortened: AKIA…WXYZ
+     */
+    "accessKeyId": string;
+    "region": string;
+    "lastUsed": string;
+}
+
+/**
  * Shown is a field as the table tab showed it when it loaded the item.
  */
 export interface Shown {
@@ -322,6 +373,36 @@ export interface TableDetails {
      * likewise
      */
     "sizeBytes": number;
+
+    /**
+     * ACTIVE, UPDATING, CREATING…
+     */
+    "status": string;
+
+    /**
+     * "on-demand" or "provisioned"
+     */
+    "billing": string;
+
+    /**
+     * RFC 3339; "" if AWS doesn't say
+     */
+    "createdAt": string;
+    "arn": string;
+}
+
+/**
+ * TableSummary is a table as the sidebar lists it: its name and about how
+ * many items it holds (AWS's count, updated about every 6 hours).
+ */
+export interface TableSummary {
+    "name": string;
+
+    /**
+     * nil when AWS wouldn't describe the table (a profile allowed to list but not describe)
+     */
+    "itemCount": number | null;
+    "sizeBytes": number | null;
 }
 
 /**

@@ -117,6 +117,23 @@ export const ArrowUpRightIcon = () => (
   </Icon>
 )
 
+// Columns to show (the table tab's Columns button).
+export const ColumnsIcon = () => (
+  <Icon>
+    <rect width="18" height="18" x="3" y="3" rx="2"/>
+    <path d="M9 3v18M15 3v18"/>
+  </Icon>
+)
+
+// Two tables side by side (Compare).
+export const CompareIcon = () => (
+  <Icon>
+    <rect width="8" height="16" x="2.5" y="4" rx="1.5"/>
+    <rect width="8" height="16" x="13.5" y="4" rx="1.5"/>
+    <path d="M2.5 9h8M13.5 9h8"/>
+  </Icon>
+)
+
 export const CodeIcon = () => (
   <Icon>
     <polyline points="16 18 22 12 16 6"/>
@@ -233,6 +250,19 @@ export const PencilIcon = () => (
   </Icon>
 )
 
+export const PinIcon = () => (
+  <Icon>
+    <path d="M12 17v5"/>
+    <path d="M9 3h6l-1 7 3 3H7l3-3-1-7Z"/>
+  </Icon>
+)
+
+export const PaletteIcon = () => (
+  <Icon>
+    <path d="M12 21a9 9 0 1 1 9-9c0 1.9-1.4 3-3 3h-2a2 2 0 0 0-1.5 3.3c.6.7.3 1.7-.6 1.7H12z"/>
+    <circle cx="7.5" cy="11" r="1"/><circle cx="11" cy="7" r="1"/><circle cx="16" cy="8.5" r="1"/>
+  </Icon>
+)
 export const SunIcon = () => (
   <Icon>
     <circle cx="12" cy="12" r="4"/>
@@ -248,7 +278,8 @@ export const MoonIcon = () => (
 
 // ----- The databases' marks (filled, on a 24px grid) ---------------------------
 // PostgreSQL's elephant and MongoDB's leaf are the marks from simple-icons
-// (CC0); DynamoDB's is SpyDB's own drawing of AWS's stacked-disc mark.
+// (CC0); DynamoDB's is SpyDB's own drawing of AWS's stacked-disc mark;
+// ClickHouse's is its five bars (the simple-icons geometry), the last one short.
 function Mark({ children, ...props }: SVGProps<SVGSVGElement> & { children: ReactNode }) {
   return (
     <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" {...props}>
@@ -273,5 +304,16 @@ export const DynamoLogo = () => (
   <Mark>
     <path d="M12 2C7.03 2 3.5 3.57 3.5 5.5v13C3.5 20.43 7.03 22 12 22s8.5-1.57 8.5-3.5v-13C20.5 3.57 16.97 2 12 2Zm0 2c4.14 0 6.5 1.2 6.5 1.5S16.14 7 12 7 5.5 5.8 5.5 5.5 7.86 4 12 4Zm6.5 14.5c0 .3-2.36 1.5-6.5 1.5s-6.5-1.2-6.5-1.5v-2.2c1.6.9 3.9 1.45 6.5 1.45s4.9-.55 6.5-1.45v2.2Zm0-4.5c0 .3-2.36 1.5-6.5 1.5S5.5 14.3 5.5 14v-2.2c1.6.9 3.9 1.45 6.5 1.45s4.9-.55 6.5-1.45V14Zm0-4.5c0 .3-2.36 1.5-6.5 1.5S5.5 9.8 5.5 9.5V7.3c1.6.9 3.9 1.45 6.5 1.45s4.9-.55 6.5-1.45v2.2Z"/>
     <path d="M13.6 9.2 10 14.4h2.3l-.9 3.8 3.9-5.6h-2.3l.6-3.4Z" fill="var(--bg, #0e0e10)"/>
+  </Mark>
+)
+
+// Four full-height bars and a short one at the right, centred.
+export const ClickHouseLogo = () => (
+  <Mark>
+    <rect x="0" y="1.335" width="2.667" height="21.33"/>
+    <rect x="5.333" y="1.335" width="2.667" height="21.33"/>
+    <rect x="10.667" y="1.335" width="2.667" height="21.33"/>
+    <rect x="16" y="1.335" width="2.667" height="21.33"/>
+    <rect x="21.333" y="10" width="2.667" height="4"/>
   </Mark>
 )

@@ -1,44 +1,54 @@
 import { useState, type ReactNode } from 'react'
-import type { AWSProfile } from '../bindings/github.com/anujkaushik1/SpyDB/dynamo'
+import type { ConnectionLists as ClickHouseLists, SavedConnection as ClickHouseConnection } from '../bindings/github.com/anujkaushik1/SpyDB/clickhouse'
+import type { AWSProfile, SavedKeys } from '../bindings/github.com/anujkaushik1/SpyDB/dynamo'
 import type { ConnectionLists as MongoLists, SavedConnection as MongoSaved } from '../bindings/github.com/anujkaushik1/SpyDB/mongodb'
 import type { ConnectionLists, SavedConnection } from '../bindings/github.com/anujkaushik1/SpyDB/postgres'
-import { DynamoLogo, MongoLogo, PlusIcon, PostgresLogo, SearchIcon, TrashIcon } from './icons'
+import { ClickHouseLogo, DynamoLogo, MongoLogo, PlusIcon, PostgresLogo, SearchIcon, TrashIcon } from './icons'
 import { mongoLabel } from './mongo/mongoConnection'
 import { SidebarResizer, useSidebarWidth } from './resize'
 import { timeAgo } from './timeAgo'
 
-export type Engine = 'postgres' | 'dynamo' | 'mongo'
+export type Engine = 'postgres' | 'dynamo' | 'clickhouse' | 'mongo'
 
 // The engines, in the order the rail and this sidebar show them.
 export const ENGINES: { id: Engine; label: string; short: string; logo: () => ReactNode }[] = [
   { id: 'postgres', label: 'PostgreSQL', short: 'Pg', logo: PostgresLogo },
   { id: 'dynamo', label: 'DynamoDB', short: 'Dy', logo: DynamoLogo },
+  { id: 'clickhouse', label: 'ClickHouse', short: 'CH', logo: ClickHouseLogo },
   { id: 'mongo', label: 'MongoDB', short: 'Mg', logo: MongoLogo },
 ]
 
-const target = (c: SavedConnection) => `${c.config.host}:${c.config.port}/${c.config.database || c.config.user}`
+// "host:port/database", for a saved connection of either SQL engine.
+const target = (c: { config: { host: string; port: number; database: string; user: string } }) =>
+  `${c.config.host}:${c.config.port}/${c.config.database || c.config.user}`
 
 type Props = {
   engine: Engine // the one whose form is shown; New connection is for it
   // PostgreSQL's saved connections (connections.json), and the one open in the form.
   postgres: { lists: ConnectionLists | null; error: string | null; selectedId: string | null }
   // DynamoDB signs in with an AWS profile from ~/.aws: those are its "saved connections".
-  dynamo: { profiles: AWSProfile[] | null; error: string | null; selected: string }
+  dynamo: { profiles: AWSProfile[] | null; keys: SavedKeys[]; error: string | null; selected: string; selectedKeys: string | null }
+  // ClickHouse's saved connections (its own file), and the one open in its form.
+  clickhouse: { lists: ClickHouseLists | null; error: string | null; selectedId: string | null }
   // MongoDB's (mongo-connections.json).
   mongo: { lists: MongoLists | null; error: string | null; selectedId: string | null }
   onNew: () => void
   // A click fills that engine's form (showing it); a double-click or Enter connects.
   onPickPostgres: (connection: SavedConnection, connect: boolean) => void
   onPickDynamo: (profile: string, connect: boolean) => void
+  onPickDynamoKeys: (id: string, connect: boolean) => void // saved access keys
+  onPickClickHouse: (connection: ClickHouseConnection, connect: boolean) => void
   onPickMongo: (connection: MongoSaved, connect: boolean) => void
+  onDeleteDynamoKeys: (id: string) => void
   onDeletePostgres: (id: string) => void
+  onDeleteClickHouse: (id: string) => void
   onDeleteMongo: (id: string) => void
 }
 
 // The connect screen's sidebar: every saved connection, under its database's
-// heading (PostgreSQL, DynamoDB, MongoDB). Click one to see it in its form,
+// heading (PostgreSQL, DynamoDB, ClickHouse, MongoDB). Click one to see it in its form,
 // double-click to connect. New connection makes one for the database shown.
-export default function ConnectionsSidebar({ engine, postgres, dynamo, mongo, onNew, onPickPostgres, onPickDynamo, onPickMongo, onDeletePostgres, onDeleteMongo }: Props) {
+export default function ConnectionsSidebar({ engine, postgres, dynamo, clickhouse, mongo, onNew, onPickPostgres, onPickDynamo, onPickDynamoKeys, onPickClickHouse, onPickMongo, onDeleteDynamoKeys, onDeletePostgres, onDeleteClickHouse, onDeleteMongo }: Props) {
   const [filter, setFilter] = useState('')
   const [deleting, setDeleting] = useState<string | null>(null) // asking "delete?" for this id
   const [width, setWidth] = useSidebarWidth()
@@ -47,11 +57,13 @@ export default function ConnectionsSidebar({ engine, postgres, dynamo, mongo, on
 
   const pg = (postgres.lists?.saved ?? []).filter((c) => matches(`${c.name} ${c.config.host} ${c.config.database} ${c.config.user}`))
   const profiles = (dynamo.profiles ?? []).filter((p) => matches(`${p.name} ${p.region} ${p.kind}`))
+  const keys = dynamo.keys.filter((k) => matches(`${k.name} ${k.accessKeyId} ${k.region}`))
+  const ch = (clickhouse.lists?.saved ?? []).filter((c) => matches(`${c.name} ${c.config.host} ${c.config.database} ${c.config.user}`))
   const mg = (mongo.lists?.saved ?? []).filter((c) => matches(`${c.name} ${mongoLabel(c.config)}`))
-  const loaded = { postgres: postgres.lists !== null, dynamo: dynamo.profiles !== null, mongo: mongo.lists !== null }
-  const counts = { postgres: postgres.lists?.saved?.length ?? 0, dynamo: dynamo.profiles?.length ?? 0, mongo: mongo.lists?.saved?.length ?? 0 }
-  const shown = { postgres: pg.length, dynamo: profiles.length, mongo: mg.length }
-  const errors = { postgres: postgres.error, dynamo: dynamo.error, mongo: mongo.error }
+  const loaded = { postgres: postgres.lists !== null, dynamo: dynamo.profiles !== null, clickhouse: clickhouse.lists !== null, mongo: mongo.lists !== null }
+  const counts = { postgres: postgres.lists?.saved?.length ?? 0, dynamo: (dynamo.profiles?.length ?? 0) + dynamo.keys.length, clickhouse: clickhouse.lists?.saved?.length ?? 0, mongo: mongo.lists?.saved?.length ?? 0 }
+  const shown = { postgres: pg.length, dynamo: profiles.length + keys.length, clickhouse: ch.length, mongo: mg.length }
+  const errors = { postgres: postgres.error, dynamo: dynamo.error, clickhouse: clickhouse.error, mongo: mongo.error }
   const current = ENGINES.find((e) => e.id === engine)!
 
   const item = (key: string, active: boolean, engineId: Engine, name: ReactNode, sub: string, title: string, pick: (connect: boolean) => void, onDelete?: () => void) => (
@@ -118,11 +130,20 @@ export default function ConnectionsSidebar({ engine, postgres, dynamo, mongo, on
           item(`pg:${c.id}`, c.id === postgres.selectedId && engine === 'postgres', 'postgres', c.name, target(c),
             `${target(c)} · ${c.config.user} · last used ${timeAgo(c.lastUsed)}`, (connect) => onPickPostgres(c, connect), () => onDeletePostgres(c.id))),
           'None yet. Fill in the PostgreSQL form and click Save to keep a connection here.')}
-        {section(ENGINES[1], profiles.map((p) =>
-          item(`aws:${p.name}`, p.name === dynamo.selected && engine === 'dynamo', 'dynamo', p.name,
-            `${p.region || 'no region set'} · ${PROFILE_KINDS[p.kind] ?? p.kind}`, `AWS profile ${p.name}`, (connect) => onPickDynamo(p.name, connect))),
-          'No AWS profiles yet: sign in with your browser from the DynamoDB screen, or run aws configure.')}
-        {section(ENGINES[2], mg.map((c) =>
+        {section(ENGINES[1], [
+          ...keys.map((k) =>
+            item(`keys:${k.id}`, k.id === dynamo.selectedKeys && engine === 'dynamo', 'dynamo', k.name,
+              `${k.region} · saved keys ${k.accessKeyId}`, `Access keys ${k.accessKeyId} · last used ${timeAgo(Date.parse(k.lastUsed))}`,
+              (connect) => onPickDynamoKeys(k.id, connect), () => onDeleteDynamoKeys(k.id))),
+          ...profiles.map((p) =>
+            item(`aws:${p.name}`, p.name === dynamo.selected && engine === 'dynamo' && !dynamo.selectedKeys, 'dynamo', p.name,
+              `${p.region || 'no region set'} · ${PROFILE_KINDS[p.kind] ?? p.kind}`, `AWS profile ${p.name}`, (connect) => onPickDynamo(p.name, connect))),
+        ], 'None yet: type access keys on the DynamoDB screen and save them, sign in with your browser, or run aws configure.')}
+        {section(ENGINES[2], ch.map((c) =>
+          item(`ch:${c.id}`, c.id === clickhouse.selectedId && engine === 'clickhouse', 'clickhouse', c.name, target(c),
+            `${target(c)} · ${c.config.user || 'default'} · last used ${timeAgo(c.lastUsed)}`, (connect) => onPickClickHouse(c, connect), () => onDeleteClickHouse(c.id))),
+          'None yet. Fill in the ClickHouse form and click Save to keep a connection here.')}
+        {section(ENGINES[3], mg.map((c) =>
           item(`mg:${c.id}`, c.id === mongo.selectedId && engine === 'mongo', 'mongo', c.name, mongoLabel(c.config),
             `${mongoLabel(c.config)} · last used ${timeAgo(c.lastUsed)}`, (connect) => onPickMongo(c, connect), () => onDeleteMongo(c.id))),
           'None yet. Fill in the MongoDB form and click Save to keep a connection here.')}

@@ -84,6 +84,122 @@ export default function JsonEditorModal({ title, tag, note, value, readOnly, rea
     if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait))
     return editor.current?.get() as { json: unknown } | { text: string } | undefined
   }
+  // Live search: the editor's ⌘F panel only highlights until you press Next.
+  // As you type, this selects the first match (CodeMirror scrolls to it) and
+  // shows "1 of 3"; Next, Previous and Enter keep the count. The bundled
+  // editor doesn't hand out its CodeMirror view, but CodeMirror leaves it on
+  // the content element (cmView.view), which is enough to move the cursor.
+  useEffect(() => {
+    const root = host.current
+    if (!root) return
+    type View = {
+      state: { doc: { toString(): string }; selection: { main: { from: number; to: number } } }
+      dispatch: (spec: object) => void
+      lineBlockAt: (pos: number) => { top: number; height: number }
+      scrollDOM: HTMLElement
+    }
+    // CodeMirror 6.38+ keeps it as cmTile.view; older builds as cmView.view.
+    const view = (): View | null => {
+      const content = root.querySelector('.cm-content') as unknown as { cmTile?: { view?: View }; cmView?: { view?: View } } | null
+      return content?.cmTile?.view ?? content?.cmView?.view ?? null
+    }
+    const matches = (): { from: number; to: number }[] => {
+      const panel = root.querySelector('.cm-search')
+      const query = panel?.querySelector<HTMLInputElement>('input[name="search"]')?.value ?? ''
+      const v = view()
+      if (!panel || !query || !v) return []
+      const text = v.state.doc.toString()
+      const flag = (name: string) => panel.querySelector<HTMLInputElement>(`input[name="${name}"]`)?.checked ?? false
+      let re: RegExp
+      try {
+        const source = flag('re') ? query : query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+        re = new RegExp(flag('word') ? `\\b(?:${source})\\b` : source, flag('case') ? 'g' : 'gi')
+      } catch {
+        return []
+      }
+      const at: { from: number; to: number }[] = []
+      for (const m of text.matchAll(re)) {
+        if (m[0] === '') break
+        at.push({ from: m.index ?? 0, to: (m.index ?? 0) + m[0].length })
+        if (at.length > 5000) break
+      }
+      return at
+    }
+    const showCount = (at: { from: number }[]) => {
+      const panel = root.querySelector('.cm-search')
+      if (!panel) return
+      let badge = panel.querySelector<HTMLSpanElement>('.json-search-count')
+      if (!badge) {
+        badge = document.createElement('span')
+        badge.className = 'json-search-count'
+        panel.querySelector('input[name="search"]')?.insertAdjacentElement('afterend', badge)
+      }
+      const typed = panel.querySelector<HTMLInputElement>('input[name="search"]')?.value
+      const here = view()?.state.selection.main.from
+      const index = at.findIndex((m) => m.from === here)
+      badge.textContent = at.length === 0 ? (typed ? 'No matches' : '') : `${index < 0 ? '–' : index + 1} of ${at.length}`
+    }
+    const reveal = (m: { from: number; to: number }) => {
+      const v = view()
+      if (!v) return
+      v.dispatch({ selection: { anchor: m.from, head: m.to }, scrollIntoView: true })
+      const block = v.lineBlockAt(m.from)
+      const scroller = v.scrollDOM
+      scroller.scrollTop = Math.max(0, block.top - (scroller.clientHeight - block.height) / 2)
+    }
+    const onInput = (e: Event) => {
+      const target = e.target as HTMLInputElement
+      if (!target.closest?.('.cm-search') || (target.name !== 'search' && target.type !== 'checkbox')) return
+      const at = matches()
+      // The first match from the start: selected (Next goes on from it) and scrolled
+      // into the middle of the editor. The line's place comes from the editor's own
+      // measurements (lineBlockAt), which it keeps for lines it hasn't drawn too.
+      if (at.length > 0) reveal(at[0])
+      showCount(at)
+    }
+    // Next, Previous, Enter and Shift+Enter move between the counted matches
+    // (the panel's own Enter does nothing in this build, and its moves leave
+    // the match at the edge): the match after or before the cursor, round the
+    // ends. All, Replace and Replace All stay the panel's.
+    const move = (step: 1 | -1) => {
+      const at = matches()
+      const v = view()
+      if (at.length === 0 || !v) { showCount(at); return }
+      const here = v.state.selection.main.from
+      let index = at.findIndex((m) => m.from === here)
+      if (index < 0) {
+        index = step > 0 ? at.findIndex((m) => m.from > here) : -1
+        if (step < 0) for (let k = at.length - 1; k >= 0; k--) if (at[k].from < here) { index = k; break }
+      }
+      else index += step
+      if (index < 0 || index >= at.length) index = step > 0 ? 0 : at.length - 1
+      reveal(at[index])
+      showCount(at)
+    }
+    const onKey = (e: globalThis.KeyboardEvent) => {
+      const target = e.target as HTMLInputElement
+      if (target.name !== 'search' || !target.closest?.('.cm-search') || e.key !== 'Enter') return
+      e.preventDefault()
+      e.stopPropagation()
+      move(e.shiftKey ? -1 : 1)
+    }
+    const onClick = (e: Event) => {
+      const button = (e.target as HTMLElement).closest?.('.cm-search button') as HTMLButtonElement | null
+      if (!button || (button.name !== 'next' && button.name !== 'prev')) return
+      e.preventDefault()
+      e.stopPropagation()
+      move(button.name === 'next' ? 1 : -1)
+    }
+    root.addEventListener('input', onInput)
+    root.addEventListener('click', onClick, true) // before the panel's own handlers
+    root.addEventListener('keydown', onKey, true)
+    return () => {
+      root.removeEventListener('input', onInput)
+      root.removeEventListener('click', onClick, true)
+      root.removeEventListener('keydown', onKey, true)
+    }
+  }, [])
+
   const noteEdit = (e: { target: EventTarget }) => {
     const target = e.target as HTMLElement
     if (host.current?.contains(target) && !target.closest('.cm-search')) lastEdit.current = Date.now()

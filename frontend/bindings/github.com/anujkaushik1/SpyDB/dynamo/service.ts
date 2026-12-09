@@ -79,6 +79,13 @@ export function DeleteItems(table: string, deletes: $models.ItemDelete[] | null)
 }
 
 /**
+ * DeleteSavedKeys forgets a saved pair.
+ */
+export function DeleteSavedKeys(id: string): $CancellablePromise<void> {
+    return $Call.ByID(3119533900, id);
+}
+
+/**
  * DescribeTable says what a table's key and indexes are and about how many
  * items it has. FindItems keeps using this answer (see tableDetails).
  */
@@ -88,6 +95,7 @@ export function DescribeTable(table: string): $CancellablePromise<$models.TableD
 
 /**
  * Disconnect stops showing DynamoDB; you're back on the sign-in screen.
+ * Keys signed in with are forgotten (saved ones stay in their file).
  */
 export function Disconnect(): $CancellablePromise<void> {
     return $Call.ByID(1556250112);
@@ -103,6 +111,24 @@ export function Disconnect(): $CancellablePromise<void> {
  */
 export function FindItems(table: string, filters: $models.Filter[] | null, next: string): $CancellablePromise<$models.ItemsPage> {
     return $Call.ByID(861075, table, filters, next);
+}
+
+/**
+ * KeySignIn checks an access key and secret key against AWS by listing the
+ * region's DynamoDB tables with them (what SpyDB needs them for), asks AWS
+ * who they belong to, keeps them for Connect, and saves them if asked.
+ */
+export function KeySignIn(k: $models.AccessKeys): $CancellablePromise<$models.AWSIdentity> {
+    return $Call.ByID(574403003, k);
+}
+
+/**
+ * ListTableSummaries is ListTables with each table's item count: one
+ * DescribeTable per table, eight at a time (DescribeTable is free and
+ * reads no items). A table that can't be described is listed without a count.
+ */
+export function ListTableSummaries(): $CancellablePromise<$models.TableSummary[] | null> {
+    return $Call.ByID(3590393546);
 }
 
 /**
@@ -146,4 +172,18 @@ export function RunPartiQL(statement: string, next: string): $CancellablePromise
  */
 export function SaveItems(table: string, edits: $models.ItemEdit[] | null): $CancellablePromise<({ [_ in string]?: $models.Value } | null)[] | null> {
     return $Call.ByID(2272635901, table, edits);
+}
+
+/**
+ * SavedAccessKeys lists the keys saved on this computer, most recently used first.
+ */
+export function SavedAccessKeys(): $CancellablePromise<$models.SavedKeys[] | null> {
+    return $Call.ByID(3302241691);
+}
+
+/**
+ * SavedKeySignIn signs in with keys saved earlier (SavedKeys.ID).
+ */
+export function SavedKeySignIn(id: string): $CancellablePromise<$models.AWSIdentity> {
+    return $Call.ByID(2307058334, id);
 }

@@ -4,7 +4,7 @@ import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirro
 import { PostgreSQL, schemaCompletionSource } from '@codemirror/lang-sql'
 import { bracketMatching, HighlightStyle, indentOnInput, LanguageSupport, syntaxHighlighting } from '@codemirror/language'
 import { highlightSelectionMatches, search, searchKeymap } from '@codemirror/search'
-import { Compartment, EditorState, Prec } from '@codemirror/state'
+import { Annotation, Compartment, EditorState, Prec } from '@codemirror/state'
 import { drawSelection, EditorView, highlightActiveLine, highlightActiveLineGutter, keymap, lineNumbers, placeholder } from '@codemirror/view'
 import { tags as t } from '@lezer/highlight'
 import { completionContext, keywordLabels, statementColumns, statementTables, type CompletionSchema } from './sqlCompletion'
@@ -19,9 +19,16 @@ export type SqlCodeEditorHandle = {
 
 type Props = {
   initialValue: string
+  // The text, when the owner also writes it (the New table dialog puts the SQL
+  // it makes from the form here): a new value replaces the document, but not
+  // while the editor has focus, so nothing changes under the cursor; a value
+  // that came during focus goes in when the focus goes. That replacement
+  // does not call onChange: the owner knows the text already.
+  value?: string
+  wrap?: boolean // long lines wrap (a narrow pane), instead of a scroll to the side
   placeholderText: string
   schema?: CompletionSchema // tables and columns to autocomplete
-  completions?: (context: CompletionContext) => CompletionResult | null // instead of SQL's: MongoDB's query editor
+  completions?: (context: CompletionContext) => CompletionResult | null // instead of SQL's
   label?: string // what the editor is, for screen readers; "SQL query" if not given
   className?: string
   onChange: (value: string) => void
@@ -30,6 +37,16 @@ type Props = {
   onRunCurrent: () => void // Mod-Shift-Enter
   onSave?: () => void // Mod-s
   onEscape: () => boolean // Esc; true when it did something (cancelled a query)
+}
+
+// Marks a transaction that put the owner's `value` in, so it is not reported as a change.
+const fromOwner = Annotation.define<boolean>()
+
+// Puts the owner's `value` in the editor, when there is one and it is not the text already.
+function followOwner(editor: EditorView, value: string | undefined) {
+  const current = editor.state.doc.toString()
+  if (value === undefined || current === value) return
+  editor.dispatch({ changes: { from: 0, to: current.length, insert: value }, annotations: fromOwner.of(true) })
 }
 
 // Colours for SQL from the app's theme tokens (style.css), so they follow dark / light.
@@ -151,8 +168,12 @@ export default forwardRef<SqlCodeEditorHandle, Props>(function SqlCodeEditor(pro
           placeholder(props.placeholderText),
           keymap.of([...closeBracketsKeymap, ...defaultKeymap, ...searchKeymap, ...historyKeymap, ...completionKeymap, indentWithTab]),
           EditorView.contentAttributes.of({ 'aria-label': props.label ?? 'SQL query', spellcheck: 'false', autocorrect: 'off', autocapitalize: 'off' }),
+          props.wrap ? EditorView.lineWrapping : [],
+          // The owner's text can change while the user is in the editor (it waits then): it goes in on blur.
+          EditorView.domEventHandlers({ blur: (_event, editor) => { followOwner(editor, latest.current.value) } }),
           EditorView.updateListener.of((update) => {
-            if (update.docChanged) latest.current.onChange(update.state.doc.toString())
+            const typed = update.docChanged && !update.transactions.some((tr) => tr.annotation(fromOwner))
+            if (typed) latest.current.onChange(update.state.doc.toString())
             if (update.docChanged || update.selectionSet) latest.current.onSelectionChange(!update.state.selection.main.empty)
           }),
         ],
@@ -164,6 +185,12 @@ export default forwardRef<SqlCodeEditorHandle, Props>(function SqlCodeEditor(pro
       view.current = null
     }
   }, [])
+
+  // The owner's text changed: the document follows, unless the user is in the editor.
+  useEffect(() => {
+    const editor = view.current
+    if (editor && !editor.hasFocus) followOwner(editor, props.value)
+  }, [props.value])
 
   // Another connection, or a CREATE / ALTER / DROP: autocomplete follows.
   useEffect(() => {

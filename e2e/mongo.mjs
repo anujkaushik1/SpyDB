@@ -52,8 +52,9 @@ const sameExcept = (before, ids, what) => {
 await evaluate(helpers)
 
 // 1. The rail has MongoDB; the connections sidebar groups every database's saved connections.
-check('the rail: Pg, Dy, Mg', (await evaluate(`[...document.querySelectorAll('.rail-engine')].map((b) => b.innerText.trim()).join(',')`)) === 'Pg,Dy,Mg', null)
-check('the sidebar has a PostgreSQL, DynamoDB and MongoDB group', (await evaluate(`[...document.querySelectorAll('.conn-group')].map((e) => e.getAttribute('aria-label')).join(',')`)) === 'PostgreSQL connections,DynamoDB connections,MongoDB connections',
+check('the rail: Pg, Dy, CH, Mg', (await evaluate(`[...document.querySelectorAll('.rail-engine')].map((b) => b.innerText.trim()).join(',')`)) === 'Pg,Dy,CH,Mg',
+  await evaluate(`[...document.querySelectorAll('.rail-engine')].map((b) => b.innerText.trim())`))
+check('the sidebar has a PostgreSQL, DynamoDB, ClickHouse and MongoDB group', (await evaluate(`[...document.querySelectorAll('.conn-group')].map((e) => e.getAttribute('aria-label')).join(',')`)) === 'PostgreSQL connections,DynamoDB connections,ClickHouse connections,MongoDB connections',
   await evaluate(`[...document.querySelectorAll('.conn-group')].map((e) => e.getAttribute('aria-label'))`))
 // A DynamoDB profile clicked from Postgres's screen: the rail goes to Dy and its sign-in shows that profile.
 await click(`[...document.querySelectorAll('.conn-group')].find((g) => g.getAttribute('aria-label') === 'DynamoDB connections').querySelector('.conn-item')`)
@@ -62,11 +63,17 @@ check('clicking it shows DynamoDB’s sign-in with that profile', await waitFor(
 check('no Recent section', !(await evaluate(`document.querySelector('aside[aria-label="Connections"]').innerText.includes('RECENT')`)), null)
 await click(railButton('Mg'))
 check('Mg lit on the rail; MongoDB’s form; New MongoDB connection', await waitFor(`document.querySelector('.rail-engine.active')?.innerText.trim() === 'Mg' && __t.mongoForm() && document.querySelector('.new-connection-btn')?.title.includes('MongoDB')`), null)
+// The rail's Theme… list: SpyDB Light, then back to SpyDB Dark; MongoDB's mark takes the theme's MongoDB colour.
 await click(`document.querySelector('.rail-theme')`)
-check('a theme switch on the rail: light mode applies and is remembered', await waitFor(`document.documentElement.dataset.theme === 'light' && localStorage.getItem('spydb-theme') === 'light' && getComputedStyle(document.body).backgroundColor === 'rgb(246, 246, 248)'`), await evaluate(`[document.documentElement.dataset.theme, getComputedStyle(document.body).backgroundColor]`))
+await waitFor(`document.querySelector('.theme-picker')`)
+await type('spydb light'); await key('Enter')
+check('a theme from the rail: SpyDB Light applies and is remembered', await waitFor(`document.documentElement.dataset.theme === 'light' && localStorage.getItem('spydb-theme') === 'light' && getComputedStyle(document.body).backgroundColor === 'rgb(246, 246, 248)'`), await evaluate(`[document.documentElement.dataset.theme, getComputedStyle(document.body).backgroundColor]`))
+check('…and MongoDB’s mark has its light colour', (await evaluate(`getComputedStyle(document.documentElement).getPropertyValue('--mongo').trim()`)) === '#15803d', await evaluate(`getComputedStyle(document.documentElement).getPropertyValue('--mongo')`))
 await sleep(400)
 await shot(`${shots}/m0-light.png`)
 await click(`document.querySelector('.rail-theme')`)
+await waitFor(`document.querySelector('.theme-picker')`)
+await type('spydb dark'); await key('Enter')
 check('…and back to dark', await waitFor(`document.documentElement.dataset.theme === 'dark'`), null)
 await shot(`${shots}/m1-connect.png`)
 

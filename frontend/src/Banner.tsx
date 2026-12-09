@@ -29,3 +29,6 @@ export default function Banner({ tone, title, message, detail }: Notice) {
     </div>
   )
 }
+
+// A binding call ended by cancel() (its Cancel button, or the tab closing) rejects with this.
+export const isCancelled = (err: unknown) => (err as { name?: string } | null)?.name === 'CancelError'

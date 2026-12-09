@@ -1,9 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Service as Dynamo, type Filter, type FindPlan, type TableDetails } from '../../bindings/github.com/anujkaushik1/SpyDB/dynamo'
-import Banner, { errorMessage } from '../Banner'
+import Banner, { errorMessage, isCancelled } from '../Banner'
+import ConfirmDialog from '../ConfirmDialog'
 import DataGrid, { type Sort } from '../DataGrid'
 import FieldPicker, { type FieldOption } from '../FieldPicker'
 import { CodeIcon, KeyIcon, PlusIcon, RefreshIcon, SearchIcon, Spinner, XIcon } from '../icons'
+import { shortcut } from '../platform'
 import { addSeen, fieldOptions, fieldType, formatSize, itemColumns, itemRows, sortItems, type Item, type NewField, type SeenFields } from './itemGrid'
 import { itemKey } from './itemStore'
 import PartiqlEditor from './PartiqlEditor'
@@ -73,11 +75,18 @@ export default function DynamoTableTab({ table, refreshSignal, onDirtyChange }: 
 
   // from '' loads the first page again, replacing the items; otherwise the
   // page after, added below them.
-  const load = async (from: string, filters: Filter[]) => {
+  // Reads one page and returns where the next starts ('' at the end; null after an error).
+  const running = useRef<{ cancel: () => void } | null>(null) // the read in flight, for Cancel
+  const [cancelled, setCancelled] = useState(false)
+  const load = async (from: string, filters: Filter[]): Promise<string | null> => {
     setLoading(true)
+    setCancelled(false)
     try {
-      const page = await Dynamo.FindItems(table, filters, from)
+      const call = Dynamo.FindItems(table, filters, from)
+      running.current = call
+      const page = await call
       const got = (page.items ?? []).filter((item): item is Item => item !== null)
+      if (from === '') grid.current?.scrollTo({ top: 0 }) // the first page again: from its top, not wherever the old rows were scrolled to
       setItems((current) => (from === '' ? got : [...current, ...got]))
       setChecked((n) => (from === '' ? page.checked : n + page.checked))
       setReadBy(page.plan)
@@ -85,11 +94,33 @@ export default function DynamoTableTab({ table, refreshSignal, onDirtyChange }: 
       setDurationMs(page.durationMs)
       setLoaded(true)
       setError(null)
+      return page.next
     } catch (err) {
-      setError(errorMessage(err)) // the items loaded so far stay
+      if (isCancelled(err)) setCancelled(true) // the items loaded so far stay
+      else setError(errorMessage(err))
+      return null
     } finally {
       setLoading(false)
     }
+  }
+
+  // Load all: page after page until the end, the counts updating as it goes;
+  // Stop ends it after the page in flight. Walking a big table without a
+  // key reads (and pays for) every item, so that asks first.
+  const [loadingAll, setLoadingAll] = useState(false)
+  const stopAll = useRef(false)
+  const [confirmAll, setConfirmAll] = useState(false)
+  const loadAll = async () => {
+    setLoadingAll(true)
+    stopAll.current = false
+    let from: string | null = next
+    while (from && !stopAll.current) from = await load(from, applied)
+    setLoadingAll(false)
+  }
+  const askLoadAll = () => {
+    const walksTable = !readBy?.query && (details?.itemCount ?? 0) > 100_000
+    if (walksTable) setConfirmAll(true)
+    else loadAll()
   }
 
   // Fields added but not typed into go; ones with unsaved values stay.
@@ -109,14 +140,17 @@ export default function DynamoTableTab({ table, refreshSignal, onDirtyChange }: 
   // Saved items can bring new fields too.
   useEffect(() => setSeen((s) => addSeen(s, items)), [items])
 
+  // The loaded items in the sorted order (each row still carries its own item's key).
+  const shownItems = useMemo(() => sortItems(items, sort), [items, sort])
+  // The store gets the items in the rows' order, not AWS's: the grid names a
+  // row by its index, and the JSON view and Copy as JSON must find that row's
+  // item, not whichever item was loaded that many places in.
   const { store, readOnly } = useItemStore({
-    table, details, items, setItems, extra,
+    table, details, items: shownItems, setItems, extra,
     onNewFields: (fields) => setExtra((current) => [...current, ...fields]),
     onStale: reload,
   })
   const columns = useMemo(() => itemColumns(details, items, extra), [details, items, extra])
-  // The loaded items in the sorted order (each row still carries its own item's key).
-  const shownItems = useMemo(() => sortItems(items, sort), [items, sort])
   const rows = useMemo(() => itemRows(columns, shownItems), [columns, shownItems])
   const keyNames = store?.keyNames ?? []
   const rowKeys = useMemo(() => shownItems.map((item) => itemKey({ keyNames, types: {} }, item)), [shownItems, keyNames.join('\n')])
@@ -211,9 +245,15 @@ export default function DynamoTableTab({ table, refreshSignal, onDirtyChange }: 
                       onClick={() => setDraft((d) => [...d, emptyFilter()])}>
                 <PlusIcon />
               </button>
-              <button type="button" className="btn btn-primary btn-sm" onClick={applyFilters} disabled={loading}>
-                <SearchIcon /> Apply
-              </button>
+              {loading ? (
+                <button type="button" className="btn btn-danger btn-sm" onClick={() => running.current?.cancel()} title="Stop reading the items">
+                  <Spinner /> Cancel
+                </button>
+              ) : (
+                <button type="button" className="btn btn-primary btn-sm" onClick={applyFilters}>
+                  <SearchIcon /> Apply
+                </button>
+              )}
               {filtered && <button type="button" className="btn btn-secondary btn-sm" onClick={clearFilters}>Clear</button>}
               {plan && (
                 <span className={plan.query ? 'dynamo-plan fast' : 'dynamo-plan'}
@@ -275,6 +315,8 @@ export default function DynamoTableTab({ table, refreshSignal, onDirtyChange }: 
           sort={sort}
           onSort={toggleSort}
           onDirtyChange={setItemsDirty}
+          onNearEnd={() => { if (next && !loading) load(next, applied) }}
+          leading={applied.map((f) => f.field)}
           wrapClass={loading && loaded ? 'grid-wrap loading' : 'grid-wrap'}
           wrapRef={grid}
         >
@@ -297,6 +339,8 @@ export default function DynamoTableTab({ table, refreshSignal, onDirtyChange }: 
               sort && `sorted by ${sort.column} ${sort.desc ? '↓' : '↑'} (the items loaded)`,
               durationMs != null && `${durationMs} ms`,
               details && (store ? 'double-click a cell to edit' : `read-only: ${readOnly}`),
+              items.length > 0 && `${shortcut('F')} finds`,
+              cancelled && 'read cancelled',
             ].filter(Boolean).join(' · ')}
           </span>
           <div className="grid-pager">
@@ -308,8 +352,28 @@ export default function DynamoTableTab({ table, refreshSignal, onDirtyChange }: 
                     title={filtered ? 'Check the next items (up to 50)' : 'Read the next page from AWS (up to 50 items)'}>
               Load more
             </button>
+            {loadingAll ? (
+              <button type="button" className="btn btn-secondary btn-sm" onClick={() => { stopAll.current = true }}
+                      title="Stop after the page being read">
+                <Spinner /> Stop
+              </button>
+            ) : (
+              <button type="button" className="btn btn-secondary btn-sm" onClick={askLoadAll} disabled={loading || !next}
+                      title={filtered ? 'Keep checking, page after page, until every item was (Stop any time)' : 'Read every page to the end (Stop any time)'}>
+                Load all
+              </button>
+            )}
           </div>
         </footer>
+        {confirmAll && details && (
+          <ConfirmDialog
+            title={`Read all of ${table}?`}
+            message={<>No key fits these filters, so AWS reads every item: about <strong>{details.itemCount.toLocaleString()} items</strong> ({formatSize(details.sizeBytes)}), 50 a page, and you pay for each read. You can stop at any time.</>}
+            confirmLabel="Read them all"
+            onConfirm={() => { setConfirmAll(false); loadAll() }}
+            onCancel={() => setConfirmAll(false)}
+          />
+        )}
       </div>
       {pq.results && <div className="results-pane" hidden={!sqlMode}>{pq.results}</div>}
     </div>

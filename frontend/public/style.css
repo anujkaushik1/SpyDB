@@ -31,7 +31,7 @@
     --grid-head: #141417;
     --grid-row: #0f0f11;
     --grid-row-alt: #121215;
-    --grid-row-hover: #161a24;
+    --grid-row-hover: #17171b;
     --grid-rownum: #0c0c0e;
     --grid-line: #1d1d22;
     --grid-col-line: rgba(255, 255, 255, 0.035);
@@ -52,6 +52,7 @@
     --shadow: rgba(0, 0, 0, 0.55);
     --pg: #8fb8e0;     /* each database's colour: its mark, its rail button */
     --dynamo: #f5b45c;
+    --clickhouse: #f2c94c;
     --mongo: #6fcf97;
     --code-keyword: #bb9af7;
     --code-string: #9ece6a;
@@ -110,7 +111,7 @@
     --grid-head: #f0f0f4;
     --grid-row: #ffffff;
     --grid-row-alt: #f8f8fa;
-    --grid-row-hover: #eef2fb;
+    --grid-row-hover: #f1f1f4;
     --grid-rownum: #f3f3f6;
     --grid-line: #e6e6ec;
     --grid-col-line: rgba(0, 0, 0, 0.05);
@@ -131,6 +132,7 @@
     --shadow: rgba(20, 20, 30, 0.18);
     --pg: #336791;
     --dynamo: #c2410c;
+    --clickhouse: #b58a00;
     --mongo: #15803d;
     --code-keyword: #7c3aed;
     --code-string: #15803d;
@@ -525,6 +527,9 @@ html:not([data-platform="mac"]) .titlebar { display: none; }
 }
 .col-host { grid-column: span 3; }
 .col-port { grid-column: span 1; }
+/* The ClickHouse form's Secure (HTTPS) box: a checkbox and its words on one line. */
+.secure-field { flex-direction: row; align-items: center; gap: 8px; font-size: 13px; color: var(--text); cursor: pointer; }
+.secure-field input { margin: 0; }
 .col-full { grid-column: 1 / -1; }
 
 .label {
@@ -800,6 +805,7 @@ kbd {
 }
 
 /* A strip between the editor and the grid: running, done, or results shown. */
+.tab.dragging { cursor: grabbing; background: var(--hover-weak); box-shadow: 0 3px 10px rgb(0 0 0 / 0.3); }
 .tab-notice {
     flex: 0 0 auto;
     display: flex;
@@ -1070,6 +1076,7 @@ kbd {
     gap: 2px;
     padding: 8px 12px 0;
     overflow-x: auto;
+    scroll-padding-inline: 12px; /* a tab scrolled into view keeps the bar's side padding */
     scrollbar-width: none;
     background: var(--sidebar);
     border-bottom: 1px solid var(--border);
@@ -1077,6 +1084,7 @@ kbd {
 .tab {
     position: relative;
     flex: 0 0 auto;
+    user-select: none;
     display: flex;
     align-items: center;
     gap: 8px;
@@ -1114,6 +1122,7 @@ kbd {
 .tab.kind-connections { --tab-accent: var(--kind-connections); }
 .tab.kind-table, .tab.kind-partitioned-table, .tab.kind-foreign-table { --tab-accent: var(--kind-table); }
 .tab.kind-view { --tab-accent: var(--kind-view); }
+.tab.kind-compare { --tab-accent: var(--kind-table); }
 .tab.kind-materialized-view { --tab-accent: var(--kind-matview); }
 .tab-icon { display: grid; place-items: center; color: var(--tab-accent); }
 .tab-icon svg { width: 14px; height: 14px; }
@@ -1138,6 +1147,81 @@ kbd {
 .tab:hover .tab-close, .tab.active .tab-close, .tab-close:focus-visible { opacity: 1; }
 .tab-close:hover { color: var(--text); background: var(--hover-strong); }
 .tab-close svg { width: 12px; height: 12px; }
+/* The + after the last tab: a new query tab, as ⌘T does. */
+.tab-add {
+    flex: 0 0 auto;
+    display: grid;
+    place-items: center;
+    width: 28px;
+    height: 30px;
+    margin: 0 0 4px 2px;
+    border: none;
+    border-radius: var(--radius);
+    background: transparent;
+    color: var(--text-muted);
+    cursor: pointer;
+}
+.tab-add:hover { color: var(--text); background: var(--hover); }
+.tab-add:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.tab-add svg { width: 14px; height: 14px; }
+
+/* ----- Columns: which of the table's columns the grid draws ------------------ */
+.columns-picker { position: relative; margin-left: auto; }
+.columns-btn { display: inline-flex; align-items: center; gap: 6px; }
+.columns-btn svg { width: 14px; height: 14px; }
+.columns-btn.on { color: var(--focus); border-color: var(--accent-bg-strong); background: var(--accent-bg); }
+.columns-menu {
+    position: absolute;
+    right: 0;
+    top: calc(100% + 6px);
+    z-index: 40;
+    width: 320px;
+    display: flex;
+    flex-direction: column;
+    background: var(--surface);
+    border: 1px solid var(--border-hover);
+    border-radius: var(--radius);
+    box-shadow: 0 12px 32px var(--shadow);
+    overflow: hidden;
+}
+.columns-menu-bar { display: flex; align-items: center; justify-content: space-between; padding: 6px 12px; font-size: 12px; color: var(--text-muted); border-bottom: 1px solid var(--border); }
+.columns-list { list-style: none; margin: 0; padding: 4px 0; max-height: min(50vh, 420px); overflow-y: auto; }
+.columns-item { display: flex; align-items: center; gap: 6px; padding: 0 10px 0 12px; }
+.columns-item:hover { background: var(--hover-weak); }
+.columns-item label { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; padding: 5px 0; font-size: 13px; cursor: pointer; }
+.columns-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
+.columns-type { margin-left: auto; font-family: var(--font-mono); font-size: 11px; color: var(--text-subtle); white-space: nowrap; }
+.columns-only { font-size: 12px; opacity: 0; }
+.columns-item:hover .columns-only, .columns-only:focus-visible { opacity: 1; }
+.columns-empty { padding: 10px 12px; font-size: 13px; color: var(--text-subtle); }
+
+/* ----- Compare: two tables side by side ----------------------------------- */
+.tab-panel-compare { display: flex; }
+.compare { flex: 1; min-width: 0; min-height: 0; display: flex; }
+.compare-pane { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+.compare-left { flex: 0 0 calc(var(--split, 50%) - 3px); }
+.compare-right { flex: 1 1 0; }
+.compare-head {
+    flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 12px;
+    background: var(--sidebar);
+    border-bottom: 1px solid var(--border);
+}
+.compare-side { font-size: 11px; font-weight: 600; letter-spacing: 0.05em; text-transform: uppercase; color: var(--text-subtle); }
+.compare-pane[data-active="true"] .compare-side { color: var(--focus); }
+.compare-picker { min-width: 0; max-width: 420px; flex: 1; }
+.compare-body { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.compare-divider {
+    flex: 0 0 6px;
+    cursor: col-resize;
+    background: var(--border);
+    border-inline: 2px solid var(--bg);
+    transition: background 0.12s;
+}
+.compare-divider:hover, .compare-divider:focus-visible { background: var(--focus); outline: none; }
 
 .tab-panel {
     flex: 1;
@@ -1260,7 +1344,7 @@ kbd {
     font-weight: 400;
     color: var(--text-subtle);
 }
-.grid-sort { align-self: center; display: grid; place-items: center; margin-left: auto; padding-left: 8px; opacity: 0; color: var(--text-subtle); }
+.grid-sort { align-self: center; display: grid; place-items: center; margin-left: auto; margin-right: 22px; padding-left: 8px; opacity: 0.45; color: var(--text-subtle); }
 .grid-sort.active { opacity: 1; color: var(--focus); }
 .grid-sort svg { width: 12px; height: 12px; }
 
@@ -1301,6 +1385,39 @@ kbd {
 .grid tbody tr:nth-child(even) td.grid-rownum { background: var(--grid-rownum); }
 .grid tbody tr:hover td.grid-rownum { color: var(--text-muted); }
 .grid th.grid-rownum { z-index: 3; background: var(--grid-head); }
+/* Pinned columns: stuck after the row numbers (left set in code) while the rest scroll. */
+.grid th.pinned { position: sticky; z-index: 3; }
+.grid td.pinned { position: sticky; z-index: 1; }
+/* New rows (Clone row), above the others until saved. */
+.grid tbody.grid-new-rows td { background: color-mix(in srgb, var(--ok) 10%, var(--grid-row)); }
+.grid tbody.grid-new-rows td.grid-rownum { color: var(--ok); font-weight: 600; text-align: center; }
+.grid tbody.grid-new-rows tr:last-child td { border-bottom: 2px solid color-mix(in srgb, var(--ok) 45%, transparent); }
+.grid td.cell-default { color: var(--text-subtle); font-style: italic; }
+.grid td.cell-generated { color: var(--text-subtle); }
+.grid .pinned-last { box-shadow: inset -1px 0 0 var(--border), 2px 0 6px -2px var(--shadow); }
+.grid-pin {
+    position: absolute;
+    top: 50%;
+    right: 10px;
+    transform: translateY(-50%);
+    display: grid;
+    place-items: center;
+    width: 20px;
+    height: 20px;
+    padding: 0;
+    color: var(--text-subtle);
+    background: var(--grid-head);
+    border: none;
+    border-radius: 5px;
+    cursor: pointer;
+    opacity: 0.45;
+}
+.grid-pin svg { width: 13px; height: 13px; }
+.grid th:hover .grid-pin, .grid-pin:focus-visible, .grid-pin.on { opacity: 1; }
+.grid th:hover .grid-sort, .grid-sort.active { opacity: 1; }
+.grid-pin:hover { color: var(--text); background: var(--hover-strong); }
+.grid-pin.on { color: var(--focus); }
+.grid-pin.on svg { fill: currentColor; }
 
 .grid td.cell-number { color: var(--v-number); text-align: right; font-variant-numeric: tabular-nums; }
 .grid td.cell-time { color: var(--v-time); }
@@ -1314,6 +1431,7 @@ kbd {
 /* Foreign key cells: room on the right for the button that opens the row the
    value points at, shown on hover and on the selected cell. */
 .grid td.cell-fk { position: relative; padding-right: 32px; }
+.grid td.cell-fk.pinned { position: sticky; } /* pinned wins: the link button sits inside the sticky cell */
 .grid td .cell-link {
     position: absolute;
     top: 50%;
@@ -1477,6 +1595,15 @@ kbd {
 .palette-name mark { color: var(--text); font-weight: 700; background: none; }
 .palette-kind { font-size: 11px; color: var(--text-subtle); }
 .palette-empty { padding: 14px 10px; font-size: 13px; color: var(--text-subtle); }
+/* Theme…: the same palette, each theme with a swatch of its colours. */
+.theme-picker .palette-list { max-height: min(60vh, 560px); }
+.palette-group { padding: 10px 10px 3px; font-size: 10.5px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--text-subtle); }
+.theme-picker .palette-item { display: flex; align-items: center; gap: 10px; }
+.theme-swatch { flex: 0 0 auto; display: inline-flex; gap: 2px; align-items: center; width: 46px; height: 18px; padding: 3px; box-sizing: border-box; border: 1px solid var(--border); border-radius: 4px; }
+.theme-swatch i { flex: 1; height: 8px; border-radius: 2px; }
+.theme-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.theme-current { font-size: 11px; color: var(--focus); }
+.theme-kind { font-size: 11px; color: var(--text-subtle); }
 .palette-footer {
     flex: 0 0 auto;
     display: flex;
@@ -1522,6 +1649,65 @@ kbd {
 .result-box:focus { outline: none; }
 
 .grid td.cell-selected { box-shadow: inset 0 0 0 2px var(--focus); }
+/* A range of cells dragged, Shift-clicked or Shift+arrowed from the selected one. */
+.grid tbody tr td.cell-found { box-shadow: inset 0 0 0 1px var(--warn); }
+/* Cells pick as cells (a drag is a range of them), never as text: the editor's text still selects. */
+.grid tbody td { user-select: none; -webkit-user-select: none; }
+.grid tbody td input, .grid tbody td textarea, .grid tbody td .cell-editor { user-select: text; -webkit-user-select: text; }
+.grid tbody tr td.cell-in-range { background: var(--accent-bg); box-shadow: inset 0 0 0 1px var(--accent-bg-strong); }
+
+/* ----- Find in the grid (⌘F / Ctrl+F): a strip across the top of the rows, above the header, so it covers nothing ----- */
+.grid-find {
+    position: sticky;
+    top: 0;
+    left: 0;
+    z-index: 6;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    box-sizing: border-box;
+    height: 36px;
+    padding: 0 10px 0 14px;
+    color: var(--text-subtle);
+    background: var(--surface);
+    border-bottom: 1px solid var(--border);
+}
+.grid-find > svg { flex: 0 0 auto; width: 13px; height: 13px; }
+.grid-find input {
+    flex: 0 1 300px;
+    min-width: 120px;
+    height: 26px;
+    padding: 0 8px;
+    font: inherit;
+    font-size: 12.5px;
+    color: var(--text);
+    background: var(--surface-sunken);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    outline: 0;
+}
+.grid-find input:focus { border-color: var(--focus); box-shadow: 0 0 0 3px var(--focus-ring); }
+.grid-find input::placeholder { color: var(--text-subtle); }
+.grid-find-count { min-width: 64px; margin: 0 2px; font-size: 11.5px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.grid-find-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 24px;
+    height: 24px;
+    padding: 0;
+    color: var(--text-subtle);
+    background: transparent;
+    border: 0;
+    border-radius: 6px;
+    cursor: pointer;
+}
+.grid-find-btn:hover:not(:disabled) { color: var(--text); background: var(--hover-weak); }
+.grid-find-btn:disabled { opacity: 0.4; cursor: default; }
+.grid-find-btn svg { width: 13px; height: 13px; }
+/* With the strip there, the header sticks below it instead of sliding under it. */
+.finding .grid thead th { top: 36px; }
+.range-dragging, .range-dragging * { user-select: none; cursor: cell; }
 /* An unsaved edit: a blue tint and a bar on the left edge. */
 .grid tbody tr td.cell-changed {
     color: var(--text);
@@ -1796,9 +1982,11 @@ kbd {
 .conn-icon svg { width: 15px; height: 15px; }
 .conn-icon-postgres, .conn-group-logo.conn-icon-postgres { color: var(--pg); }
 .conn-icon-dynamo, .conn-group-logo.conn-icon-dynamo { color: var(--dynamo); }
+.conn-icon-clickhouse, .conn-group-logo.conn-icon-clickhouse { color: var(--clickhouse); }
 .conn-icon-mongo, .conn-group-logo.conn-icon-mongo { color: var(--mongo); }
 .conn-icon.conn-icon-postgres { background: color-mix(in srgb, var(--pg) 12%, transparent); }
 .conn-icon.conn-icon-dynamo { background: color-mix(in srgb, var(--dynamo) 12%, transparent); }
+.conn-icon.conn-icon-clickhouse { background: color-mix(in srgb, var(--clickhouse) 12%, transparent); }
 .conn-icon.conn-icon-mongo { background: color-mix(in srgb, var(--mongo) 12%, transparent); }
 .conn-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .conn-name, .conn-sub { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
@@ -2194,6 +2382,7 @@ body.resizing * { cursor: col-resize !important; user-select: none !important; -
 .rail-engine:hover { color: var(--text); background: var(--hover); }
 .rail-engine-postgres.active { --engine: var(--pg); }
 .rail-engine-dynamo.active { --engine: var(--dynamo); }
+.rail-engine-clickhouse.active { --engine: var(--clickhouse); }
 .rail-engine-mongo.active { --engine: var(--mongo); }
 .rail-engine.active {
     color: var(--engine);
@@ -2632,7 +2821,6 @@ body.resizing-rows * { cursor: row-resize !important; user-select: none !importa
 }
 .update-progress { margin: 10px 0 0; display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text-muted); }
 .update-progress svg { flex: 0 0 auto; width: 13px; height: 13px; }
-
 /* ----- MongoDB ------------------------------------------------------------- */
 .db-badge-mongo { color: var(--mongo); background: color-mix(in srgb, var(--mongo) 10%, transparent); border-color: color-mix(in srgb, var(--mongo) 32%, transparent); }
 /* The TLS box under the fields. */
@@ -2683,3 +2871,106 @@ body.resizing-rows * { cursor: row-resize !important; user-select: none !importa
 .field-picker-item.chosen .field-picker-name { color: var(--text); }
 .field-picker-item .field-picker-note { margin-left: auto; padding-left: 12px; }
 .field-picker-empty { padding: 10px; font-size: 12.5px; color: var(--text-subtle); }
+
+/* ----- DynamoDB: sign in with access keys ------------------------------------- */
+.aws-keys { margin-top: 20px; }
+.aws-keys-title { margin: 0 0 10px; font-size: 13px; font-weight: 600; color: var(--text); }
+.aws-keys-form .form-row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.aws-keys-form .field { margin-bottom: 12px; }
+.aws-keys-row { display: flex; align-items: center; gap: 10px; }
+.aws-keys-row .btn { margin-left: auto; }
+.aws-keys-row .btn + .btn, .aws-keys-row .btn + .link-btn { margin-left: 0; }
+.aws-keys-row .hint { flex: 1; }
+.checkbox-label { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--text-muted); }
+.checkbox-label input { margin: 0; }
+
+/* ----- Table details (right-click a table in a sidebar) ------------------------ */
+.details-dialog {
+    width: min(860px, calc(100vw - 48px));
+    max-height: calc(100vh - 80px);
+    display: flex;
+    flex-direction: column;
+    background: var(--surface);
+    border: 1px solid var(--border-hover);
+    border-radius: var(--radius-lg);
+    box-shadow: 0 24px 80px var(--shadow);
+    outline: none;
+}
+.details-head { display: flex; align-items: flex-start; gap: 12px; padding: 16px 18px 12px; border-bottom: 1px solid var(--border); }
+.details-head > div { flex: 1; min-width: 0; }
+.details-title { margin: 0; font-size: 16px; font-weight: 600; color: var(--text); font-family: var(--font-mono); overflow: hidden; text-overflow: ellipsis; }
+.details-subtitle { margin: 2px 0 0; font-size: 12.5px; color: var(--text-subtle); }
+.details-body { overflow: auto; padding: 14px 18px 18px; }
+.details-facts { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 10px 20px; margin: 0 0 18px; }
+.details-fact dt { font-size: 11px; font-weight: 600; letter-spacing: 0.05em; text-transform: uppercase; color: var(--text-subtle); }
+.details-fact dd { margin: 3px 0 0; font-size: 13px; color: var(--text); overflow-wrap: anywhere; }
+.details-fact code, .details-table code { font-family: var(--font-mono); font-size: 12.5px; color: var(--v-number); }
+.details-wrap { overflow-wrap: anywhere; }
+.details-section { margin-top: 16px; }
+.details-section-title { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; font-size: 13px; font-weight: 600; color: var(--text); }
+.details-table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+.details-table th { padding: 6px 10px; text-align: left; font-size: 11px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--text-subtle); background: var(--grid-head); border-bottom: 1px solid var(--border); }
+.details-table td { padding: 6px 10px; color: var(--text-muted); border-bottom: 1px solid var(--grid-line); vertical-align: top; }
+.details-table tr:last-child td { border-bottom: none; }
+.details-note { margin: 0; font-size: 12.5px; color: var(--text-subtle); }
+.details-error { margin: 0 0 12px; font-size: 13px; color: var(--error); }
+/* A CREATE statement under the sections (ClickHouse's SHOW CREATE TABLE). */
+.details-create { margin: 16px 0 0; padding: 10px 12px; font-family: var(--font-mono); font-size: 12px; line-height: 1.45; color: var(--text-muted); background: var(--grid-head); border: 1px solid var(--border); border-radius: 6px; white-space: pre-wrap; overflow-wrap: anywhere; }
+
+/* The JSON editor's search: how many matches, and which one (live, as you type). */
+.json-modal .cm-search .json-search-count { margin: 0 8px 0 2px; font-size: 11.5px; line-height: 1; color: var(--text-subtle); white-space: nowrap; }
+
+/* ----- New table (CreateTableDialog): the form on the left, the SQL on the right, in step both ways ----- */
+.create-table { width: min(1500px, calc(100vw - 48px)); }
+.ct-body { flex: 1; min-height: min(560px, calc(100vh - 220px)); display: flex; }
+.ct-body .ct-form { flex: 1 1 60%; min-width: 0; }
+.ct-sql-pane {
+    flex: 0 0 40%;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    border-left: 1px solid var(--border);
+    background: var(--surface-sunken);
+}
+.ct-sql-head { display: flex; align-items: baseline; gap: 10px; padding: 10px 14px 4px; }
+.ct-sql-head .ct-heading { margin: 0; }
+.ct-sql-hint { font-size: 12px; color: var(--text-subtle); }
+.ct-sql { flex: 1; min-height: 0; }
+.ct-sql .cm-editor { height: 100%; }
+/* A narrow window: the SQL under the form, the body as one scroll. */
+@media (max-width: 1000px) {
+    .ct-body { flex-direction: column; overflow: auto; }
+    .ct-body .ct-form { flex: none; overflow: visible; }
+    .ct-sql-pane { flex: none; border-left: none; border-top: 1px solid var(--border); }
+    .ct-sql { flex: none; height: 280px; }
+}
+.ct-row { display: flex; gap: 14px; align-items: flex-end; }
+.ct-section { display: flex; flex-direction: column; gap: 8px; }
+.ct-heading { margin: 6px 0 0; font-size: 11.5px; font-weight: 600; letter-spacing: 0.05em; text-transform: uppercase; color: var(--text-subtle); }
+.ct-columns th { white-space: nowrap; }
+.ct-columns td { padding: 4px 6px; }
+.ct-input { width: 100%; min-width: 80px; height: 28px; padding: 0 8px; font-size: 12.5px; box-sizing: border-box; }
+.ct-input.mono { font-family: var(--font-mono); }
+.ct-select { height: 28px; font-size: 12.5px; }
+.ct-columns select[data-field="identity"] { min-width: 112px; } /* "by default" in full; the table scrolls sideways when narrow */
+.ct-center { text-align: center; }
+.ct-fk, .ct-unique, .ct-check { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--radius); }
+.ct-check .input { flex: 1; min-width: 240px; font-family: var(--font-mono); font-size: 12.5px; }
+.ct-label { font-size: 12px; color: var(--text-muted); white-space: nowrap; }
+.ct-chips { display: flex; flex-wrap: wrap; gap: 4px; }
+.ct-chip {
+    padding: 2px 9px;
+    font: inherit;
+    font-family: var(--font-mono);
+    font-size: 12px;
+    color: var(--text-muted);
+    background: transparent;
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    cursor: pointer;
+}
+.ct-chip:hover:not(:disabled) { color: var(--text); border-color: var(--border-hover); }
+.ct-chip.on { color: var(--text); background: var(--accent-bg); border-color: var(--accent-bg-strong); }
+.ct-chip:disabled { opacity: 0.5; cursor: default; }
+.ct-remove { margin-left: auto; }
+.ct-add { align-self: flex-start; }

@@ -1,16 +1,20 @@
-import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode, type RefObject } from 'react'
-import { DBService, type EditTarget, type ForeignKey, type RowEdit } from '../bindings/github.com/anujkaushik1/SpyDB/postgres'
+import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode, type RefObject, type ClipboardEvent } from 'react'
+import type { EditTarget, ForeignKey } from '../bindings/github.com/anujkaushik1/SpyDB/postgres'
 import Banner, { errorDetail, errorMessage } from './Banner'
-import { ArrowDownIcon, ArrowUpIcon, ArrowUpRightIcon, KeyIcon, LinkIcon, Spinner } from './icons'
+import { ArrowDownIcon, ArrowUpIcon, ArrowUpRightIcon, KeyIcon, LinkIcon, SearchIcon, Spinner, PinIcon, XIcon } from './icons'
 import { copyText } from './clipboard'
 import { formatRows, formatValue, rowsAsJson, type CopyFormat } from './copyFormats'
 import { dragX } from './resize'
 import DeleteRowsDialog from './DeleteRowsDialog'
 import RowMenu, { FORMAT_LABELS } from './RowMenu'
+import ContextMenu, { type MenuItem } from './ContextMenu'
+import { onlyColumn } from './columnsView'
+import { changesText, cloneValues, inserts as insertsOf, newCellText, withNewValue, type NewRow } from './newRows'
 import { rowJsonEdits } from './rowJsonEdits'
-import { cellClass, cellText } from './cellValues'
+import { cellClass, cellText, clipText } from './cellValues'
 import { arrayElement, arrayToJson, jsonToArray } from './pgArray'
 import { shortcut } from './platform'
+import { postgresWriter } from './sqlApi'
 import { useDismiss } from './useDismiss'
 
 // The JSON editor is 1.2 MB; load it the first time a json / jsonb / array cell is opened.
@@ -23,6 +27,7 @@ export type GridColumn = {
   category: string // number, bool, time, json, text or other (for colouring)
   primaryKey: boolean
   source: string // the table column an edit saves to; '' = read-only
+  generated?: boolean // Postgres alone sets it (GENERATED ALWAYS): a new row gives it no value
 }
 
 export type Sort = { column: string; desc: boolean } | null
@@ -30,10 +35,12 @@ export type Sort = { column: string; desc: boolean } | null
 type Cell = { row: number; col: number }
 
 const MIN_COLUMN = 56 // px
-const MAX_FIT = 2400 // double-click fits a column to its values, up to this (wider than the 400px cells start at in style.css)
+const DEFAULT_MAX = 400 // a column starts no wider than this, however long its values (they end in …; drag or double-click its edge for more)
+const MAX_FIT = 2400 // double-click fits a column to its values, up to this
+const FIT_ROWS = 200 // rows measured for a column's starting width
 
 // A cell: text (Postgres's text output, or a document's field as text), null
-// for NULL, or undefined for a field a document (a DynamoDB item, a MongoDB
+// for NULL, or undefined for a field a document (a DynamoDB item, a
 // document) doesn't have, shown as an empty cell.
 export type CellValue = string | null | undefined
 
@@ -51,8 +58,33 @@ type Edits = Record<string, GridEdit>
 // ctid changes on every save) and values as Postgres now shows them.
 type Saved = Record<string, { key: GridValues; values: GridValues }>
 
-// Where edits go when it isn't a Postgres table (target): a DynamoDB table,
-// a MongoDB collection. Rows are found by keyNames (each row's values in
+// A SQL table edits save to, as the engine's TableData or RunQuery named it
+// (Postgres's EditTarget, ClickHouse's): what the grid needs of it, the rest
+// goes back to the writer as it came. `kind` is Postgres's: 'ctid' when a
+// table without a primary key is matched by row address.
+export type GridTarget = { schema: string; table: string; kind?: string; key: string[] | null }
+
+// One saved row as the engine now holds it: its key after the save (a
+// Postgres ctid changes on every update) and the saved values as shown now.
+export type GridSavedRow = { key: GridValues | null; values: GridValues | null }
+
+// How edits to a SQL table (target) are saved and its rows deleted: the
+// engine's SaveRows and DeleteRows. checksEffects: before deleting, Go says
+// what else goes with the rows (foreign keys, triggers: Postgres), and the
+// delete is one transaction that Stop rolls back.
+export type GridWriter = {
+  save: (target: GridTarget, edits: GridEdit[]) => Promise<GridSavedRow[] | null> // all of them or none; throws to keep them unsaved
+  delete: (target: GridTarget, rows: { key: GridValues; old: GridValues }[]) => Promise<number> & { cancel: () => void }
+  checksEffects: boolean
+  // Edits and new rows (Clone row) in one transaction: everything or nothing
+  // (Postgres's SaveChanges). A writer without it can't add rows.
+  apply?: (target: GridTarget, edits: GridEdit[], inserts: { values: Record<string, string | null> }[]) =>
+    Promise<{ saved: GridSavedRow[] | null; added: GridSavedRow[] | null }>
+  deleteNote?: string // for the confirmation, when several rows aren't deleted as one (ClickHouse); the dialog's own words otherwise
+}
+
+// Where edits go when it isn't a SQL table (target): a DynamoDB table,
+// a document store. Rows are found by keyNames (each row's values in
 // rowKeys). Documents needn't share fields, so the JSON view and Copy as
 // JSON are the store's (each row's own fields, as their own types), and in
 // the JSON view fields can be added and removed.
@@ -73,8 +105,9 @@ type Props = {
   columns: GridColumn[]
   rows: CellValue[][]
   firstRowNumber: number
-  target: EditTarget | null // where edits save in Postgres; null = read-only, unless store is given
-  store?: GridStore // where they save otherwise (DynamoDB, MongoDB)
+  target: GridTarget | null // the SQL table edits save to; null = read-only, unless store is given
+  writer?: GridWriter // how they save there: the engine's calls (Postgres unless given)
+  store?: GridStore // where they save otherwise (DynamoDB)
   rowKeys: (string | null)[][] // per row, its key (target.key or store.keyNames); never shown
   readOnlyReason?: string // why it can't be edited, e.g. "a join"
   keepSavedValues?: boolean // query results: show saved values (the rows aren't reloaded)
@@ -88,6 +121,12 @@ type Props = {
   children?: ReactNode // shown under the table, e.g. "This table is empty."
   foreignKeys?: GridForeignKey[] // the table's foreign keys: their columns get a link mark
   onFollow?: (key: GridForeignKey, values: string[]) => void // open the row a value points at
+  onNearEnd?: () => void // scrolled near the last row, or ↓ on it: the tab loads the next rows (once per set of rows)
+  leading?: string[] // columns shown first (after pinned ones): the filtered columns
+  // Columns not drawn (the table tab's Columns choice). Their values stay in
+  // the rows, so a save or a delete checks the whole row as before.
+  hiddenColumns?: string[]
+  onHideColumns?: (hidden: string[]) => void // a header's right-click menu: Hide, Show only this, Show all
 }
 
 // A foreign key (DBService.ForeignKeys), its column lists never null.
@@ -100,25 +139,117 @@ type Link = { key: GridForeignKey; values: string[] }
 // (rowKeys: primary key, or ctid + row hash; the key columns may not be
 // shown) and cells can be edited: click to select, double-click / Enter /
 // type to edit. Changes wait in a bar at the bottom until Save, which sends
-// them as UPDATEs in one transaction (DBService.SaveRows). With `store`
-// instead, the same edits save to a DynamoDB table or MongoDB collection.
+// them as UPDATEs through the writer (Postgres: one transaction,
+// DBService.SaveRows). With `store` instead, the same edits save to a
+// DynamoDB table.
 export default function DataGrid(props: Props) {
-  const { columns, rows, rowKeys, firstRowNumber, target, store, keepSavedValues, onSaved, onDirtyChange, sort, onSort } = props
+  const { columns, rows, rowKeys, firstRowNumber, target, writer = postgresWriter, store, keepSavedValues, onSaved, onDirtyChange, sort, onSort } = props
   const [one, many] = store?.noun ?? ['row', 'rows']
   const count = (n: number) => (n === 1 ? `1 ${one}` : `${n.toLocaleString()} ${many}`)
   const [selected, setSelected] = useState<Cell | null>(null)
+  // A range of cells from the selected cell (its anchor) to `to`: dragged
+  // over, Shift-clicked or Shift+arrowed. ⌘C copies it, a paste fills it,
+  // Delete sets it to NULL.
+  const [rangeTo, setRangeTo] = useState<Cell | null>(null)
+  const dragFrom = useRef<Cell | null>(null) // the cell a mouse drag started on
+  // The range's corners (rows, and columns by their place as drawn), kept
+  // within the rows and columns there are now (a reload may have fewer).
+  const rangeBox = () => {
+    if (!selected || !rangeTo || rows.length === 0 || columns.length === 0) return null
+    const last = (n: number, max: number) => Math.max(0, Math.min(max - 1, n))
+    return {
+      r0: last(Math.min(selected.row, rangeTo.row), rows.length), r1: last(Math.max(selected.row, rangeTo.row), rows.length),
+      c0: last(Math.min(place(selected.col), place(rangeTo.col)), order.length), c1: last(Math.max(place(selected.col), place(rangeTo.col)), order.length),
+    }
+  }
+  const rangeCells = (): Cell[] => {
+    const box = rangeBox()
+    if (!box) return []
+    const cells: Cell[] = []
+    for (let r = box.r0; r <= box.r1; r++) for (let p = box.c0; p <= box.c1; p++) cells.push({ row: r, col: order[p] })
+    return cells
+  }
+  const inRange = (r: number, c: number) => { const b = rangeBox(); return !!b && r >= b.r0 && r <= b.r1 && place(c) >= b.c0 && place(c) <= b.c1 }
+  useEffect(() => {
+    const up = () => { dragFrom.current = null; wrap.current?.classList.remove('range-dragging') }
+    window.addEventListener('mouseup', up)
+    return () => window.removeEventListener('mouseup', up)
+  }, [])
+  useEffect(() => { if (!selected) setRangeTo(null) }, [selected])
+  // Every cell of the range in an editable column set to one value (NULL, or
+  // pasted text), as pending edits; how many that was.
+  const fillRange = (cells: Cell[], valueAt: (i: number, cell: Cell) => CellValue): number => {
+    let next = pending
+    let n = 0
+    cells.forEach((cell, i) => {
+      if (!isEditable(cell.col)) return
+      next = withCell(next, cell, valueAt(i, cell))
+      n++
+    })
+    if (n > 0) changePending(next)
+    return n
+  }
+  // The cells (those that can be edited) to NULL, as unsaved edits: the
+  // right-click menu's Set to NULL, Backspace on the selected cell or range.
+  const setNull = (cells: Cell[]) => {
+    const n = fillRange(cells, () => null)
+    setCopied({ text: n === 0 ? 'These columns can’t be edited' : `${n} cell${n === 1 ? '' : 's'} set to NULL (unsaved)`, error: n === 0 })
+    if (n > 0) setSavedMessage(null)
+  }
+  // Pasted text into the range (or down from the selected cell): one value
+  // fills every cell; lines and tabs go cell by cell, like a spreadsheet.
+  const onPaste = (e: ClipboardEvent<HTMLDivElement>) => {
+    if (editing || !selected || !canEdit) return
+    const target = e.target as HTMLElement
+    if (target !== wrap.current && target.closest('input, textarea, [contenteditable="true"], .cm-editor')) return // a paste into some editor
+    const text = e.clipboardData.getData('text/plain')
+    if (!text) return
+    e.preventDefault()
+    const lines = text.replace(/\r/g, '').split('\n')
+    if (lines.length > 1 && lines[lines.length - 1] === '') lines.pop()
+    const grid = lines.map((l) => l.split('\t'))
+    let cells = rangeCells()
+    if (cells.length === 0) { // no range: as many cells down and across (as drawn) as the text has
+      cells = []
+      for (let r = 0; r < grid.length && selected.row + r < rows.length; r++)
+        for (let c = 0; c < grid[r].length && place(selected.col) + c < order.length; c++) cells.push({ row: selected.row + r, col: order[place(selected.col) + c] })
+    }
+    const r0 = Math.min(...cells.map((c) => c.row)), c0 = Math.min(...cells.map((c) => place(c.col)))
+    const n = fillRange(cells, (_, cell) => {
+      if (grid.length === 1 && grid[0].length === 1) return grid[0][0] // one value: every cell gets it
+      const line = grid[(cell.row - r0) % grid.length]
+      return line[(place(cell.col) - c0) % line.length] ?? ''
+    })
+    setCopied({ text: n === 0 ? 'Nothing pasted: these columns can’t be edited' : `Pasted into ${n} cell${n === 1 ? '' : 's'} (unsaved)`, error: n === 0 })
+  }
   const [editing, setEditing] = useState<{ cell: Cell; initial: string; typed: boolean } | null>(null)
   const [pending, setPending] = useState<Edits>({})
   // The target the unsaved edits were made against, saved to whatever the
   // rows show by then: if a reload brings another (the table dropped and
   // created again, or another connection, maybe another server through the
   // same tunnel), Go refuses rather than applying them there.
-  const editedTarget = useRef<EditTarget | null>(null)
+  const editedTarget = useRef<GridTarget | null>(null)
   const changePending = (next: Edits) => {
-    if (Object.keys(next).length === 0) editedTarget.current = null
+    if (Object.keys(next).length === 0 && addedRef.current.length === 0) editedTarget.current = null
     else editedTarget.current ??= target
     setPending(next)
   }
+  // New rows (Clone row): kept here until saved with the edits, in one
+  // transaction (writer.apply). Shown above the rows; a column left out is
+  // DEFAULT (Postgres fills it).
+  const [added, setAdded] = useState<NewRow[]>([])
+  const addedRef = useRef<NewRow[]>([])
+  addedRef.current = added
+  const newSeq = useRef(0)
+  const setAddedRows = (next: NewRow[]) => {
+    addedRef.current = next
+    if (next.length === 0 && Object.keys(pending).length === 0) editedTarget.current = null
+    else editedTarget.current ??= target
+    setAdded(next)
+  }
+  const [newCell, setNewCell] = useState<{ id: number; col: number } | null>(null) // a new row's cell picked
+  const [newEditing, setNewEditing] = useState<{ id: number; col: number; initial: string } | null>(null)
+  const [newMenu, setNewMenu] = useState<{ x: number; y: number; id: number; col: number | null } | null>(null)
   const [saved, setSaved] = useState<Saved>({})
   const [saving, setSaving] = useState(false)
   const [saveError, setSaveError] = useState<{ message: string; detail?: string } | null>(null)
@@ -126,37 +257,119 @@ export default function DataGrid(props: Props) {
   const [rowSelection, setRowSelection] = useState<Set<number>>(new Set()) // row indexes on this page
   const anchor = useRef<number | null>(null) // where a Shift range starts
   const lead = useRef<number | null>(null) // its moving end, for Shift+↑/↓
-  const [menu, setMenu] = useState<{ x: number; y: number; cell: Cell | null } | null>(null)
+  const [menu, setMenu] = useState<{ x: number; y: number; row: number; cell: Cell | null } | null>(null)
   const [copied, setCopied] = useState<{ text: string; error?: boolean } | null>(null)
+  // The find bar (⌘F / Ctrl+F): the text typed, and which match is current.
+  const [find, setFind] = useState<{ query: string; at: number } | null>(null)
+  const findInput = useRef<HTMLInputElement>(null)
   const [jsonCell, setJsonCell] = useState<Cell | null>(null) // open in the JSON editor
   const [rowJson, setRowJson] = useState<number[] | null>(null) // rows shown with "View as JSON"
   const [linkMenu, setLinkMenu] = useState<{ x: number; y: number; links: Link[] } | null>(null) // a value that points at rows in several tables
   // Rows asked to be deleted, as they were when Delete was clicked: what Go
   // deletes, even if the rows on screen change meanwhile.
-  const [toDelete, setToDelete] = useState<{ target: EditTarget | null; rows: { key: GridValues; old: GridValues }[]; names: string[] } | null>(null)
+  const [toDelete, setToDelete] = useState<{ target: GridTarget | null; rows: { key: GridValues; old: GridValues }[]; names: string[] } | null>(null)
   const deleting = useRef<{ cancel: () => void } | null>(null) // the delete running, for Stop
   const stopped = useRef(false)
   const ownRef = useRef<HTMLDivElement>(null)
   const wrap = props.wrapRef ?? ownRef
   const table = useRef<HTMLTableElement>(null)
 
-  // Column widths in px ([row numbers, ...columns]) once one is resized; until
-  // then the browser sizes columns to their content. They belong to these
-  // column names, so another page keeps them and a different result starts fresh.
+  // Column widths in px ([row numbers, ...columns]). They start at the
+  // width of their content (autoWidths), so three short columns stay short
+  // instead of spreading across the pane, and belong to these column names:
+  // another page keeps them, a different result starts fresh. Once one is
+  // resized by hand (auto false) they are the user's.
   const columnKey = columns.map((c) => c.name).join('\n')
-  const [sizing, setSizing] = useState<{ key: string; widths: number[] } | null>(null)
+  const [sizing, setSizing] = useState<{ key: string; widths: number[]; auto: boolean } | null>(null)
   const [resizing, setResizing] = useState<number | null>(null) // column being dragged
   const widths = sizing?.key === columnKey ? sizing.widths : null
+  // Pinned columns (by name, in the order pinned) stay in view, first after
+  // the row numbers, while the rest scroll sideways. They belong to these
+  // column names too.
+  const [pins, setPins] = useState<{ key: string; names: string[] } | null>(null)
+  const pinnedNames = pins?.key === columnKey ? pins.names : []
+  // Hidden columns are left out of the order (all of them hidden: none is).
+  const hiddenNames = props.hiddenColumns ?? []
+  const hiddenSet = new Set(columns.every((c) => hiddenNames.includes(c.name)) ? [] : hiddenNames)
+  const isShown = (j: number) => !hiddenSet.has(columns[j].name)
+  const pinnedIdx = pinnedNames.map((name) => columns.findIndex((c) => c.name === name)).filter((j) => j >= 0 && isShown(j))
+  // The columns in the order drawn: pinned first, then the rest as they are.
+  // Pinned columns first, then the leading ones (a filter's column, so what was searched for is in view), then the rest.
+  const leadIdx = [...new Set((props.leading ?? []).map((name) => columns.findIndex((c) => c.name === name)))].filter((j) => j >= 0 && !pinnedIdx.includes(j) && isShown(j))
+  const order = pinnedIdx.length > 0 || leadIdx.length > 0 || hiddenSet.size > 0
+    ? [...pinnedIdx, ...leadIdx, ...columns.map((_, j) => j).filter((j) => !pinnedIdx.includes(j) && !leadIdx.includes(j) && isShown(j))]
+    : columns.map((_, j) => j)
+  const orderKey = order.join(',')
+  // A column hidden while a cell of it was picked or open: let go of the cell.
+  const hiddenKey = [...hiddenSet].join('\u0000')
+  useEffect(() => {
+    if (selected && !isShown(selected.col)) setSelected(null)
+    if (editing && !isShown(editing.cell.col)) setEditing(null)
+  }, [hiddenKey])
+  // A header's right-click menu (when the tab lets columns be hidden).
+  const [headMenu, setHeadMenu] = useState<{ x: number; y: number; col: number } | null>(null)
+  // Where each column is drawn: its place in order. The arrow keys, Tab in
+  // the editor and a range of cells go by place, so ← from the second
+  // column shown lands on the first, whichever column that is.
+  const placeOf = new Map(order.map((j, p) => [j, p]))
+  const place = (col: number) => placeOf.get(col) ?? col
+  const togglePin = (col: number) => {
+    const name = columns[col].name
+    // Pinned columns need known widths, for where each one sticks.
+    if (!widths) setSizing({ key: columnKey, widths: currentWidths().map(Math.round), auto: false })
+    setPins({ key: columnKey, names: pinnedNames.includes(name) ? pinnedNames.filter((n) => n !== name) : [...pinnedNames, name] })
+  }
+  // Where a pinned column sticks: after the row numbers and the pinned ones before it.
+  const pinLeft = (col: number): number | undefined => {
+    const at = pinnedIdx.indexOf(col)
+    if (at < 0 || !widths) return undefined
+    return widths[0] + pinnedIdx.slice(0, at).reduce((sum, j) => sum + widths[j + 1], 0)
+  }
+  const pinClass = (col: number) => {
+    const at = pinnedIdx.indexOf(col)
+    return at < 0 ? '' : at === pinnedIdx.length - 1 ? ' pinned pinned-last' : ' pinned'
+  }
 
   // The widths as drawn now, so the first drag doesn't make anything jump.
   const currentWidths = () => widths
-    ?? [...(table.current?.tHead?.rows[0]?.cells ?? [])].slice(0, columns.length + 1).map((c) => c.getBoundingClientRect().width)
+    ?? [table.current?.tHead?.rows[0]?.cells[0], ...columns.map((_, j) => table.current?.tHead?.querySelector(`th[data-col="${j}"]`))]
+      .map((c) => c?.getBoundingClientRect().width ?? MIN_COLUMN)
 
   const setWidth = (base: number[], col: number, width: number) => {
     const next = base.slice()
     next[col + 1] = Math.round(width)
-    setSizing({ key: columnKey, widths: next })
+    setSizing({ key: columnKey, widths: next, auto: false })
   }
+
+  // Each column's starting width: its header, and its values on the rows
+  // shown (the first FIT_ROWS), up to DEFAULT_MAX. A column only grows from
+  // what it had (previous), so rows loading on don't make the others jump.
+  const autoWidths = (previous: number[] | null): number[] => {
+    const t = table.current
+    if (!t) return previous ?? []
+    const rows = [...t.querySelector<HTMLTableSectionElement>('tbody.grid-rows')?.rows ?? []].slice(0, FIT_ROWS)
+    const first = t.tHead?.rows[0]?.cells[0]
+    const rownum = Math.max(previous?.[0] ?? 0, first ? Math.round(first.getBoundingClientRect().width) : MIN_COLUMN,
+      ...rows.slice(-1).map((r) => contentWidth(r.cells[0])))
+    return [rownum, ...columns.map((_, j) => {
+      let fit = MIN_COLUMN
+      const th = t.tHead?.querySelector<HTMLTableCellElement>(`th[data-col="${j}"]`)
+      if (th) fit = Math.max(fit, contentWidth(th))
+      for (const r of rows) {
+        const cell = r.querySelector<HTMLTableCellElement>(`td[data-col="${j}"]`)
+        if (cell) fit = Math.max(fit, contentWidth(cell))
+      }
+      return Math.max(previous?.[j + 1] ?? 0, Math.min(Math.round(fit), DEFAULT_MAX))
+    })]
+  }
+  // Before the first paint of a set of columns, and again when the rows
+  // change while no column was resized by hand.
+  useLayoutEffect(() => {
+    if (columns.length === 0 || (sizing?.key === columnKey && !sizing.auto)) return
+    const previous = sizing?.key === columnKey ? sizing.widths : null
+    const fitted = autoWidths(previous)
+    if (!previous || fitted.some((w, i) => w !== previous[i])) setSizing({ key: columnKey, widths: fitted, auto: true })
+  }, [columnKey, rows])
 
   const startResize = (e: PointerEvent<HTMLSpanElement>, col: number) => {
     const base = currentWidths()
@@ -168,7 +381,7 @@ export default function DataGrid(props: Props) {
   const fitColumn = (col: number) => {
     let fit = MIN_COLUMN
     for (const row of table.current?.rows ?? []) {
-      const cell = row.cells[col + 1]
+      const cell = row.querySelector<HTMLTableCellElement>(`[data-col="${col}"]`)
       if (cell) fit = Math.max(fit, contentWidth(cell))
     }
     setWidth(currentWidths(), col, Math.min(fit, MAX_FIT))
@@ -241,11 +454,116 @@ export default function DataGrid(props: Props) {
   const changedRows = Object.keys(pending).length
   const changedCells = Object.values(pending).reduce((n, e) => n + Object.keys(e.values).length, 0)
 
+  // Find: cells whose shown text has the typed text, and columns whose name
+  // has it (as their top cell, so a column's name finds the column). Column
+  // matches first, then row by row; case doesn't matter.
+  const findQuery = find?.query.trim().toLowerCase() ?? ''
+  const findMatches = useMemo((): Cell[] => {
+    if (!findQuery) return []
+    const seen = new Set<string>()
+    const out: Cell[] = []
+    const add = (cell: Cell) => {
+      const key = `${cell.row}-${cell.col}`
+      if (!seen.has(key)) { seen.add(key); out.push(cell) }
+    }
+    // Only the columns drawn, in their order: a hidden column has no cell to go to.
+    for (const j of order) if (columns[j].name.toLowerCase().includes(findQuery)) add({ row: rows.length > 0 ? 0 : -1, col: j })
+    for (let i = 0; i < rows.length; i++) {
+      for (const j of order) {
+        const v = shownValue(i, j) // the text drawn: a long value's start only
+        if (v != null && clipText(v).toLowerCase().includes(findQuery)) add({ row: i, col: j })
+      }
+    }
+    return out
+  }, [findQuery, rows, columns, pending, saved, orderKey])
+  const found = useMemo(() => new Set(findMatches.map((m) => `${m.row}-${m.col}`)), [findMatches])
+  const findAt = find ? Math.min(find.at, Math.max(0, findMatches.length - 1)) : 0
+  // Scrolls a cell into view clear of what sticks: the header above, and the
+  // row numbers and pinned columns on the left (scrollIntoView alone leaves a
+  // cell under them: the first column shown, after ←, was half hidden).
+  // Sideways only for a cell; a row (horizontal false) only moves up or down.
+  const reveal = (el: HTMLElement | null | undefined, horizontal = true) => {
+    const w = wrap.current
+    if (!w || !el) return
+    el.scrollIntoView({ block: 'nearest', inline: horizontal ? 'nearest' : undefined })
+    const box = w.getBoundingClientRect(), r = el.getBoundingClientRect()
+    const thead = w.querySelector('thead')
+    const head = thead ? thead.getBoundingClientRect().bottom - box.top : 0 // the sticky header's bottom, under the find strip
+    if (r.top < box.top + head) w.scrollTop -= box.top + head - r.top
+    if (!horizontal || el.classList.contains('pinned')) return
+    const stuck = Math.max(0, ...[...w.querySelectorAll<HTMLElement>('thead th.pinned, thead th.grid-rownum')].map((th) => th.getBoundingClientRect().right - box.left))
+    if (r.left < box.left + stuck) w.scrollLeft -= box.left + stuck - r.left
+  }
+  const revealCell = (cell: Cell) => reveal(wrap.current?.querySelector<HTMLElement>(`[data-cell="${cell.row}-${cell.col}"]`))
+
+  // Goes to a match: the cell is selected and scrolled to, out from under the
+  // sticky header and a pinned column; a column with no rows just scrolls into view.
+  const showMatch = (m: Cell) => {
+    const w = wrap.current
+    if (!w) return
+    if (m.row < 0) {
+      w.querySelector(`thead th[data-col="${m.col}"]`)?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+      return
+    }
+    setRangeTo(null)
+    setSelected(m)
+    revealCell(m)
+  }
+  const stepFind = (by: number) => {
+    if (!find || findMatches.length === 0) return
+    const at = (findAt + by + findMatches.length) % findMatches.length
+    setFind({ ...find, at })
+    showMatch(findMatches[at])
+  }
+  const openFind = () => {
+    setFind((f) => f ?? { query: '', at: 0 })
+    requestAnimationFrame(() => { findInput.current?.focus(); findInput.current?.select() })
+  }
+  const closeFind = () => {
+    setFind(null)
+    wrap.current?.focus({ preventScroll: true })
+  }
+  // Typing goes to the first match straight away, like a browser's find.
+  useEffect(() => {
+    if (find && findMatches.length > 0 && find.at === 0) showMatch(findMatches[0])
+  }, [findQuery])
+  const onFindKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
+    e.stopPropagation() // the grid's own keys (type to edit, arrows…) aren't for the find box
+    if (e.key === 'Enter') { e.preventDefault(); stepFind(e.shiftKey ? -1 : 1) }
+    else if (e.key === 'Escape') { e.preventDefault(); closeFind() }
+    else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'f') { e.preventDefault(); e.currentTarget.select() }
+  }
+  // ⌘F from anywhere in the tab (a filter box, a button) opens the find bar of
+  // the grid on screen, unless an editor took it first (CodeMirror has its own).
+  useEffect(() => {
+    const onKey = (e: globalThis.KeyboardEvent) => {
+      if (!(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey || e.key.toLowerCase() !== 'f' || e.defaultPrevented) return
+      const w = wrap.current
+      if (!w || w.offsetParent === null) return
+      // Two grids on screen (Compare): only the side last clicked or typed in.
+      const pane = w.closest('.compare-pane')
+      if (pane && pane.getAttribute('data-active') !== 'true') return
+      e.preventDefault()
+      openFind()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
+
   // New rows (another page, a reload): the selection no longer points at the
   // same cell. A layout effect, so it's cleared before the new rows are ever
   // shown: no click can pair the old rows' selection (or an open menu's
-  // Delete) with the new rows.
+  // Delete) with the new rows. A JSON editor open on them (a sorted DynamoDB
+  // tab re-sorts as a page lands) closes without applying, and says so.
+  // More rows after the same ones (the next page loaded as you scrolled):
+  // the selection still points at the same cells, so it stays.
+  const prevIds = useRef<string[]>([])
   useLayoutEffect(() => {
+    const ids = rowKeys.map((k) => JSON.stringify(k ?? []))
+    const appended = prevIds.current.length > 0 && ids.length > prevIds.current.length && prevIds.current.every((id, i) => id === ids[i])
+    prevIds.current = ids
+    nearEndAt.current = -1
+    if (appended) return
     setSelected(null)
     setEditing(null)
     setRowSelection(new Set())
@@ -255,7 +573,20 @@ export default function DataGrid(props: Props) {
     setJsonCell(null)
     setRowJson(null)
     setLinkMenu(null)
+    if (rowJson || jsonCell) setCopied({ text: `The ${many} changed (reloaded, or more loaded): the JSON editor closed without applying. Open it again.`, error: true })
   }, [rows])
+  // Near the last row (scrolled there, or ↓ on it): ask the tab for the next
+  // rows, once for this set of rows; the tab knows whether there are more.
+  const nearEndAt = useRef(-1)
+  const askMore = () => {
+    if (!props.onNearEnd || nearEndAt.current === rows.length) return
+    nearEndAt.current = rows.length
+    props.onNearEnd()
+  }
+  const onScroll = () => {
+    const el = wrap.current
+    if (el && props.onNearEnd && el.scrollTop + el.clientHeight >= el.scrollHeight - 400) askMore()
+  }
 
   useEffect(() => {
     if (!copied) return
@@ -263,7 +594,9 @@ export default function DataGrid(props: Props) {
     return () => clearTimeout(timer)
   }, [copied])
 
-  useEffect(() => onDirtyChange?.(changedRows > 0), [changedRows > 0])
+  const unsaved = changedRows > 0 || added.length > 0
+  useEffect(() => onDirtyChange?.(unsaved), [unsaved])
+  useEffect(() => { if (selected) setNewCell(null) }, [selected])
 
   useEffect(() => {
     if (!savedMessage) return
@@ -305,11 +638,26 @@ export default function DataGrid(props: Props) {
 
   const save = async (edits: Edits = pending) => {
     const to = editedTarget.current ?? target
-    if ((!to && !store) || saving || Object.keys(edits).length === 0) return
+    const fresh = addedRef.current
+    if ((!to && !store) || saving || (Object.keys(edits).length === 0 && fresh.length === 0)) return
     setSaving(true)
     setSaveError(null)
     try {
       const ids = Object.keys(edits)
+      if (fresh.length > 0 && to && writer.apply) {
+        // Edits and new rows in one transaction: everything or nothing.
+        const result = await writer.apply(to, ids.map((id) => edits[id]), insertsOf(fresh))
+        const n = result.saved?.length ?? 0
+        const k = result.added?.length ?? 0
+        addedRef.current = []
+        setAdded([])
+        setNewCell(null)
+        changePending({})
+        const addedText = `${k === 1 ? '1 new row' : `${k} new rows`}`
+        setSavedMessage(n > 0 ? `Saved ${count(n)} and added ${addedText} to ${to.schema}.${to.table}` : `Added ${addedText} to ${to.schema}.${to.table}`)
+        onSaved?.()
+        return
+      }
       if (store) {
         // The store puts the saved values in the rows it gives the grid.
         const n = await store.save(ids.map((id) => edits[id]))
@@ -319,15 +667,14 @@ export default function DataGrid(props: Props) {
         return
       }
       if (!to) return
-      const rowEdits: RowEdit[] = ids.map((id) => edits[id])
-      const savedRows = (await DBService.SaveRows(to, rowEdits)) ?? []
+      const savedRows = (await writer.save(to, ids.map((id) => edits[id]))) ?? []
       const n = savedRows.length
       if (keepSavedValues) {
         // One saved row per edit, in order: keep its new key and values.
         setSaved((current) => {
           const next = { ...current }
           ids.forEach((id, k) => {
-            const row = savedRows[k] as { key: GridValues | null; values: GridValues | null } | undefined
+            const row = savedRows[k] as GridSavedRow | undefined
             next[id] = { key: row?.key ?? edits[id].key, values: { ...next[id]?.values, ...(row?.values ?? edits[id].values) } }
           })
           return next
@@ -345,8 +692,43 @@ export default function DataGrid(props: Props) {
   }
 
   const discard = () => {
+    addedRef.current = []
+    setAdded([])
+    setNewCell(null)
+    setNewEditing(null)
     changePending({})
     setSaveError(null)
+  }
+
+  // Clone row: each row's values as shown, but the key and generated
+  // columns (left to Postgres), as new rows above the others.
+  const canClone = !!writer.apply && !!target && !store && !!props.canDelete && canEdit
+  const cloneRows = (indexes: number[]) => {
+    const made = indexes.map((r) => ({ id: ++newSeq.current, values: cloneValues(columns, (j) => shownValue(r, j)) }))
+    setAddedRows([...addedRef.current, ...made])
+    setSavedMessage(null)
+    setSelected(null)
+    setNewCell(made.length > 0 ? { id: made[0].id, col: order[0] } : null)
+    requestAnimationFrame(() => { wrap.current?.scrollTo({ top: 0 }); wrap.current?.focus({ preventScroll: true }) })
+  }
+  const newSettable = (col: number) => !!columns[col]?.source && !columns[col]?.generated
+  const setNewValue = (id: number, col: number, value: CellValue) =>
+    setAddedRows(addedRef.current.map((r) => (r.id === id ? withNewValue(r, columns[col].source, value) : r)))
+  const startNewEdit = (row: NewRow, col: number) => {
+    if (saving || !newSettable(col)) return
+    setNewCell({ id: row.id, col })
+    setNewEditing({ id: row.id, col, initial: row.values[columns[col].source] ?? '' })
+  }
+  const finishNewEdit = (result: { value: CellValue } | null, move?: 'down' | 'right' | 'left', saveAfter?: boolean) => {
+    if (!newEditing) return
+    const { id, col } = newEditing
+    if (result) { setNewValue(id, col, result.value); setSavedMessage(null) }
+    setNewEditing(null)
+    const at = place(col)
+    const next = move === 'right' ? order[Math.min(at + 1, order.length - 1)] : move === 'left' ? order[Math.max(at - 1, 0)] : col
+    setNewCell({ id, col: next })
+    wrap.current?.focus({ preventScroll: true })
+    if (saveAfter) requestAnimationFrame(() => save())
   }
 
   const startEdit = (cell: Cell, typed?: string) => {
@@ -371,17 +753,18 @@ export default function DataGrid(props: Props) {
     setEditing(null)
     const moved =
       move === 'down' ? { row: Math.min(cell.row + 1, rows.length - 1), col: cell.col }
-      : move === 'right' ? { row: cell.row, col: Math.min(cell.col + 1, columns.length - 1) }
-      : move === 'left' ? { row: cell.row, col: Math.max(cell.col - 1, 0) }
+      : move === 'right' ? { row: cell.row, col: order[Math.min(place(cell.col) + 1, order.length - 1)] }
+      : move === 'left' ? { row: cell.row, col: order[Math.max(place(cell.col) - 1, 0)] }
       : cell
     setSelected(moved)
     wrap.current?.focus({ preventScroll: true })
+    if (moved !== cell) requestAnimationFrame(() => revealCell(moved)) // Enter and Tab can move to a cell out of view
     if (saveAfter) save(next)
   }
 
-  // A click on a row number, or a Shift / ⌘ click anywhere in a row: plain
-  // picks just that row, ⌘ / Ctrl adds or removes it, Shift selects the range
-  // from the row clicked before.
+  // A click on a row number picks rows, and nothing else does: plain picks
+  // just that row, ⌘ / Ctrl adds or removes it, Shift selects the range from
+  // the row clicked before. A click on a cell, with any key held, picks cells.
   const selectRange = (from: number, to: number) => {
     const [start, end] = from < to ? [from, to] : [to, from]
     setRowSelection(new Set(Array.from({ length: end - start + 1 }, (_, k) => start + k)))
@@ -416,27 +799,26 @@ export default function DataGrid(props: Props) {
       setCopied({ text: `Couldn’t copy: ${errorMessage(err)}`, error: true })
     }
   }
-  // Selected rows top to bottom, as shown (unsaved edits included).
-  const copyRows = (format: CopyFormat) => {
-    const indexes = [...rowSelection].sort((a, b) => a - b)
-    const text = store && format === 'json' ? store.rowsJson(indexes, editOf, true) : formatRows(format, columns, shownRows(indexes))
+  const pickedRows = () => [...rowSelection].sort((a, b) => a - b)
+  // Rows top to bottom, as shown (unsaved edits included).
+  const copyRows = (format: CopyFormat, indexes: number[]) => {
+    // The columns drawn (in the table's order): hidden ones are not copied.
+    const kept = columns.map((_, j) => j).filter(isShown)
+    const text = store && format === 'json' ? store.rowsJson(indexes, editOf, true) : formatRows(format, kept.map((j) => columns[j]), shownRows(indexes).map((r) => kept.map((j) => r[j])))
     copy(text, `Copied ${count(indexes.length)} as ${FORMAT_LABELS[format]}`)
   }
   const copyCell = (cell: Cell) =>
     copy(formatValue(shownValue(cell.row, cell.col), columns[cell.col].category), 'Copied value')
 
-  // Right-click: a row outside the selection becomes the selection, like Beekeeper.
+  // Right-click: the menu acts on the picked rows when the row under the
+  // pointer is one of them, else on that row alone; it picks nothing itself.
   const openMenu = (e: MouseEvent, row: number, col: number | null) => {
     if ((e.target as HTMLElement).closest('input')) return // the cell editor keeps its own menu
     e.preventDefault()
-    if (!rowSelection.has(row)) {
-      setRowSelection(new Set([row]))
-      anchor.current = row
-      lead.current = row
-    }
     if (col !== null) setSelected({ row, col })
-    setMenu({ x: e.clientX, y: e.clientY, cell: col === null ? null : { row, col } })
+    setMenu({ x: e.clientX, y: e.clientY, row, cell: col === null ? null : { row, col } })
   }
+  const menuRows = (m: { row: number }) => (rowSelection.has(m.row) ? pickedRows() : [m.row])
   const openJson = (cell: Cell) => {
     setSelected(cell)
     setJsonCell(cell)
@@ -491,14 +873,14 @@ export default function DataGrid(props: Props) {
     wrap.current?.focus({ preventScroll: true }) // so ⌘C works next
   }
 
-  // Selected rows top to bottom, or why they can't be deleted.
-  const deletable = [...rowSelection].sort((a, b) => a - b)
+  // Why rows can't be deleted now.
   const deleteBlocked = !canEdit ? `Read-only${props.readOnlyReason ? `: ${props.readOnlyReason}` : ''}`
     : changedRows > 0 ? 'Save or discard your changes first'
     : undefined
   // Each row's key, and every value shown from the table (Go checks none
-  // changed since), named for the confirmation: "id = 5", or "row 12".
-  const askDelete = () => {
+  // changed since), named for the confirmation: "id = 5", or "row 12" for a
+  // Postgres table without a primary key (matched by address).
+  const askDelete = (deletable: number[]) => {
     if ((!target && !store) || deleteBlocked) return
     setToDelete({
       target: store ? null : target,
@@ -506,7 +888,8 @@ export default function DataGrid(props: Props) {
         key: currentKey(i),
         old: Object.fromEntries(columns.flatMap((c, j) => (c.source ? [[c.source, baseValue(i, j)]] : []))),
       })),
-      names: deletable.map((i) => store || target?.kind === 'pk'
+      // Rows matched by address (Postgres, 'ctid') or by every value (ClickHouse, 'row') are named by number.
+      names: deletable.map((i) => store || (target?.kind !== 'ctid' && target?.kind !== 'row')
         ? keyNames.map((name) => `${name} = ${currentKey(i)[name] ?? 'NULL'}`).join(', ')
         : `row ${(firstRowNumber + i).toLocaleString()}: ${columns.slice(0, 3).map((c, j) => `${c.name} = ${baseValue(i, j) ?? 'NULL'}`).join(', ')}`),
     })
@@ -527,7 +910,7 @@ export default function DataGrid(props: Props) {
     }
     if (!to) return
     stopped.current = false
-    const call = DBService.DeleteRows(to, picked)
+    const call = writer.delete(to, picked)
     deleting.current = call
     let n: number
     try {
@@ -550,11 +933,29 @@ export default function DataGrid(props: Props) {
 
   // Keys on the grid itself; while a cell is being edited its input handles them.
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
-    if (editing) return
+    if (editing || newEditing) return
     const mod = e.metaKey || e.ctrlKey
+    // A new row's cell picked: Enter / F2 edits it, Backspace sets NULL, ← → move along the row, Esc lets go.
+    const newRow = newCell ? addedRef.current.find((r) => r.id === newCell.id) : undefined
+    if (newCell && newRow && !mod) {
+      if (e.key === 'Enter' || e.key === 'F2') { e.preventDefault(); startNewEdit(newRow, newCell.col); return }
+      if (e.key === 'Backspace' || e.key === 'Delete') { e.preventDefault(); if (newSettable(newCell.col)) setNewValue(newRow.id, newCell.col, null); return }
+      if (e.key === 'Escape') { e.preventDefault(); setNewCell(null); return }
+      if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+        e.preventDefault()
+        const at = place(newCell.col) + (e.key === 'ArrowRight' ? 1 : -1)
+        setNewCell({ id: newRow.id, col: order[Math.max(0, Math.min(order.length - 1, at))] })
+        return
+      }
+    }
     if (mod && e.key.toLowerCase() === 's') {
       e.preventDefault()
       save()
+      return
+    }
+    if (mod && e.key.toLowerCase() === 'f') {
+      e.preventDefault()
+      openFind()
       return
     }
     if (mod && e.key.toLowerCase() === 'a') {
@@ -564,23 +965,55 @@ export default function DataGrid(props: Props) {
     }
     if (mod && e.key.toLowerCase() === 'c') {
       if (window.getSelection()?.toString()) return // text picked with the mouse: normal copy
+      const range = rangeCells()
+      if (range.length > 1 && selected) {
+        e.preventDefault()
+        const { r0, r1, c0, c1 } = rangeBox()!
+        const lines: string[] = []
+        for (let r = r0; r <= r1; r++) {
+          const vals: string[] = []
+          for (let p = c0; p <= c1; p++) { const v = shownValue(r, order[p]); vals.push(v == null ? '' : v) }
+          lines.push(vals.join('\t'))
+        }
+        copy(lines.join('\n'), `Copied ${range.length} cells`)
+        return
+      }
       if (rowSelection.size > 0) {
         e.preventDefault()
-        copyRows('text')
+        copyRows('text', pickedRows())
       } else if (selected) {
         e.preventDefault()
         copyCell(selected)
       }
       return
     }
+    if (e.key === 'Escape' && rangeTo) {
+      setRangeTo(null)
+      return
+    }
     if (e.key === 'Escape' && rowSelection.size > 0) {
       setRowSelection(new Set())
+      return
+    }
+    // Shift+arrows from a selected cell grow the cell range (rows picked by number keep their own Shift+↑/↓ below).
+    if (e.shiftKey && !mod && selected && rowSelection.size === 0 && (e.key === 'ArrowDown' || e.key === 'ArrowUp' || e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
+      e.preventDefault()
+      const from = rangeTo ?? selected
+      const d: Record<string, [number, number]> = { ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1] }
+      const to = { row: Math.max(0, Math.min(rows.length - 1, from.row + d[e.key][0])), col: order[Math.max(0, Math.min(order.length - 1, place(from.col) + d[e.key][1]))] }
+      setRangeTo(to.row === selected.row && to.col === selected.col ? null : to)
+      revealCell(to)
+      return
+    }
+    if ((e.key === 'Backspace' || e.key === 'Delete') && rangeCells().length > 1) {
+      e.preventDefault()
+      setNull(rangeCells())
       return
     }
     if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && !mod && rows.length > 0) {
       const step = e.key === 'ArrowDown' ? 1 : -1
       const clamp = (row: number) => Math.max(0, Math.min(rows.length - 1, row))
-      const scrollTo = (row: number) => wrap.current?.querySelectorAll('tbody tr')[row]?.scrollIntoView({ block: 'nearest' })
+      const scrollTo = (row: number) => reveal(wrap.current?.querySelectorAll<HTMLElement>('tbody.grid-rows > tr')[row], false)
       if (e.shiftKey) {
         // Shift+↑/↓ grows or shrinks the row selection from the row it started
         // on: the selected cell's row, or the rows picked before.
@@ -613,18 +1046,20 @@ export default function DataGrid(props: Props) {
     if (e.key in step) {
       e.preventDefault()
       const [dr, dc] = step[e.key]
+      if (e.key === 'ArrowDown' && selected.row === rows.length - 1) askMore()
       const cell = {
         row: Math.max(0, Math.min(rows.length - 1, selected.row + dr)),
-        col: Math.max(0, Math.min(columns.length - 1, selected.col + dc)),
+        col: order[Math.max(0, Math.min(order.length - 1, place(selected.col) + dc))],
       }
+      setRangeTo(null)
       setSelected(cell)
-      wrap.current?.querySelector(`[data-cell="${cell.row}-${cell.col}"]`)?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+      revealCell(cell)
     } else if (e.key === 'Enter' || e.key === 'F2') {
       e.preventDefault()
       startEdit(selected)
     } else if (e.key === 'Backspace' || e.key === 'Delete') {
       e.preventDefault()
-      startEdit(selected, '')
+      if (canEdit) setNull([selected]) // the cell to NULL, unsaved; typing gives it a value instead
     } else if (e.key === 'Escape') {
       setSelected(null)
     } else if (e.key.length === 1 && !e.metaKey && !e.ctrlKey && !e.altKey) {
@@ -635,13 +1070,30 @@ export default function DataGrid(props: Props) {
 
   return (
     <>
-      <div className={props.wrapClass} ref={wrap} tabIndex={0} onKeyDown={onKeyDown}>
+      <div className={find ? `${props.wrapClass} finding` : props.wrapClass} ref={wrap} tabIndex={0} onKeyDown={onKeyDown} onPaste={onPaste} onScroll={onScroll}>
+        {find && (
+          <div className="grid-find" role="search">
+            <SearchIcon />
+            <input ref={findInput} value={find.query} onChange={(e) => setFind({ query: e.target.value, at: 0 })} onKeyDown={onFindKeyDown}
+                   placeholder={`Find in ${many}`} aria-label={`Find in ${many}`}
+                   spellCheck={false} autoCapitalize="off" autoCorrect="off" autoComplete="off" />
+            <span className="grid-find-count" aria-live="polite">
+              {!findQuery ? '' : findMatches.length === 0 ? 'No matches' : `${findAt + 1} of ${findMatches.length.toLocaleString()}`}
+            </span>
+            <button type="button" className="grid-find-btn" onMouseDown={(e) => e.preventDefault()} onClick={() => stepFind(-1)}
+                    disabled={findMatches.length === 0} aria-label="Previous match" title="Previous match (Shift+Enter)"><ArrowUpIcon /></button>
+            <button type="button" className="grid-find-btn" onMouseDown={(e) => e.preventDefault()} onClick={() => stepFind(1)}
+                    disabled={findMatches.length === 0} aria-label="Next match" title="Next match (Enter)"><ArrowDownIcon /></button>
+            <button type="button" className="grid-find-btn" onClick={closeFind} aria-label="Close find" title="Close (Esc)"><XIcon /></button>
+          </div>
+        )}
         {columns.length > 0 && (
           <table className={widths ? 'grid sized' : 'grid'} ref={table}
-                 style={widths ? { width: widths.reduce((sum, w) => sum + w, 0) } : undefined}>
+                 style={widths ? { width: widths[0] + order.reduce((sum, j) => sum + widths[j + 1], 0) } : undefined}>
             {widths && (
               <colgroup>
-                {widths.map((w, k) => <col key={k} style={{ width: w }} />)}
+                <col style={{ width: widths[0] }} />
+                {order.map((j) => <col key={j} style={{ width: widths[j + 1] }} />)}
                 {/* the filler column takes any space left over */}
                 <col />
               </colgroup>
@@ -650,7 +1102,8 @@ export default function DataGrid(props: Props) {
               <tr>
                 <th className="grid-rownum" aria-label="Select all rows" title={allSelected ? 'Clear selection' : `Select all rows (${shortcut('A')})`}
                     onClick={() => (allSelected ? setRowSelection(new Set()) : selectAll())} />
-                {columns.map((c, i) => {
+                {order.map((i) => {
+                  const c = columns[i]
                   const sorted = sort?.column === c.name ? (sort.desc ? 'desc' : 'asc') : null
                   const keys = columnKeys[i]
                   const points = keys.map((k) => `${k.refTable}.${k.refColumns.join(', ')}`).join(', ')
@@ -662,8 +1115,11 @@ export default function DataGrid(props: Props) {
                       {c.type && <span className="grid-col-type">{c.type}</span>}
                     </>
                   )
+                  const pinned = pinnedIdx.includes(i)
                   return (
-                    <th key={i} aria-sort={sorted === 'asc' ? 'ascending' : sorted === 'desc' ? 'descending' : undefined}>
+                    <th key={i} data-col={i} className={pinClass(i) || undefined} style={{ left: pinLeft(i) }}
+                        onContextMenu={props.onHideColumns ? (e) => { e.preventDefault(); setHeadMenu({ x: e.clientX, y: e.clientY, col: i }) } : undefined}
+                        aria-sort={sorted === 'asc' ? 'ascending' : sorted === 'desc' ? 'descending' : undefined}>
                       {onSort ? (
                         <button type="button" className="grid-head" onClick={() => onSort(c.name)}
                                 title={`${c.name} · ${c.type}${c.primaryKey ? ' · primary key' : ''}${keys.length ? ` · foreign key → ${points}` : ''} — click to sort`}>
@@ -675,6 +1131,12 @@ export default function DataGrid(props: Props) {
                       ) : (
                         <div className="grid-head static" title={keys.length ? `Foreign key → ${points}` : undefined}>{label}</div>
                       )}
+                      <button type="button" className={pinned ? 'grid-pin on' : 'grid-pin'} aria-pressed={pinned}
+                              aria-label={pinned ? `Unpin ${c.name}` : `Pin ${c.name}`}
+                              title={pinned ? 'Unpin: scrolls with the others again' : 'Pin: keep this column in view while scrolling sideways'}
+                              onClick={(e) => { e.stopPropagation(); togglePin(i) }}>
+                        <PinIcon />
+                      </button>
                       <span className={resizing === i ? 'col-resizer dragging' : 'col-resizer'} aria-hidden="true"
                             title="Drag to resize · double-click to fit"
                             onPointerDown={(e) => startResize(e, i)} onDoubleClick={() => fitColumn(i)} />
@@ -684,7 +1146,38 @@ export default function DataGrid(props: Props) {
                 {widths && <th className="grid-filler" aria-hidden="true" />}
               </tr>
             </thead>
-            <tbody>
+            {added.length > 0 && (
+              <tbody className="grid-new-rows">
+                {added.map((nr, k) => (
+                  <tr key={`new-${nr.id}`} className="row-new" data-new-row={k}>
+                    <td className="grid-rownum row-new-num" title="A new row: ⌘S saves it with your other changes; right-click to remove it"
+                        onContextMenu={(e) => { e.preventDefault(); setNewMenu({ x: e.clientX, y: e.clientY, id: nr.id, col: null }) }}>+</td>
+                    {order.map((j) => {
+                      const c = columns[j]
+                      const isDefault = !c.source || !(c.source in nr.values) || nr.values[c.source] === undefined
+                      const text = c.source ? newCellText(nr, c.source) : ''
+                      const isNull = !isDefault && nr.values[c.source] === null
+                      const picked = newCell?.id === nr.id && newCell.col === j
+                      return (
+                        <td key={j} data-new-cell={`${k}-${j}`}
+                            className={['cell-new', pinClass(j).trim(), isDefault && 'cell-default', isNull && 'cell-null', c.generated && 'cell-generated', picked && 'cell-selected'].filter(Boolean).join(' ')}
+                            style={{ left: pinLeft(j) }}
+                            title={c.generated ? `${c.name}: generated by Postgres` : isDefault ? `${c.name}: DEFAULT (Postgres fills it) — double-click to type a value` : `${clipText(text)} — double-click to edit`}
+                            onClick={() => { setSelected(null); setNewCell({ id: nr.id, col: j }); wrap.current?.focus({ preventScroll: true }) }}
+                            onDoubleClick={() => startNewEdit(nr, j)}
+                            onContextMenu={(e) => { e.preventDefault(); setNewCell({ id: nr.id, col: j }); setNewMenu({ x: e.clientX, y: e.clientY, id: nr.id, col: j }) }}>
+                          {newEditing?.id === nr.id && newEditing.col === j
+                            ? <CellEditor initial={newEditing.initial} typed={false} onDone={finishNewEdit} />
+                            : clipText(text)}
+                        </td>
+                      )
+                    })}
+                    {widths && <td className="grid-filler" aria-hidden="true" />}
+                  </tr>
+                ))}
+              </tbody>
+            )}
+            <tbody className="grid-rows">
               {rows.map((row, i) => (
                 <tr key={i} className={rowSelection.has(i) ? 'row-selected' : undefined}
                     onMouseDown={(e) => {
@@ -698,10 +1191,11 @@ export default function DataGrid(props: Props) {
                       title="Click to select · double-click to view the row as JSON">
                     {firstRowNumber + i}
                   </td>
-                  {row.map((_, j) => {
+                  {order.map((j) => {
                     const value = shownValue(i, j)
                     const category = columns[j].category
-                    const tip = value === undefined ? `no ${columns[j].name}` : value ?? 'NULL'
+                    // Only the start of a long value is drawn (clipText): its whole text in the cell or the tooltip froze the window.
+                    const tip = value === undefined ? `no ${columns[j].name}` : value === null ? 'NULL' : clipText(value)
                     const isSelected = selected?.row === i && selected?.col === j
                     const isEditing = editing?.cell.row === i && editing?.cell.col === j
                     const links = props.onFollow && !isEditing ? linksOf(i, j) : []
@@ -709,26 +1203,53 @@ export default function DataGrid(props: Props) {
                       cellClass(value, category),
                       isChanged(i, j) && 'cell-changed',
                       isSelected && 'cell-selected',
+                      inRange(i, j) && !isSelected && 'cell-in-range',
                       isEditing && 'cell-editing',
                       columnKeys[j].length > 0 && 'cell-fk',
+                      found.size > 0 && found.has(`${i}-${j}`) && 'cell-found',
+                      pinClass(j).trim(),
                     ].filter(Boolean).join(' ')
                     return (
                       <td
                         key={j}
                         data-cell={`${i}-${j}`}
+                        data-col={j}
                         className={classes}
+                        style={{ left: pinLeft(j) }}
                         title={isJson(j) || arrayOf(j) ? `${tip} — double-click to open the JSON editor`
                           : isEditable(j) ? `${tip} — double-click to edit` : tip}
+                        onMouseDown={(e) => {
+                          // A drag from here over other cells selects the range between.
+                          if (isEditing || e.button !== 0 || e.shiftKey || e.metaKey || e.ctrlKey) return
+                          dragFrom.current = { row: i, col: j }
+                          if (!editing) wrap.current?.focus({ preventScroll: true })
+                        }}
+                        onMouseEnter={() => {
+                          const from = dragFrom.current
+                          if (!from) return
+                          if (from.row === i && from.col === j) { setRangeTo(null); return } // back on the cell it started from
+                          if (!wrap.current?.classList.contains('range-dragging')) {
+                            wrap.current?.classList.add('range-dragging')
+                            window.getSelection()?.removeAllRanges() // the range, not the cells' text, is what's being picked
+                          }
+                          if (!selected || selected.row !== from.row || selected.col !== from.col) { setSelected(from); setRowSelection(new Set()) }
+                          setRangeTo({ row: i, col: j })
+                        }}
                         onClick={(e) => {
                           // Clicks inside the cell editor place the cursor; moving focus would end the edit.
                           if (isEditing) return
-                          if (e.shiftKey || e.metaKey || e.ctrlKey) selectRow(i, e)
-                          else {
-                            setRowSelection(new Set())
-                            anchor.current = i
-                            lead.current = i
+                          if (e.shiftKey && selected) { // Shift-click: the range from the selected cell to here
+                            if (rowSelection.size > 0) setRowSelection(new Set())
+                            setRangeTo(selected.row === i && selected.col === j ? null : { row: i, col: j })
+                            wrap.current?.focus({ preventScroll: true })
+                            return
                           }
-                          setSelected({ row: i, col: j })
+                          // Rows are picked by their numbers only: ⌘ or Shift here still picks the cell.
+                          setRowSelection(new Set())
+                          anchor.current = i
+                          lead.current = i
+                          if (!dragFrom.current || rangeTo === null || (rangeTo.row === i && rangeTo.col === j && selected?.row === i && selected?.col === j)) setRangeTo(null)
+                          if (!rangeTo || !dragFrom.current) setSelected({ row: i, col: j })
                           wrap.current?.focus({ preventScroll: true })
                         }}
                         onDoubleClick={() => { if (!isEditing) startEdit({ row: i, col: j }) }}
@@ -737,7 +1258,7 @@ export default function DataGrid(props: Props) {
                         {isEditing && editing ? (
                           <CellEditor initial={editing.initial} typed={editing.typed} onDone={finishEdit}
                                       removable={store && baseValue(i, j) !== undefined ? one : undefined} />
-                        ) : value === null ? 'NULL' : value === undefined ? '' : cellText(value, category)}
+                        ) : value === null ? 'NULL' : value === undefined ? '' : clipText(cellText(value, category))}
                         {links.length > 0 && (
                           <button type="button" className="cell-link" tabIndex={-1}
                                   title={links.length === 1 ? linkTitle(links[0]) : `Open the row it points to (${links.length} tables)`}
@@ -758,24 +1279,61 @@ export default function DataGrid(props: Props) {
         {props.children}
       </div>
 
+      {newMenu && (() => {
+        const nr = added.find((r) => r.id === newMenu.id)
+        if (!nr) return null
+        const col = newMenu.col
+        const run = (action: () => void) => () => { setNewMenu(null); action() }
+        const cellItems: MenuItem[] = col !== null && newSettable(col) ? [
+          { label: 'Set to DEFAULT', onClick: run(() => setNewValue(nr.id, col, undefined)), disabled: !(columns[col].source in nr.values) },
+          { label: 'Set to NULL', onClick: run(() => setNewValue(nr.id, col, null)), disabled: nr.values[columns[col].source] === null },
+          'separator',
+        ] : []
+        return (
+          <ContextMenu x={newMenu.x} y={newMenu.y} onClose={() => setNewMenu(null)} items={[
+            ...cellItems,
+            { label: 'Remove new row', onClick: run(() => { setAddedRows(addedRef.current.filter((r) => r.id !== nr.id)); setNewCell(null) }) },
+          ]} />
+        )
+      })()}
+      {headMenu && props.onHideColumns && (() => {
+        const name = columns[headMenu.col]?.name ?? ''
+        const hide = props.onHideColumns
+        const run = (action: () => void) => () => { setHeadMenu(null); action() }
+        return (
+          <ContextMenu x={headMenu.x} y={headMenu.y} onClose={() => setHeadMenu(null)} items={[
+            { label: `Hide ${name}`, onClick: run(() => hide([...hiddenSet, name])), disabled: order.length <= 1 },
+            { label: `Show only ${name}`, onClick: run(() => hide(onlyColumn(columns, name))), disabled: order.length <= 1 },
+            { label: 'Show all columns', onClick: run(() => hide([])), disabled: hiddenSet.size === 0 },
+          ]} />
+        )
+      })()}
       {menu && (
         <RowMenu
           x={menu.x}
           y={menu.y}
-          rowCount={rowSelection.size}
+          rowCount={menuRows(menu).length}
           noun={[one, many]}
           onCopyValue={menu.cell ? () => { copyCell(menu.cell!); closeMenu() } : undefined}
+          onSetNull={menu.cell && canEdit && !editing && isEditable(menu.cell.col) && shownValue(menu.cell.row, menu.cell.col) !== null
+            ? () => { setNull([menu.cell!]); closeMenu() } : undefined}
           onOpenJson={menu.cell && opensJson(menu.cell) ? () => { closeMenu(); openJson(menu.cell!) } : undefined}
-          onViewJson={() => { closeMenu(); setRowJson([...rowSelection].sort((a, b) => a - b)) }}
-          onCopy={(format) => { copyRows(format); closeMenu() }}
-          onDelete={props.canDelete && !deleteBlocked ? () => { closeMenu(); askDelete() } : undefined}
+          onViewJson={() => { closeMenu(); setRowJson(menuRows(menu)) }}
+          onCopy={(format) => { copyRows(format, menuRows(menu)); closeMenu() }}
+          onClone={canClone ? () => { const picked = menuRows(menu); closeMenu(); cloneRows(picked) } : undefined}
+          onDelete={props.canDelete && !deleteBlocked ? () => { closeMenu(); askDelete(menuRows(menu)) } : undefined}
           deleteBlocked={props.canDelete ? deleteBlocked : undefined}
           onClose={closeMenu}
         />
       )}
       {toDelete && (
-        <DeleteRowsDialog target={toDelete.target} where={store?.where} noun={[one, many]} rows={toDelete.names} onDelete={runDelete}
-                          onStop={store ? undefined : () => { stopped.current = true; deleting.current?.cancel() }}
+        // A writer that checks effects (Postgres) gets the target: the dialog asks Go
+        // what else goes with the rows, and its one-transaction delete can be stopped
+        // (rolled back). Any other just names what the rows are deleted from.
+        <DeleteRowsDialog target={!store && writer.checksEffects ? toDelete.target as EditTarget | null : null}
+                          where={store?.where ?? (toDelete.target ? `${toDelete.target.schema}.${toDelete.target.table}` : undefined)}
+                          noun={[one, many]} rows={toDelete.names} onDelete={runDelete} note={store ? undefined : writer.deleteNote}
+                          onStop={store || !writer.checksEffects ? undefined : () => { stopped.current = true; deleting.current?.cancel() }}
                           onClose={() => { setToDelete(null); wrap.current?.focus({ preventScroll: true }) }} />
       )}
       {copied && <div className={copied.error ? 'copy-toast error' : 'copy-toast'} role="status">{copied.text}</div>}
@@ -821,12 +1379,10 @@ export default function DataGrid(props: Props) {
           <Banner tone="error" title="Couldn’t save" message={saveError.message} detail={saveError.detail} />
         </div>
       )}
-      {changedRows > 0 ? (
+      {unsaved ? (
         <div className="changes-bar" role="status">
           <span className="changes-dot" aria-hidden="true" />
-          <span className="changes-text">
-            <strong>{changedCells}</strong> unsaved change{changedCells === 1 ? '' : 's'} in {count(changedRows)}
-          </span>
+          <span className="changes-text">{changesText(changedCells, count(changedRows), added.length)}</span>
           <span className="changes-hint">{shortcut('S')} to save</span>
           <button type="button" className="btn btn-secondary btn-sm" onClick={discard} disabled={saving}>Discard</button>
           <button type="button" className="btn btn-primary btn-sm" onClick={() => save()} disabled={saving}>
@@ -897,8 +1453,9 @@ type EditorProps = {
 }
 
 // The input inside a cell being edited. Enter saves and moves down, Tab moves
-// sideways, Esc cancels, ⌘S saves everything; NULL sets the cell to NULL, and
-// ✕ (removable) takes the field off the document.
+// sideways, Esc cancels, ⌘S saves everything; ✕ (removable) takes the field
+// off the document. (NULL is set from the cell's right-click menu, or with
+// Backspace on the selected cell: nothing in the editor reads as a value.)
 function CellEditor({ initial, typed, removable, onDone }: EditorProps) {
   const [text, setText] = useState(initial)
   const input = useRef<HTMLInputElement>(null)
@@ -951,10 +1508,6 @@ function CellEditor({ initial, typed, removable, onDone }: EditorProps) {
         autoCorrect="off"
         autoComplete="off"
       />
-      <button type="button" className="cell-null-btn" title="Set to NULL"
-              onMouseDown={(e) => e.preventDefault()} onClick={() => finish({ value: null })}>
-        NULL
-      </button>
       {removable && (
         <button type="button" className="cell-null-btn" title={`Remove the field from this ${removable}`}
                 onMouseDown={(e) => e.preventDefault()} onClick={() => finish({ value: undefined })}>

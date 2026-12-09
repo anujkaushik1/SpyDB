@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import type { ConnectionInfo, SchemaInfo, TableInfo } from '../bindings/github.com/anujkaushik1/SpyDB/postgres'
-import { ActivityIcon, ChevronIcon, PowerIcon, RefreshIcon, SearchIcon, Spinner, UploadIcon } from './icons'
+import { ActivityIcon, ChevronIcon, PlusIcon, PowerIcon, RefreshIcon, SearchIcon, Spinner, UploadIcon } from './icons'
 import { SidebarResizer, useSidebarWidth } from './resize'
 import { compactCount, Highlight, KindIcon, kindClass, tableTooltip } from './tableMeta'
+import ContextMenu from './ContextMenu'
+import { copyText } from './clipboard'
 import { isMac } from './platform'
 
 type Props = {
@@ -12,19 +14,25 @@ type Props = {
   loading: boolean
   error: string | null
   onRefresh: () => void
-  onImportFile: () => void // import a CSV / Excel file as a new table
+  onImportFile?: () => void // import a CSV / Excel file as a new table (Postgres); none: no button
+  onNewTable?: () => void // the New table form: columns, keys, foreign keys, no SQL to write (Postgres); none: no button
   activeTable: string | null // qualifiedName of the table in the active tab
   onOpenTable: (table: TableInfo) => void
+  onTableDetails?: (table: TableInfo) => void // right-click → Table details…
   onOpenPalette: () => void
   connection: ConnectionInfo
-  onShowConnections: () => void
+  server?: { label: string; short: string } // the product, for the strip at the bottom: PostgreSQL / PG unless given
+  onShowConnections?: () => void // the server's client connections (Postgres); none: no button
   onDisconnect: () => void
   disconnecting: boolean
 }
 
 // Schemas with their tables and views, plus the connection strip at the bottom.
+// ClickHouse's databases are shown the same way: the engine decides which
+// buttons there are.
 export default function SchemaSidebar(props: Props) {
-  const { schemas, loading, error, onRefresh, activeTable, onOpenTable, onOpenPalette, connection } = props
+  const [menu, setMenu] = useState<{ x: number; y: number; table: TableInfo } | null>(null)
+  const { schemas, loading, error, onRefresh, activeTable, onOpenTable, onOpenPalette, connection, onTableDetails, server = { label: 'PostgreSQL', short: 'PG' } } = props
   const [filter, setFilter] = useState('')
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set())
   const [highlighted, setHighlighted] = useState<string | null>(null) // qualifiedName picked with ↑/↓ or a click
@@ -102,10 +110,18 @@ export default function SchemaSidebar(props: Props) {
           Tables &amp; views
           {schemas && <span className="sidebar-count">{total}</span>}
         </span>
-        <button type="button" className="sidebar-icon-btn sidebar-import-btn" onClick={props.onImportFile}
-                aria-label="Import a file as a new table" title="Import a CSV or Excel file as a new table">
-          <UploadIcon />
-        </button>
+        {props.onNewTable && (
+          <button type="button" className="sidebar-icon-btn" onClick={props.onNewTable}
+                  aria-label="New table" title="New table: columns, keys, foreign keys, without writing the SQL">
+            <PlusIcon />
+          </button>
+        )}
+        {props.onImportFile && (
+          <button type="button" className="sidebar-icon-btn sidebar-import-btn" onClick={props.onImportFile}
+                  aria-label="Import a file as a new table" title="Import a CSV or Excel file as a new table">
+            <UploadIcon />
+          </button>
+        )}
         <button type="button" className="sidebar-icon-btn" onClick={onRefresh} disabled={loading}
                 aria-label="Refresh tables" title="Refresh">
           {loading ? <Spinner /> : <RefreshIcon />}
@@ -169,6 +185,7 @@ export default function SchemaSidebar(props: Props) {
                           if (!tree.current?.contains(document.activeElement)) tree.current?.focus({ preventScroll: true })
                         }}
                         onFocus={() => setHighlighted(t.qualifiedName)}
+                        onContextMenu={(e) => { e.preventDefault(); setMenu({ x: e.clientX, y: e.clientY, table: t }) }}
                         title={tableTooltip(t)}
                       >
                         <span className={`tree-icon ${kindClass(t.kind)}`}><KindIcon kind={t.kind} /></span>
@@ -188,19 +205,29 @@ export default function SchemaSidebar(props: Props) {
       <div className="sidebar-footer">
         <div className="sidebar-footer-info">
           <p className="sidebar-footer-db"><span className="status-dot" aria-hidden="true" /> {connection.database}</p>
-          <p className="sidebar-footer-host" title={`${connection.user}@${connection.host}:${connection.port} · PostgreSQL ${connection.serverVersion}`}>
-            {connection.host}:{connection.port} · PG {connection.serverVersion.split(' ')[0]}
+          <p className="sidebar-footer-host" title={`${connection.user}@${connection.host}:${connection.port} · ${server.label} ${connection.serverVersion}`}>
+            {connection.host}:{connection.port} · {server.short} {connection.serverVersion.split(' ')[0]}
           </p>
         </div>
-        <button type="button" className="sidebar-icon-btn" onClick={props.onShowConnections}
-                aria-label="Active connections" title="Active connections">
-          <ActivityIcon />
-        </button>
+        {props.onShowConnections && (
+          <button type="button" className="sidebar-icon-btn" onClick={props.onShowConnections}
+                  aria-label="Active connections" title="Active connections">
+            <ActivityIcon />
+          </button>
+        )}
         <button type="button" className="sidebar-icon-btn danger" onClick={props.onDisconnect} disabled={props.disconnecting}
                 aria-label="Disconnect" title="Disconnect">
           {props.disconnecting ? <Spinner /> : <PowerIcon />}
         </button>
       </div>
+      {menu && (
+        <ContextMenu x={menu.x} y={menu.y} onClose={() => setMenu(null)} items={[
+          { label: 'Open', onClick: () => { setMenu(null); open(menu.table) } },
+          { label: 'Table details…', onClick: () => { setMenu(null); onTableDetails?.(menu.table) }, disabled: !onTableDetails },
+          'separator',
+          { label: 'Copy name', onClick: () => { setMenu(null); copyText(menu.table.qualifiedName).catch(() => {}) } },
+        ]} />
+      )}
       <SidebarResizer width={width} onResize={setWidth} />
     </aside>
   )

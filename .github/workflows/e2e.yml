@@ -1,10 +1,15 @@
 # Tests SpyDB on GitHub's own Ubuntu (22.04 and 24.04), Windows and Mac
 # computers, against a real database of each kind SpyDB opens:
-#   - the Go tests, with Postgres, DynamoDB Local and MongoDB for the ones that need them;
+#   - the Go tests, with Postgres, DynamoDB Local, ClickHouse and MongoDB for
+#     the ones that need them;
 #   - e2e/run.mjs: the app (its server build) in headless Chrome, used like a
 #     person would: connect, open tables, edit, save, delete, query, switch.
-# Postgres, DynamoDB Local and MongoDB run on the test computer itself, with made-up
-# data; nothing here reaches AWS or any real database.
+# Postgres, DynamoDB Local, ClickHouse and MongoDB run on the test computer
+# itself, with made-up data; nothing here reaches AWS or any real database.
+# ClickHouse has no Windows build, and its Linux build hangs under WSL 1 (the
+# only WSL GitHub's Windows runners can run): the Windows job tests Postgres,
+# DynamoDB and MongoDB and skips ClickHouse, whose Go code is plain HTTP, the
+# same on every OS, and is tested on Ubuntu (Docker, 25.3) and macOS (the newest).
 # Runs on every push to a branch, or from Actions → "End-to-end tests" → Run.
 name: End-to-end tests
 
@@ -24,9 +29,10 @@ jobs:
       matrix:
         os: [ubuntu-22.04, ubuntu-24.04, windows-latest, macos-15]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 40
+    timeout-minutes: 60
     env:
       E2E_DDB: http://127.0.0.1:8000
+      E2E_CH: http://127.0.0.1:8123
       E2E_PG_DB: postgres
       E2E_MONGO_URL: mongodb://127.0.0.1:27017
       MONGO_VERSION: "8.0.4"
@@ -46,13 +52,23 @@ jobs:
           node-version: 24
 
       # ----- The databases, on this computer ---------------------------------
-      - name: "Ubuntu: Postgres, DynamoDB Local and MongoDB in Docker"
+      - name: "Ubuntu: Postgres, DynamoDB Local, ClickHouse and MongoDB in Docker"
         if: runner.os == 'Linux'
         run: |
           docker run -d --name pg -p 5432:5432 -e POSTGRES_HOST_AUTH_METHOD=trust postgres:16
-          docker run -d --name ddb -p 8000:8000 amazon/dynamodb-local:latest
+          docker run -d --name ddb -p 8000:8000 amazon/dynamodb-local:latest -jar DynamoDBLocal.jar -inMemory -sharedDb # one database for every access key, as on the other runners
+          # SKIP_USER_SETUP keeps the image's own users.xml: the default user, no password, from any address
+          # (the app and the tests reach the container from Docker's bridge, not from localhost).
+          docker run -d --name ch -p 8123:8123 --ulimit nofile=262144:262144 -e CLICKHOUSE_SKIP_USER_SETUP=1 clickhouse/clickhouse-server:25.3
           docker run -d --name mongo -p 27017:27017 mongo:${MONGO_VERSION}
           echo "E2E_PG_USER=postgres" >> "$GITHUB_ENV"
+
+      - name: "Mac: ClickHouse (its own download for Macs)"
+        if: runner.os == 'macOS'
+        run: |
+          mkdir -p "$RUNNER_TEMP/ch" && cd "$RUNNER_TEMP/ch"
+          curl -fsSL https://clickhouse.com/ | sh
+          nohup ./clickhouse server > ch.log 2>&1 &
 
       - name: "Windows: its own Postgres, trusting this computer"
         if: runner.os == 'Windows'
@@ -101,14 +117,20 @@ jobs:
           mkdir -p "$RUNNER_TEMP/mongo" "$RUNNER_TEMP/mongo-data" && tar -xzf mongo.tgz -C "$RUNNER_TEMP/mongo"
           nohup "$RUNNER_TEMP"/mongo/mongodb-macos-*/bin/mongod --dbpath "$RUNNER_TEMP/mongo-data" --port 27017 --bind_ip 127.0.0.1 > "$RUNNER_TEMP/mongo.log" 2>&1 &
 
-      - name: Wait for all three
+      - name: Wait for the databases
         run: |
           mongo_up() { node -e "require('net').connect(27017, '127.0.0.1').on('connect', () => process.exit(0)).on('error', () => process.exit(1))"; }
+          ch_up() { [ "$RUNNER_OS" = Windows ] || curl -s http://127.0.0.1:8123/ping | grep -q Ok; }
           for i in $(seq 1 90); do
-            pg_isready -h localhost -p 5432 -q && curl -s -o /dev/null http://127.0.0.1:8000 && mongo_up && { echo "all up"; exit 0; }
+            pg_isready -h localhost -p 5432 -q && curl -s -o /dev/null http://127.0.0.1:8000 && ch_up && mongo_up && { echo "all up"; exit 0; }
             sleep 2
           done
-          echo "the databases didn't start"; exit 1
+          echo "the databases didn't start"
+          pg_isready -h localhost -p 5432 || true
+          curl -s -o /dev/null -w "DynamoDB Local: %{http_code}\n" http://127.0.0.1:8000 || true
+          curl -s http://127.0.0.1:8123/ping || echo "ClickHouse: no answer"
+          mongo_up || echo "MongoDB: no answer"
+          exit 1
 
       # ----- Build ----------------------------------------------------------------
       - name: "Ubuntu: window libraries (to build against)"
@@ -139,11 +161,13 @@ jobs:
         run: |
           tags=""
           if [ "$RUNNER_OS" = Linux ]; then tags=gtk3; fi # Ubuntu 22.04's window libraries, as the .deb is built
+          if [ "$RUNNER_OS" != Windows ]; then export SPYDB_CLICKHOUSE=http://127.0.0.1:8123; fi # no ClickHouse on Windows: its tests skip
           SPYDB_TEST_USER="$E2E_PG_USER" go test -tags "$tags" ./... -count=1
 
       - name: The app in Chrome (e2e/run.mjs)
         if: ${{ !cancelled() }} # even if a Go test failed: this says what works for a person
-        run: node e2e/run.mjs
+        run: |
+          if [ "$RUNNER_OS" = Windows ]; then node e2e/run.mjs postgres dynamo mongo; else node e2e/run.mjs; fi
 
       - name: "Ubuntu: the real window opens, on a virtual screen"
         if: ${{ !cancelled() && runner.os == 'Linux' }}

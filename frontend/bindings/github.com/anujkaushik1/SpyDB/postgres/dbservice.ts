@@ -65,6 +65,23 @@ export function Connect(cfg: $models.DBConfig): $CancellablePromise<$models.Conn
 }
 
 /**
+ * CreateTable makes the table, in one transaction: all of it or nothing.
+ */
+export function CreateTable(t: $models.NewTable): $CancellablePromise<void> {
+    return $Call.ByID(2285990189, t);
+}
+
+/**
+ * CreateTableSQL is the SQL that CreateTable would run for t: the CREATE
+ * TABLE, then a COMMENT ON TABLE when there's a comment; or, as Problem,
+ * what the form still needs. (A method, so the form can ask as you type; a
+ * problem is a value, not an error, so half-typed forms don't fill the log.)
+ */
+export function CreateTableSQL(t: $models.NewTable): $CancellablePromise<$models.TablePreview> {
+    return $Call.ByID(972505511, t);
+}
+
+/**
  * DefaultConfig returns the values that pre-fill the connection form.
  */
 export function DefaultConfig(): $CancellablePromise<$models.DBConfig> {
@@ -112,6 +129,14 @@ export function DeleteQuery(id: string): $CancellablePromise<void> {
  */
 export function DeleteRows(target: $models.EditTarget, rows: $models.RowDelete[] | null): $CancellablePromise<number> {
     return $Call.ByID(404311757, target, rows);
+}
+
+/**
+ * DescribeTable reads a table's facts, columns, indexes and foreign keys
+ * from Postgres's catalogs (three small queries on the pool).
+ */
+export function DescribeTable(schema: string, table: string): $CancellablePromise<$models.TableDescription> {
+    return $Call.ByID(1096516442, schema, table);
 }
 
 /**
@@ -205,6 +230,14 @@ export function PreviewImport(opts: $models.ImportOptions): $CancellablePromise<
 }
 
 /**
+ * ReadCreateTable reads a CREATE TABLE (and its COMMENT ON TABLE) back into
+ * the form's NewTable, so an edit in the SQL pane updates the form.
+ */
+export function ReadCreateTable(sql: string): $CancellablePromise<$models.TableRead> {
+    return $Call.ByID(3362400745, sql);
+}
+
+/**
  * RenameQuery changes only a saved query's name.
  */
 export function RenameQuery(id: string, name: string): $CancellablePromise<$models.SavedQuery> {
@@ -239,7 +272,24 @@ export function RunQuery(tab: string, sql: string): $CancellablePromise<$models.
 }
 
 /**
+ * SaveChanges applies the grid's edits (UPDATEs, as SaveRows does) and adds
+ * its new rows (INSERTs) in one transaction: everything is written, or
+ * nothing. The edits run first, so a new row can take a unique value that
+ * an edit gave up. The checks are SaveRows's: the rows were read over this
+ * connection from this very table, which can be changed, and the writes
+ * run as the editor's role with its settings.
+ */
+export function SaveChanges(target: $models.EditTarget, edits: $models.RowEdit[] | null, inserts: $models.RowInsert[] | null): $CancellablePromise<$models.Changes> {
+    return $Call.ByID(1969412867, target, edits, inserts);
+}
+
+/**
  * SaveConnection adds c to Saved, or updates the saved connection with c.ID.
+ * The connect screen calls it on every connect that works, so nothing has
+ * to be saved by hand: with no ID, a saved connection to the same server,
+ * login and database is updated rather than doubled, keeping its name
+ * unless c brings one; with no name, a new one is named after its database
+ * and host ("shop @ db.example").
  */
 export function SaveConnection(c: $models.SavedConnection): $CancellablePromise<$models.SavedConnection> {
     return $Call.ByID(106705906, c);

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/anujkaushik1/SpyDB/inlist"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -35,6 +36,12 @@ type TableColumn struct {
 	Type       string `json:"type"`     // short type, e.g. int4, numeric(12,2), timestamptz
 	Category   string `json:"category"` // number, bool, time, json, text or other (for colouring)
 	PrimaryKey bool   `json:"primaryKey"`
+	// For a new row (Clone row): HasDefault means Postgres fills the column
+	// when the row leaves it out (a DEFAULT, serial or identity); Generated
+	// means only Postgres sets it (GENERATED ALWAYS: an identity or a stored
+	// expression), so a new row gives it no value.
+	HasDefault bool `json:"hasDefault"`
+	Generated  bool `json:"generated"`
 }
 
 // TablePage is one page of rows.
@@ -51,9 +58,13 @@ type TablePage struct {
 // Filter SQL per operator; %s is the quoted column, $%d the value parameter.
 // Comparisons cast the value to the column's own type, so `id = 5` works on
 // an int column and bad input ("abc" for an int) gets Postgres's own error.
+// in and not_in take their values (inlist.Split) as one text array, each
+// cast the same way; the planner turns the subquery into an index lookup.
 var filterOperators = map[string]string{
 	"eq":          "%s = CAST($%d::text AS %s)",
 	"neq":         "%s <> CAST($%d::text AS %s)",
+	"in":          "%s IN (SELECT CAST(v AS %s) FROM unnest($%d::text[]) AS v)",
+	"not_in":      "%s NOT IN (SELECT CAST(v AS %s) FROM unnest($%d::text[]) AS v)",
 	"gt":          "%s > CAST($%d::text AS %s)",
 	"gte":         "%s >= CAST($%d::text AS %s)",
 	"lt":          "%s < CAST($%d::text AS %s)",
@@ -64,6 +75,8 @@ var filterOperators = map[string]string{
 	"is_not_null": "%s IS NOT NULL",
 }
 
+// Postgres 9.6 has no attidentity and 11 no attgenerated: they are read
+// through to_jsonb(a), which gives NULL for a field the row hasn't got.
 // The cast type is the column's type without its length or precision,
 // under its own schema and internal name (pg_catalog."varchar", not
 // character varying(3)), and for a domain its base type: an explicit cast to
@@ -81,7 +94,10 @@ SELECT a.attname,
             SELECT bt.typbasetype, base.depth + 1 FROM base JOIN pg_catalog.pg_type bt ON bt.oid = base.oid WHERE bt.typtype = 'd')
         SELECT pg_catalog.format('%I.%I', bn.nspname, bt.typname)
         FROM base JOIN pg_catalog.pg_type bt ON bt.oid = base.oid JOIN pg_catalog.pg_namespace bn ON bn.oid = bt.typnamespace
-        ORDER BY base.depth DESC LIMIT 1)
+        ORDER BY base.depth DESC LIMIT 1),
+       a.atthasdef,
+       coalesce(pg_catalog.to_jsonb(a) ->> 'attidentity', ''),
+       coalesce(pg_catalog.to_jsonb(a) ->> 'attgenerated', '')
 FROM pg_catalog.pg_attribute a
 JOIN pg_catalog.pg_class c ON c.oid = a.attrelid
 JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
@@ -211,10 +227,15 @@ func tableColumns(ctx context.Context, q querier, schema, table string) ([]colum
 	var columns []column
 	for rows.Next() {
 		var c column
-		var typname, category string
-		if err := rows.Scan(&c.Name, &c.sqlType, &typname, &category, &c.PrimaryKey, &c.castType); err != nil {
+		var typname, category, identity, generated string
+		var hasDef bool
+		if err := rows.Scan(&c.Name, &c.sqlType, &typname, &category, &c.PrimaryKey, &c.castType, &hasDef, &identity, &generated); err != nil {
 			return nil, err
 		}
+		// attidentity (Postgres 10+) and attgenerated (12+) are read through
+		// to_jsonb, which gives "" on a server without them.
+		c.HasDefault = hasDef || identity != ""
+		c.Generated = identity == "a" || generated != ""
 		c.typCategory = category
 		c.Type = shortType(c.sqlType, typname, category)
 		c.Category = valueCategory(typname, category)
@@ -266,6 +287,13 @@ func buildTableQuery(q TableQuery, columns []column, extra []string) (string, []
 			}
 			args = append(args, value)
 			where = append(where, fmt.Sprintf(pattern, col, len(args)))
+		case "in", "not_in":
+			values := inlist.Split(f.Value)
+			if len(values) == 0 {
+				return "", nil, fmt.Errorf("Give the %s filter on %s at least one value, separated by commas.", strings.ReplaceAll(f.Operator, "_", " "), c.Name)
+			}
+			args = append(args, values)
+			where = append(where, fmt.Sprintf(pattern, col, c.sqlType, len(args)))
 		default:
 			args = append(args, f.Value)
 			where = append(where, fmt.Sprintf(pattern, col, len(args), c.sqlType))

@@ -59,12 +59,13 @@ function jsonObjects(columns: Column[], rows: Row[], indent: string) {
   })
 }
 
-// One Postgres text value as a JSON literal: number, true / false, null,
-// embedded json, or a string.
+// One text value as a JSON literal: number, true / false (Postgres's t / f
+// or ClickHouse's true / false), null, embedded json, or a string.
 export function jsonLiteral(value: string | null | undefined, category: string) {
   if (value == null) return 'null'
   if (category === 'number' && JSON_NUMBER.test(value)) return value
-  if (category === 'bool' && (value === 't' || value === 'f')) return value === 't' ? 'true' : 'false'
+  if (category === 'bool' && (value === 't' || value === 'true')) return 'true'
+  if (category === 'bool' && (value === 'f' || value === 'false')) return 'false'
   if (category === 'json') {
     try {
       JSON.parse(value)
