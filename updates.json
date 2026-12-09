@@ -1,8 +1,8 @@
 {
   "about": "Read by SpyDB when it opens. A copy older than its platform's minimum must update: the update window has no Later button. Raise mac, ubuntu or windows (or more than one) to the new version to require it there.",
   "minimum": {
-    "mac": "0.3.5",
-    "ubuntu": "0.3.5",
-    "windows": "0.3.5"
+    "mac": "0.3.6",
+    "ubuntu": "0.3.6",
+    "windows": "0.3.6"
   }
 }
