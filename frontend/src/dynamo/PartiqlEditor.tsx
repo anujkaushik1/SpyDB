@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Service as Dynamo, type PartiQLResult, type TableDetails } from '../../bindings/github.com/anujkaushik1/SpyDB/dynamo'
 import Banner, { errorMessage } from '../Banner'
 import DataGrid from '../DataGrid'
@@ -9,6 +9,8 @@ import { splitStatements, statementAt } from '../sqlStatements'
 import { itemColumns, itemRows, type Item, type NewField } from './itemGrid'
 import { itemKey } from './itemStore'
 import { useItemStore } from './useItemStore'
+import { firstLine, partiqlRunRows } from '../history'
+import { HistoryContext } from '../historyContext'
 
 // What the table tab (or a PartiQL tab) places on screen, as with SqlEditor:
 // the editor, a strip above the grid, and the results (null: none to show).
@@ -45,6 +47,8 @@ export default function PartiqlEditor({ initialStatement, active, leading, layou
   const [hasSelection, setHasSelection] = useState(false)
   const [outcome, setOutcome] = useState<Outcome>({ kind: 'idle' })
   const code = useRef<SqlCodeEditorHandle>(null)
+  // The query history of this tab's connection: every run goes there (App).
+  const recordRun = useContext(HistoryContext)
   const running = useRef<{ cancel: () => void } | null>(null)
   const runSeq = useRef(0)
   const cancelled = useRef(0)
@@ -62,9 +66,16 @@ export default function PartiqlEditor({ initialStatement, active, leading, layou
 
   const busy = outcome.kind === 'running'
 
-  const execute = async (statements: string[]) => {
+  // A run is one history entry: the text as run (source), with every statement in it.
+  const execute = async (statements: string[], source: string) => {
     if (statements.length === 0) return
     const seq = ++runSeq.current
+    const started = performance.now()
+    const record = (error: string) => recordRun?.({
+      sql: source.trim(), error,
+      ...(error ? { rows: -1, affected: false } : partiqlRunRows(runs.map((r) => ({ select: r.result.select, items: r.result.items?.length ?? 0 })))),
+      durationMs: error ? Math.round(performance.now() - started) : runs.reduce((sum, r) => sum + r.result.durationMs, 0),
+    })
     dirty.current.clear()
     onDirtyChange?.(false)
     setOutcome({ kind: 'running' })
@@ -81,6 +92,7 @@ export default function PartiqlEditor({ initialStatement, active, leading, layou
       } catch (err) {
         if (seq !== runSeq.current) return
         if (wrote) onChanged?.()
+        record(cancelled.current === seq ? 'Cancelled' : firstLine(errorMessage(err)))
         setOutcome(cancelled.current === seq ? { kind: 'cancelled' } : { kind: 'error', message: errorMessage(err), runs, statement, seq })
         return
       } finally {
@@ -88,6 +100,7 @@ export default function PartiqlEditor({ initialStatement, active, leading, layou
       }
     }
     if (wrote) onChanged?.()
+    record('')
     setOutcome({ kind: 'done', runs, seq })
   }
 
@@ -95,12 +108,13 @@ export default function PartiqlEditor({ initialStatement, active, leading, layou
   const run = () => {
     if (!code.current || busy) return
     const { from, to } = code.current.selection()
-    execute(statementsOf(from !== to ? text.slice(from, to) : text))
+    const source = from !== to ? text.slice(from, to) : text
+    execute(statementsOf(source), source)
   }
   const runCurrent = () => {
     if (!code.current || busy) return
     const statement = statementAt(text, code.current.cursor())
-    if (statement) execute(statementsOf(statement.text))
+    if (statement) execute(statementsOf(statement.text), statement.text)
   }
   const cancel = () => {
     cancelled.current = runSeq.current

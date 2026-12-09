@@ -3,6 +3,7 @@
 // the table spydb_ui_test, which run.mjs makes (and drops) in the test
 // database.
 import { CAPTURE_COPIES, check, MOD, SHIFT, sleep } from './cdp.mjs'
+import { postgresKept } from './kept.mjs'
 
 export default async function postgres(p, { shots, pg, sql }) {
 const { evaluate, click, clickWith, dblclick, rightClick, key, type, waitFor, shot } = p
@@ -1343,4 +1344,7 @@ check('typing “nord”, Enter: Nord, the first match, not the row Dracula was 
 await sleep(500) // the file is written
 await evaluate(`localStorage.clear(); setTimeout(() => location.reload(), 50)`); await sleep(2500)
 check('after a reload with the web view’s storage cleared, the page starts with Nord: kept on disk', await waitFor(`document.documentElement.dataset.themeId === 'nord' && document.documentElement.dataset.theme === 'dark'`, 20000), await evaluate(`document.documentElement.dataset.themeId`))
+
+// The query history and the tabs kept for the next start (kept.mjs), on the page started again above.
+await postgresKept(p, { shots, pg, sql })
 }

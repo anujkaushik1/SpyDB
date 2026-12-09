@@ -4,6 +4,7 @@
 // tables (dynamo-local.mjs) and the test Postgres; run by run.mjs.
 import { CAPTURE_COPIES, check, MOD, SHIFT, sleep } from './cdp.mjs'
 import { changedKeys, ddb, getItem, scanItems, snapshot } from './dynamo-local.mjs'
+import { dynamoKept } from './kept.mjs'
 
 export default async function dynamo(p, { shots, pg }) {
 const { evaluate, click, clickWith, dblclick, rightClick, key, type, waitFor, shot } = p
@@ -821,4 +822,7 @@ await ddb('PutItem', { TableName: 'events', Item: { id: { S: ev }, kind: { S: 'c
 }
 
 check('no page errors', p.errors.length === 0, p.errors)
+
+// The query history and the tabs kept for the next start (kept.mjs).
+await dynamoKept(p)
 }

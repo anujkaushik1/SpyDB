@@ -9,6 +9,8 @@ import type { QueryResultLike, SqlApi, StatementResultLike } from './sqlApi'
 import SqlCodeEditor, { type SqlCodeEditorHandle } from './SqlCodeEditor'
 import { SqlSchemaContext } from './sqlSchema'
 import { statementAt } from './sqlStatements'
+import { firstLine, sqlRunRows } from './history'
+import { HistoryContext } from './historyContext'
 
 type QueryFailure = { message: string; hint?: string; detail?: string; line?: number; column?: number }
 
@@ -65,6 +67,8 @@ export default function SqlEditor({ api, tabId, initialSql, active, leading, onS
   const [outcome, setOutcome] = useState<Outcome>({ kind: 'idle' })
   const code = useRef<SqlCodeEditorHandle>(null)
   const schema = useContext(SqlSchemaContext)
+  // The query history of this tab's connection: every run goes there (App).
+  const recordRun = useContext(HistoryContext)
   const runningCall = useRef<{ cancel: () => void } | null>(null)
   // Each run gets a number; replies for an older run are ignored.
   const runSeq = useRef(0)
@@ -97,16 +101,20 @@ export default function SqlEditor({ api, tabId, initialSql, active, leading, onS
     dirtyResults.current.clear()
     onDirtyChange?.(false)
     setOutcome({ kind: 'running' })
+    const started = performance.now()
     const call = api.RunQuery(tabId, text)
     runningCall.current = call
     try {
       const result = await call
       if (seq !== runSeq.current) return
+      recordRun?.({ sql: text, durationMs: result.durationMs, ...sqlRunRows(result.results), error: '' })
       setOutcome({ kind: 'done', result })
       onRan()
       if (changesSchema(text)) onSchemaChange()
     } catch (err) {
       if (seq !== runSeq.current) return
+      const failed = cancelledRun.current === seq ? 'Cancelled' : firstLine(errorMessage(err))
+      recordRun?.({ sql: text, durationMs: Math.round(performance.now() - started), rows: -1, affected: false, error: failed })
       if (cancelledRun.current === seq) {
         setOutcome({ kind: 'cancelled' })
         return

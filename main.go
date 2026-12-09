@@ -39,6 +39,8 @@ func main() {
 			application.NewService(&clickhouse.Service{}),
 			application.NewService(zoom),
 			application.NewService(&ThemeService{}),
+			application.NewService(&HistoryService{}), // the queries you ran (history.go)
+			application.NewService(&SessionService{}), // the tabs to reopen (session.go)
 			application.NewService(&updater.Service{}),
 		},
 		Assets: application.AssetOptions{

@@ -37,8 +37,12 @@ type DraftFilter = TableFilter & { key: number }
 const emptyFilter = (key: number): DraftFilter => ({ key, column: '', operator: 'eq', value: '' })
 
 // Filters to show the tab with, e.g. from following a foreign key; a new seq
-// applies them again (the tab may already be open).
-export type FilterPreset = { filters: TableFilter[]; seq: number }
+// applies them again (the tab may already be open). A tab that comes back
+// after a restart (session.ts) starts with its sort and hidden columns too.
+export type FilterPreset = { filters: TableFilter[]; seq: number; sort?: Sort; hidden?: string[] }
+
+// What a table tab shows beyond its filters: kept for the next start.
+export type TableViewState = { sort: Sort; hidden: string[] }
 
 // Where a foreign key value points: the table and the filters that find its row.
 export type FollowTarget = { schema: string; table: string; qualifiedName: string; filters: TableFilter[] }
@@ -52,6 +56,7 @@ type Props = {
   onDirtyChange: (dirty: boolean) => void // unsaved cell edits in this tab
   onFollow: (target: FollowTarget) => void
   onFiltersChange?: (filters: TableFilter[]) => void // the applied filters, for Duplicate
+  onViewChange?: (view: TableViewState) => void // the sort and the hidden columns, for the next start
   refreshSignal?: number // ⌘R / Ctrl+R: a change reloads the rows, as ↻ does
   onView?: (view: GridView) => void // Compare: the rows loaded
   marks?: GridMarks // Compare: the differences to draw
@@ -60,7 +65,7 @@ type Props = {
 // One table or view: rows a page at a time with sorting and filters
 // (api.TableData). Clicking </> swaps the filter bar for a SQL editor;
 // the rows stay below until a query returns rows of its own.
-export default function TableTab({ api, table, tabId, preset, onSchemaChange, onDirtyChange, onFollow, onFiltersChange, refreshSignal, onView, marks }: Props) {
+export default function TableTab({ api, table, tabId, preset, onSchemaChange, onDirtyChange, onFollow, onFiltersChange, onViewChange, refreshSignal, onView, marks }: Props) {
   const [sqlMode, setSqlMode] = useState(false)
   // Unsaved edits in the table's rows and in query results, shown as a dot on the tab.
   const [rowsDirty, setRowsDirty] = useState(false)
@@ -94,6 +99,7 @@ export default function TableTab({ api, table, tabId, preset, onSchemaChange, on
           preset={preset}
           onFollow={onFollow}
           onFiltersChange={onFiltersChange}
+          onViewChange={onViewChange}
           onImported={onSchemaChange}
           toggle={<SqlModeToggle on={false} onToggle={toggleSql} />}
           reloadSignal={reloadSignal}
@@ -116,6 +122,7 @@ type TableViewProps = {
   preset?: FilterPreset
   onFollow: (target: FollowTarget) => void
   onFiltersChange?: (filters: TableFilter[]) => void
+  onViewChange?: (view: TableViewState) => void
   onImported: () => void // rows were imported: refresh the sidebar's counts
   toggle: ReactNode // the </> button, at the start of the filter bar
   reloadSignal: number // a change reloads the rows
@@ -128,18 +135,19 @@ type TableViewProps = {
   marks?: GridMarks
 }
 
-function TableView({ api, table, preset, onFollow, onFiltersChange, onImported, toggle, reloadSignal, top, notice, results, showResults, onDirtyChange, onView, marks }: TableViewProps) {
+function TableView({ api, table, preset, onFollow, onFiltersChange, onViewChange, onImported, toggle, reloadSignal, top, notice, results, showResults, onDirtyChange, onView, marks }: TableViewProps) {
   const [importOpen, setImportOpen] = useState(false)
   const [page, setPage] = useState(0)
-  const [sort, setSort] = useState<Sort>(null)
+  const [sort, setSort] = useState<Sort>(preset?.sort ?? null)
   const nextKey = useRef(1)
   const draftOf = (filters: TableFilter[]) =>
     filters.length > 0 ? filters.map((f) => ({ ...f, key: nextKey.current++ })) : [emptyFilter(nextKey.current++)]
   const [draft, setDraft] = useState<DraftFilter[]>(() => draftOf(preset?.filters ?? []))
   const [applied, setApplied] = useState<TableFilter[]>(preset?.filters ?? [])
   // The columns not drawn (Columns, or a header's right-click menu): only drawn, never read less.
-  const [hiddenColumns, setHiddenColumns] = useState<string[]>([])
+  const [hiddenColumns, setHiddenColumns] = useState<string[]>(preset?.hidden ?? [])
   useEffect(() => onFiltersChange?.(applied), [applied])
+  useEffect(() => onViewChange?.({ sort, hidden: hiddenColumns }), [sort, hiddenColumns])
   const [foreignKeys, setForeignKeys] = useState<GridForeignKey[]>([])
   const [reloadToken, setReloadToken] = useState(0)
   const [data, setData] = useState<TablePageLike | null>(null)

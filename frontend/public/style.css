@@ -2973,3 +2973,71 @@ body.resizing-rows * { cursor: row-resize !important; user-select: none !importa
 .ct-chip:disabled { opacity: 0.5; cursor: default; }
 .ct-remove { margin-left: auto; }
 .ct-add { align-self: flex-start; }
+
+/* ----- Query history (the rail's History) and the note on tabs left out at a restart -- */
+.hist-panel { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.hist-panel .sidebar-title { flex: 1; }
+.hist-all {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    margin: -2px 16px 6px;
+    font-size: 12px;
+    color: var(--text-muted);
+    cursor: pointer;
+}
+.hist-all input { margin: 0; accent-color: var(--focus); }
+.hist-item { border-radius: 7px; }
+.hist-item.highlighted,
+.hist-item:hover { background: var(--hover-weak); }
+.hist-open {
+    width: 100%;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    padding: 6px 8px;
+    font: inherit;
+    text-align: left;
+    color: var(--text-muted);
+    background: none;
+    border: none;
+    border-radius: 7px;
+    cursor: pointer;
+}
+.hist-open:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.hist-sql { display: flex; flex-direction: column; min-width: 0; }
+.hist-line {
+    overflow: hidden;
+    white-space: pre;
+    text-overflow: ellipsis;
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+    line-height: 1.45;
+    color: var(--text);
+}
+.hist-line mark { color: var(--text); background: rgba(122, 162, 247, 0.3); border-radius: 2px; }
+.hist-meta {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 2px 8px;
+    min-width: 0;
+    font-size: 11px;
+    color: var(--text-subtle);
+}
+.hist-when { display: inline-flex; align-items: center; gap: 3px; }
+.hist-when svg { width: 11px; height: 11px; }
+.hist-error { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--error); }
+.hist-meta .sq-db { max-width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.session-note {
+    flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 5px 8px 5px 16px;
+    font-size: 12.5px;
+    color: var(--text-muted);
+    background: var(--sidebar);
+    border-bottom: 1px solid var(--border);
+}
+.session-note span { flex: 1; min-width: 0; }
