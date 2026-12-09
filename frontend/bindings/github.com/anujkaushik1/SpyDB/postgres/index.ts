@@ -15,6 +15,7 @@ export type {
     DBConfig,
     DeleteEffects,
     EditTarget,
+    Explain,
     ForeignKey,
     ImportChoice,
     ImportColumn,

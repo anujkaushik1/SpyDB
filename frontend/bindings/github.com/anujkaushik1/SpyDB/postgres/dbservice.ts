@@ -157,6 +157,21 @@ export function Disconnect(): $CancellablePromise<void> {
 }
 
 /**
+ * ExplainQuery draws the plan of one statement for Visual explain. It never
+ * uses the editor's connection, where your SET and open transaction live:
+ * it copies that session's settings (role, search_path, …) to a separate
+ * connection from the pool, in a READ ONLY transaction it always rolls
+ * back. There it runs EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON), which runs
+ * the statement to measure it; a statement that writes (INSERT, UPDATE, a
+ * WITH … DELETE, nextval()…) is refused by the read-only transaction, and
+ * then only planned, with EXPLAIN (FORMAT JSON), which runs nothing.
+ * Wails cancels ctx when the frontend cancels the call (the Cancel button).
+ */
+export function ExplainQuery(sql: string): $CancellablePromise<$models.Explain> {
+    return $Call.ByID(4082075390, sql);
+}
+
+/**
  * ExportResult writes one statement's result from a tab's latest run to path:
  * exactly the rows the query returned. Results kept in full (up to
  * maxStoredRows) are written from memory, without running anything again.

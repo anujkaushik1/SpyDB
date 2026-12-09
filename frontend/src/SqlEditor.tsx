@@ -2,7 +2,8 @@ import { useContext, useEffect, useMemo, useRef, useState, type ReactNode } from
 import Banner, { errorMessage } from './Banner'
 import DataGrid, { type GridColumn } from './DataGrid'
 import ExportMenu, { type ExportChoice } from './ExportMenu'
-import { ChevronIcon, ChevronLeftIcon, PlayIcon, Spinner } from './icons'
+import { ChevronIcon, ChevronLeftIcon, ExplainIcon, PlayIcon, Spinner } from './icons'
+import ExplainView, { type ExplainLike } from './ExplainView'
 import { typeCategory } from './tableMeta'
 import { shortcut } from './platform'
 import type { QueryResultLike, SqlApi, StatementResultLike } from './sqlApi'
@@ -12,14 +13,15 @@ import { statementAt } from './sqlStatements'
 import { firstLine, sqlRunRows } from './history'
 import { HistoryContext } from './historyContext'
 
-type QueryFailure = { message: string; hint?: string; detail?: string; line?: number; column?: number }
+type QueryFailure = { message: string; hint?: string; detail?: string; line?: number; column?: number; title?: string }
 
 type Outcome =
   | { kind: 'idle' }
-  | { kind: 'running' }
+  | { kind: 'running'; explaining?: boolean }
   | { kind: 'done'; result: QueryResultLike }
+  | { kind: 'explained'; explain: ExplainLike; seq: number }
   | { kind: 'error'; error: QueryFailure }
-  | { kind: 'cancelled' }
+  | { kind: 'cancelled'; explaining?: boolean }
 
 // Go's QueryError arrives as err.cause.
 type QueryErrorCause = Partial<{ hint: string; detail: string; position: number }>
@@ -153,6 +155,41 @@ export default function SqlEditor({ api, tabId, initialSql, active, leading, onS
     runningCall.current?.cancel() // Wails cancels the Go context; Go asks the database to stop
   }
 
+  // Visual explain / ⌘E (Postgres): the plan of the selection, or of the
+  // statement at the cursor. Go runs it on a separate connection, read-only,
+  // and always rolls it back; a statement that writes is only planned.
+  const explain = async () => {
+    if (!api.explain || !code.current || running) return
+    const { from, to } = code.current.selection()
+    const statement = from !== to ? { text: sql.slice(from, to), from } : statementAt(sql, code.current.cursor())
+    if (!statement || !statement.text.trim()) return
+    const seq = ++runSeq.current
+    setOutcome({ kind: 'running', explaining: true })
+    const call = api.explain(statement.text)
+    runningCall.current = call
+    try {
+      const result = await call
+      if (seq !== runSeq.current) return
+      setOutcome({ kind: 'explained', explain: result, seq })
+    } catch (err) {
+      if (seq !== runSeq.current) return
+      if (cancelledRun.current === seq) {
+        setOutcome({ kind: 'cancelled', explaining: true })
+        return
+      }
+      const cause: QueryErrorCause = (err as { cause?: QueryErrorCause }).cause ?? {}
+      const failure: QueryFailure = { title: 'Visual explain failed', message: errorMessage(err), hint: cause.hint || undefined, detail: cause.detail || undefined }
+      if (cause.position) {
+        const position = statement.from + cause.position
+        Object.assign(failure, lineAndColumn(sql, position))
+        code.current?.select(position - 1)
+      }
+      setOutcome({ kind: 'error', error: failure })
+    } finally {
+      if (seq === runSeq.current) runningCall.current = null
+    }
+  }
+
   const codeEditor = (
     <SqlCodeEditor
       ref={code}
@@ -164,6 +201,7 @@ export default function SqlEditor({ api, tabId, initialSql, active, leading, onS
       onSelectionChange={setHasSelection}
       onRun={run}
       onRunCurrent={runCurrent}
+      onExplain={api.explain && explain}
       onSave={onSave && (() => { if (sql.trim()) onSave(sql) })}
       onEscape={() => {
         if (!running) return false
@@ -178,6 +216,13 @@ export default function SqlEditor({ api, tabId, initialSql, active, leading, onS
       {saveState === 'saving' ? <><Spinner /> Saving…</> : saveState === 'saved' ? 'Saved' : 'Save'}
     </button>
   )
+  const explainButton = api.explain && !running && (
+    <button type="button" className="btn btn-secondary btn-sm sql-explain" onClick={explain} disabled={!sql.trim()}
+            title={`Visual explain: draw how Postgres runs ${hasSelection ? 'the selected statement' : 'the statement at the cursor'} (${shortcut('E')})`}>
+      <ExplainIcon /> {layout === 'playground' ? 'Visual explain' : 'Explain'}
+    </button>
+  )
+  const explainHint = api.explain ? ` · ${shortcut('E')} visual explain` : ''
   const runButton = running ? (
     <button type="button" className="btn btn-danger btn-sm" onClick={cancel}><Spinner /> Cancel</button>
   ) : (
@@ -192,9 +237,10 @@ export default function SqlEditor({ api, tabId, initialSql, active, leading, onS
       {codeEditor}
       <div className="sql-pane-bar">
         <p className="sql-pane-hint">
-          {running ? 'Esc to cancel' : `${shortcut('↵')} run · ${shortcut('⇧↵')} run the statement at the cursor · ${api.editorHint}`}
+          {running ? 'Esc to cancel' : `${shortcut('↵')} run · ${shortcut('⇧↵')} run the statement at the cursor${explainHint} · ${api.editorHint}`}
         </p>
         {saveButton}
+        {explainButton}
         {runButton}
       </div>
     </div>
@@ -204,10 +250,11 @@ export default function SqlEditor({ api, tabId, initialSql, active, leading, onS
       <div className="sql-bar-main">
         {codeEditor}
         <p className="sql-bar-hint">
-          {running ? 'Esc to cancel' : `${shortcut('↵')} to run · ${shortcut('⇧↵')} runs the statement at the cursor · ${api.editorHint}`}
+          {running ? 'Esc to cancel' : `${shortcut('↵')} to run · ${shortcut('⇧↵')} runs the statement at the cursor${explainHint} · ${api.editorHint}`}
         </p>
       </div>
       {saveButton}
+      {explainButton}
       {runButton}
     </div>
   )
@@ -218,25 +265,34 @@ export default function SqlEditor({ api, tabId, initialSql, active, leading, onS
 
   switch (outcome.kind) {
     case 'running':
-      notice = <p className="tab-notice"><Spinner /> Running…</p>
+      notice = <p className="tab-notice"><Spinner /> {outcome.explaining ? 'Explaining…' : 'Running…'}</p>
       break
     case 'cancelled':
       notice = (
         <div className="tab-notice-banner">
-          <Banner tone="info" title="Query cancelled" message={api.cancelledMessage} />
+          <Banner tone="info" title={outcome.explaining ? 'Visual explain cancelled' : 'Query cancelled'} message={api.cancelledMessage} />
         </div>
       )
       break
     case 'error': {
-      const { message, hint, detail, line, column } = outcome.error
+      const { message, hint, detail, line, column, title } = outcome.error
       const where = line ? ` Line ${line}, column ${column}.` : ''
       notice = (
         <div className="tab-notice-banner">
-          <Banner tone="error" title="Query failed" message={`${message}${where}${hint ? ` Hint: ${hint}` : ''}`} detail={detail} />
+          <Banner tone="error" title={title ?? 'Query failed'} message={`${message}${where}${hint ? ` Hint: ${hint}` : ''}`} detail={detail} />
         </div>
       )
       break
     }
+    case 'explained':
+      notice = (
+        <p className="tab-notice">
+          Visual explain{outcome.explain.analyzed ? '' : ' · estimates only, not run'}
+          <button type="button" className="link-btn tab-notice-action" onClick={showRows}>{layout === 'playground' ? 'Close' : 'Show table rows'}</button>
+        </p>
+      )
+      results = <ExplainView key={outcome.seq} explain={outcome.explain} />
+      break
     case 'done': {
       const statements = outcome.result.results ?? []
       const { runId, pageSize, durationMs, reconnected } = outcome.result

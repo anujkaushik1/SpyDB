@@ -154,6 +154,77 @@ check('result edit saved', sql(`select name from spydb_ui_test where id = 7`) ==
 sameExcept(before, [7], 'query result edit')
 check('…and the result shows it without rerunning', (await evaluate(`${cell('7', 'name')}?.innerText`)) === 'from results', null)
 await shot(`${shots}/p1-query.png`)
+// ===== Visual explain (⌘E, Postgres): the plan as steps with arrows. It runs on a separate connection in a READ ONLY
+// transaction that is always rolled back; a statement that writes is only planned, never run. =====
+{
+const explained = () => evaluate(`(() => { const v = __t.pane().querySelector('.vx'); if (!v) return null
+  return { verdict: v.querySelector('.vx-verdict')?.innerText ?? '', steps: [...v.querySelectorAll('.vx-node')].map((n) => n.querySelector('.vx-node-name').innerText),
+    tones: [...v.querySelectorAll('.vx-node')].map((n) => [...n.classList].find((c) => c.startsWith('t-'))), stores: [...v.querySelectorAll('.vx-store-name')].map((e) => e.innerText),
+    notes: [...v.querySelectorAll('.vx-note')].map((e) => e.innerText), notice: __t.pane().querySelector('.tab-notice')?.innerText ?? '' } })()`)
+const sqlIs = async (text) => { await click(`__t.pane().querySelector('.cm-content')`); await key('a', MOD); await type(text) }
+const explainState = () => sql(`select count(*) || ' ' || md5(string_agg(t::text, ',' order by id)) from spydb_ui_explain t`)
+const before = explainState()
+check('the query tab has a Visual explain button, and the hint names its key', await waitFor(`!!__t.pane().querySelector('.sql-explain') && __t.pane().querySelector('.sql-pane-hint')?.innerText.includes('visual explain')`),
+  await evaluate(`__t.pane().querySelector('.sql-pane-hint')?.innerText`))
+await sqlIs(`select * from spydb_ui_explain where user_id = 'u42'`)
+await key('e', MOD)
+check('⌘E on a lookup by an indexed column: the steps drawn, the index read green, the index above its step, the verdict says the index',
+  await waitFor(`__t.pane().querySelector('.vx-verdict')?.innerText === 'Index used: spydb_ui_explain_user'`, 15000), await explained())
+{ const e = await explained()
+  check('…drawn inputs first: a Bitmap Index Scan into a Bitmap Heap Scan (or one Index Scan), the index and the table above them', JSON.stringify(e.steps) === '["Bitmap Index Scan","Bitmap Heap Scan"]' || JSON.stringify(e.steps) === '["Index Scan"]', e)
+  check('…every step green', e.tones.every((t) => t === 't-ok') && e.stores.includes('spydb_ui_explain_user'), e)
+  check('…the figures: execution and planning time, 25 rows', await evaluate(`(() => { const f = [...__t.pane().querySelectorAll('.vx-fig')].map((x) => x.innerText.replace(/\\s+/g, ' ')); return f.some((x) => /^EXECUTION [\\d.]+ ms$/.test(x)) && f.some((x) => /^PLANNING [\\d.]+ ms$/.test(x)) && f.includes('ROWS 25') })()`),
+    await evaluate(`[...__t.pane().querySelectorAll('.vx-fig')].map((x) => x.innerText)`)) }
+await click(`__t.pane().querySelector('.vx-node')`) // the first drawn: the index read
+check('a click on a step: its plain words and its numbers below', await waitFor(`/^(Bitmap Index Scan|Index Scan)/.test(__t.pane().querySelector('.vx-detail h3')?.innerText ?? '') && __t.pane().querySelector('.vx-detail')?.innerText.includes('spydb_ui_explain_user') && __t.pane().querySelector('.vx-facts')?.innerText.includes('Index Cond')`),
+  await evaluate(`__t.pane().querySelector('.vx-detail')?.innerText`))
+await shot(`${shots}/p-explain-index.png`)
+check('…and the Run button stays in view beside it (a wide plan scrolls in its own box)', await evaluate(`(() => { const b = __t.pane().querySelector('.sql-run').getBoundingClientRect(); const p = __t.pane().getBoundingClientRect(); return b.right <= p.right + 1 && b.width > 20 })()`),
+  await evaluate(`[__t.pane().querySelector('.sql-run')?.getBoundingClientRect().right, __t.pane().getBoundingClientRect().right]`))
+
+await click(`[...__t.pane().querySelectorAll('.vx-tab')].find((b) => b.innerText === 'Plan text')`)
+check('Plan text: the plan as psql prints it, the picked step marked', await waitFor(`(() => { const t = __t.pane().querySelector('.vx-text')?.innerText ?? ''; return /Bitmap Heap Scan on spydb_ui_explain|Index Scan using spydb_ui_explain_user/.test(t) && /Execution Time: [\\d.]+ ms/.test(t) && !!__t.pane().querySelector('.vx-text-line.picked') })()`),
+  await evaluate(`__t.pane().querySelector('.vx-text')?.innerText`))
+await shot(`${shots}/p-explain-text.png`)
+await click(`[...__t.pane().querySelectorAll('.vx-tab')].find((b) => b.innerText === 'Visual explain')`)
+
+await sqlIs(`select * from spydb_ui_explain where n = 7`)
+await click(`__t.pane().querySelector('.sql-explain')`)
+check('a filter on a column with no index: the full read red, and the verdict says so',
+  await waitFor(`__t.pane().querySelector('.vx-verdict')?.innerText === 'Full table read: spydb_ui_explain'`, 15000), await explained())
+check('…the step says how many rows it read and dropped, and the index to add is offered',
+  await waitFor(`/Reads 50,000 rows to keep 50 \\(99\\.9%? dropped\\)|Reads 50,000 rows to keep 50/.test(__t.pane().querySelector('.vx-node.t-bad')?.innerText ?? '') && __t.pane().querySelector('.vx-hint pre')?.innerText === 'CREATE INDEX CONCURRENTLY ON spydb_ui_explain (n);'`),
+  await evaluate(`[__t.pane().querySelector('.vx-node.t-bad')?.innerText, __t.pane().querySelector('.vx-hint pre')?.innerText]`))
+await shot(`${shots}/p-explain-seq.png`)
+
+for (const write of [`delete from spydb_ui_explain where n < 500`, `update spydb_ui_explain set n = 0`,
+  `with d as (delete from spydb_ui_explain where id < 10 returning *) select * from d`, `explain analyze insert into spydb_ui_explain values (999999, 'x', 1)`,
+  `create table spydb_ui_explain_copy as select * from spydb_ui_explain`]) {
+  await sqlIs(write)
+  await key('e', MOD)
+  check(`"${write.slice(0, 48)}…": estimates only, not run, and it says so`, await waitFor(`/estimates only, not run/.test(__t.pane().querySelector('.tab-notice')?.innerText ?? '') && /didn.t run it/.test(__t.pane().querySelector('.vx-note')?.innerText ?? '')`, 15000), await explained())
+  check('…nothing changed in Postgres', explainState() === before && sql(`select count(*) from pg_class where relname = 'spydb_ui_explain_copy'`) === '0', explainState())
+}
+
+await sqlIs(`select nosuchcolumn from spydb_ui_explain`)
+await key('e', MOD)
+check('a mistake: "Visual explain failed", with where it is', await waitFor(`/Visual explain failed/.test(__t.pane().querySelector('.tab-notice-banner')?.innerText ?? '') && /column 8/.test(__t.pane().querySelector('.tab-notice-banner')?.innerText ?? '')`, 15000),
+  await evaluate(`__t.pane().querySelector('.tab-notice-banner')?.innerText`))
+
+await sqlIs(`select pg_sleep(30), 'spydb e2e explain cancel'`)
+await key('e', MOD)
+await waitFor(`/Explaining/.test(__t.pane().querySelector('.tab-notice')?.innerText ?? '')`)
+await sleep(400)
+await click(`[...__t.pane().querySelectorAll('button')].find((b) => b.innerText.trim() === 'Cancel')`)
+check('Cancel stops it: "Visual explain cancelled"', await waitFor(`/Visual explain cancelled/.test(__t.pane().querySelector('.tab-notice-banner')?.innerText ?? '')`, 10000),
+  await evaluate(`__t.pane().querySelector('.tab-notice-banner, .tab-notice')?.innerText`))
+let left = '1'
+for (let i = 0; i < 30 && left !== '0'; i++) { left = sql(`select count(*) from pg_stat_activity where query like '%spydb e2e explain cancel%' and pid <> pg_backend_pid() and state <> 'idle'`); if (left !== '0') await sleep(200) }
+check('…and nothing of it runs or waits in Postgres', left === '0', left)
+
+await sqlIs('SELECT * FROM spydb_ui_test ORDER BY id'); await key('Enter', MOD)
+await waitFor(`__t.grid()?.querySelectorAll('tbody tr').length === 19`)
+}
 // ----- The JSON view's search, on a long document (every row as JSON) -----
 await click(`[...document.querySelectorAll('.tree-item')].find((b) => b.innerText.includes('spydb_ui_test'))`)
 await waitFor(`__t.grid()?.querySelectorAll('tbody tr').length === 19`)

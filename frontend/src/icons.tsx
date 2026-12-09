@@ -331,3 +331,12 @@ export const ClickHouseLogo = () => (
     <rect x="21.333" y="10" width="2.667" height="4"/>
   </Mark>
 )
+
+// Visual explain: two steps, an arrow from one to the other.
+export const ExplainIcon = () => (
+  <Icon>
+    <rect x="3" y="4" width="7" height="5" rx="1"/>
+    <rect x="14" y="15" width="7" height="5" rx="1"/>
+    <path d="M6.5 9v4.5a2 2 0 0 0 2 2H14"/>
+  </Icon>
+)
