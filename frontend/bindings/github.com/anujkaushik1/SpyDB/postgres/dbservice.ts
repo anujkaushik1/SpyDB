@@ -272,6 +272,18 @@ export function RunQuery(tab: string, sql: string): $CancellablePromise<$models.
 }
 
 /**
+ * SaveChanges applies the grid's edits (UPDATEs, as SaveRows does) and adds
+ * its new rows (INSERTs) in one transaction: everything is written, or
+ * nothing. The edits run first, so a new row can take a unique value that
+ * an edit gave up. The checks are SaveRows's: the rows were read over this
+ * connection from this very table, which can be changed, and the writes
+ * run as the editor's role with its settings.
+ */
+export function SaveChanges(target: $models.EditTarget, edits: $models.RowEdit[] | null, inserts: $models.RowInsert[] | null): $CancellablePromise<$models.Changes> {
+    return $Call.ByID(1969412867, target, edits, inserts);
+}
+
+/**
  * SaveConnection adds c to Saved, or updates the saved connection with c.ID.
  * The connect screen calls it on every connect that works, so nothing has
  * to be saved by hand: with no ID, a saved connection to the same server,

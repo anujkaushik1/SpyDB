@@ -778,6 +778,98 @@ await waitFor(`!document.querySelector('.create-table')`)
 await openTable('spydb_ui_pair')
 check('three short columns stay short: the last ends well before the pane’s edge, the rest is filler', await evaluate(`(() => { const g = __t.grid(); const w = g.getBoundingClientRect(); const ths = [...g.querySelectorAll('thead th[data-col]')]; const last = ths[ths.length - 1].getBoundingClientRect(); return ths.length === 3 && last.width < 220 && last.right < w.right - 300 && !!g.querySelector('th.grid-filler') })()`),
   await evaluate(`[...__t.grid().querySelectorAll('thead th[data-col]')].map((th) => Math.round(th.getBoundingClientRect().width))`))
+// ===== Clone row: right-click → Clone row puts a copy above the rows, unsaved: the key and the generated column DEFAULT
+// (Postgres fills them), every other value copied. ⌘S writes the new rows with the edits in one transaction:
+// everything or nothing; each refusal leaves the table as it was. =====
+await click(`[...document.querySelectorAll('.tree-item')].find((b) => b.innerText.includes('spydb_ui_auto'))`)
+await waitFor(`document.querySelector('.tab.active .tab-title')?.innerText === 'spydb_ui_auto' && [...document.querySelectorAll('.tab-panel')].find((e) => !e.hidden)?.querySelectorAll('.rows-pane .grid-wrap tbody.grid-rows tr').length === 3`)
+await evaluate(helpers)
+const autoSnap = () => tableSnap('spydb_ui_auto', 'id')
+const newRows = () => evaluate(`__t.grid().querySelectorAll('tbody.grid-new-rows tr').length`)
+const newCell = (k, name) => `__t.grid().querySelectorAll('tbody.grid-new-rows tr')[${k}].children[__t.col('${name}')]`
+const newText = (k, name) => evaluate(`${newCell(k, name)}.innerText`)
+const autoRowNum = (id) => `[...__t.grid().querySelectorAll('tbody.grid-rows tr')].find((tr) => tr.querySelector('td[data-col="0"]')?.innerText === '${id}').querySelector('td.grid-rownum')`
+const menuItem = (label) => `[...document.querySelectorAll('.row-menu button')].find((b) => b.innerText.trim() === '${label}')`
+const barText = () => evaluate(`__t.pane().querySelector('.changes-bar')?.innerText ?? ''`)
+const errorText = () => evaluate(`__t.pane().querySelector('.changes-error')?.innerText ?? ''`)
+const editNew = async (k, name, value) => { await dblclick(newCell(k, name)); await waitFor(`!!${newCell(k, name)}.querySelector('.cell-editor input')`); await key('a', MOD); await type(value); await key('Enter') }
+let snapA = autoSnap()
+await rightClick(autoRowNum(1))
+check('the row menu offers Clone row', await waitFor(`!!${menuItem('Clone row')}`), await evaluate(`[...document.querySelectorAll('.row-menu button')].map((b) => b.innerText.trim())`))
+await click(menuItem('Clone row'))
+check('Clone row: one new row above the rows, the tab unsaved, the bar says 1 new row', await waitFor(`__t.grid().querySelectorAll('tbody.grid-new-rows tr').length === 1`) && await waitFor(`!!document.querySelector('.tab.active .tab-dirty')`) && (await barText()).includes('1 new row'), [await newRows(), await barText()])
+const cloneShown = { id: await newText(0, 'id'), code: await newText(0, 'code'), name: await newText(0, 'name'), amount: await newText(0, 'amount'), name_len: await newText(0, 'name_len'), made: await newText(0, 'made') }
+const madeOne = await evaluate(`[...__t.grid().querySelectorAll('tbody.grid-rows tr')].find((tr) => tr.querySelector('td[data-col="0"]')?.innerText === '1').children[__t.col('made')].innerText`)
+check('…the key and the generated column show DEFAULT; code, name, amount and made are row 1’s', cloneShown.id === 'DEFAULT' && cloneShown.name_len === 'DEFAULT' && cloneShown.code === 'A' && cloneShown.name === 'alpha' && cloneShown.amount === '1.50' && cloneShown.made === madeOne, [cloneShown, madeOne])
+check('…nothing written yet', JSON.stringify(autoSnap()) === JSON.stringify(snapA), null)
+// Saved as it is, code A clashes with row 1: refused, naming the reason; nothing written; the new row stays.
+await key('s', MOD)
+check('⌘S with code A taken: refused (duplicate key), nothing saved, the new row kept', await waitFor(`/duplicate key/i.test(__t.pane().querySelector('.changes-error')?.innerText ?? '') && /Nothing was saved/.test(__t.pane().querySelector('.changes-error')?.innerText ?? '')`) && (await newRows()) === 1, [await errorText(), await newRows()])
+onlyThese('the refused clone', 'spydb_ui_auto', 'id', snapA, [])
+// The generated column can't be typed into.
+await dblclick(newCell(0, 'name_len'))
+check('a double-click on the generated column opens no editor', !(await evaluate(`!!${newCell(0, 'name_len')}.querySelector('.cell-editor input')`)), null)
+await key('Escape')
+await editNew(0, 'code', 'D')
+check('code typed D in the new row', (await newText(0, 'code')) === 'D', await newText(0, 'code'))
+await key('s', MOD)
+check('⌘S: added; the new row goes, the tab is saved again', await waitFor(`__t.grid().querySelectorAll('tbody.grid-new-rows tr').length === 0 && !document.querySelector('.tab.active .tab-dirty')`), [await newRows(), await barText(), await errorText()])
+// The identity gives the next number (the refused try above used one up: sequences don't roll back), so the new row is found by what changed.
+const firstNew = diffOf(snapA, autoSnap())
+check('…exactly one row added', firstNew.length === 1 && Number(firstNew[0]) > 3, firstNew)
+check('…in Postgres: an id from the identity, row 1’s values, code D, name_len worked out', sql(`select code || '|' || name || '|' || amount || '|' || (made = (select made from spydb_ui_auto where id = 1)) || '|' || name_len from spydb_ui_auto where id = ${firstNew[0]}`) === 'D|alpha|1.50|true|5', sql(`select code || '|' || name || '|' || coalesce(amount::text, 'NULL') || '|' || name_len from spydb_ui_auto where id = ${firstNew[0]}`))
+onlyThese('Clone row, saved', 'spydb_ui_auto', 'id', snapA, firstNew)
+check('…and the grid shows it among the rows', await waitFor(`__t.grid().querySelectorAll('tbody.grid-rows tr').length === 4`), await evaluate(`__t.grid().querySelectorAll('tbody.grid-rows tr').length`))
+// Two rows cloned at once, plus an edit of row 1, saved together.
+snapA = autoSnap()
+await click(autoRowNum(2)); await clickWith(autoRowNum(3), SHIFT)
+await rightClick(autoRowNum(2))
+check('2 rows picked: the menu offers Clone 2 rows', await waitFor(`!!${menuItem('Clone 2 rows')}`), await evaluate(`[...document.querySelectorAll('.row-menu button')].map((b) => b.innerText.trim())`))
+await click(menuItem('Clone 2 rows'))
+check('…2 new rows, in the order picked: beta, gamma (gamma’s amount NULL, copied as NULL)', await waitFor(`__t.grid().querySelectorAll('tbody.grid-new-rows tr').length === 2`) && (await newText(0, 'name')) === 'beta' && (await newText(1, 'name')) === 'gamma' && (await newText(1, 'amount')) === 'NULL', [await newText(0, 'name'), await newText(1, 'name'), await newText(1, 'amount')])
+await editNew(0, 'code', 'E'); await editNew(1, 'code', 'F')
+await key('Escape')
+await dblclick(`[...__t.grid().querySelectorAll('tbody.grid-rows tr')].find((tr) => tr.querySelector('td[data-col="0"]')?.innerText === '1').children[__t.col('name')]`); await key('a', MOD); await type('alpha two'); await key('Enter')
+check('the bar counts the edit and the 2 new rows', (await barText()).includes('1 unsaved change in 1 row') && (await barText()).includes('2 new rows'), await barText())
+await key('s', MOD)
+check('⌘S: saved together, the bar says so', await waitFor(`__t.grid().querySelectorAll('tbody.grid-new-rows tr').length === 0 && /Saved 1 row and added 2 new rows/.test(__t.pane().querySelector('.changes-bar')?.innerText ?? '')`), [await barText(), await errorText()])
+const twoNew = diffOf(snapA, autoSnap()).filter((id) => id !== '1')
+check('…row 1 changed and exactly two rows added', twoNew.length === 2 && diffOf(snapA, autoSnap()).includes('1'), diffOf(snapA, autoSnap()))
+check('…in Postgres: row 1 renamed; the two new rows are beta E and gamma F (amount NULL)', sql(`select string_agg(coalesce(code, '-') || ':' || name || ':' || coalesce(amount::text, 'NULL'), ' ' order by id) from spydb_ui_auto where id in (1, ${twoNew.join(', ')})`) === 'A:alpha two:1.50 E:beta:2.00 F:gamma:NULL', sql(`select string_agg(id || ':' || coalesce(code, '-') || ':' || name, ' ' order by id) from spydb_ui_auto`))
+onlyThese('two clones and an edit, saved together', 'spydb_ui_auto', 'id', snapA, ['1', ...twoNew])
+// Everything or nothing: an edit of row 2 and a clone whose code is taken: neither is written.
+snapA = autoSnap()
+await rightClick(autoRowNum(3)); await click(menuItem('Clone row'))
+await waitFor(`__t.grid().querySelectorAll('tbody.grid-new-rows tr').length === 1`)
+await editNew(0, 'code', 'E')
+await key('Escape')
+await dblclick(`[...__t.grid().querySelectorAll('tbody.grid-rows tr')].find((tr) => tr.querySelector('td[data-col="0"]')?.innerText === '2').children[__t.col('name')]`); await key('a', MOD); await type('beta two'); await key('Enter')
+await key('s', MOD)
+check('an edit plus a clone with code E taken: refused, naming the new row', await waitFor(`/The new row: .*duplicate key/i.test(__t.pane().querySelector('.changes-error')?.innerText ?? '')`), await errorText())
+onlyThese('everything or nothing: the edit of row 2 isn’t written either', 'spydb_ui_auto', 'id', snapA, [])
+await click(`[...__t.pane().querySelectorAll('.changes-bar .btn')].find((b) => b.innerText === 'Discard')`)
+check('Discard: the new row and the edit are gone; the tab is saved', await waitFor(`__t.grid().querySelectorAll('tbody.grid-new-rows tr').length === 0 && !document.querySelector('.tab.active .tab-dirty')`) && (await evaluate(`[...__t.grid().querySelectorAll('tbody.grid-rows tr')].find((tr) => tr.querySelector('td[data-col="0"]')?.innerText === '2').children[__t.col('name')].innerText`)) === 'beta', await barText())
+// A new row's menu: Set to NULL, Set to DEFAULT, Remove new row; a typed key is used as given.
+await rightClick(autoRowNum(1)); await click(menuItem('Clone row'))
+await waitFor(`__t.grid().querySelectorAll('tbody.grid-new-rows tr').length === 1`)
+await rightClick(newCell(0, 'amount'))
+check('a new cell’s menu: Set to DEFAULT, Set to NULL, Remove new row', await waitFor(`!!${menuItem('Set to NULL')} && !!${menuItem('Set to DEFAULT')} && !!${menuItem('Remove new row')}`), await evaluate(`[...document.querySelectorAll('.row-menu button')].map((b) => b.innerText.trim())`))
+await click(menuItem('Set to NULL'))
+check('Set to NULL: amount NULL', (await newText(0, 'amount')) === 'NULL', await newText(0, 'amount'))
+await rightClick(newCell(0, 'made')); await click(menuItem('Set to DEFAULT'))
+check('Set to DEFAULT: made DEFAULT', (await newText(0, 'made')) === 'DEFAULT', await newText(0, 'made'))
+await editNew(0, 'id', '100'); await editNew(0, 'code', 'K')
+snapA = autoSnap()
+await key('Escape'); await key('s', MOD)
+check('⌘S: id 100 as typed, amount NULL, made from its DEFAULT', await waitFor(`__t.grid().querySelectorAll('tbody.grid-new-rows tr').length === 0`) && sql(`select id || '|' || code || '|' || coalesce(amount::text, 'NULL') || '|' || (made = '2020-01-01 00:00:00+00') from spydb_ui_auto where id = 100`) === '100|K|NULL|true', [sql(`select count(*) from spydb_ui_auto where id = 100`), await errorText()])
+onlyThese('a clone with a typed key, a NULL and a DEFAULT', 'spydb_ui_auto', 'id', snapA, [100])
+snapA = autoSnap()
+await rightClick(autoRowNum(1)); await click(menuItem('Clone row'))
+await waitFor(`__t.grid().querySelectorAll('tbody.grid-new-rows tr').length === 1`)
+await rightClick(`__t.grid().querySelector('tbody.grid-new-rows td.grid-rownum')`); await click(menuItem('Remove new row'))
+check('Remove new row: gone, the tab saved, nothing written', await waitFor(`__t.grid().querySelectorAll('tbody.grid-new-rows tr').length === 0 && !document.querySelector('.tab.active .tab-dirty')`) && JSON.stringify(autoSnap()) === JSON.stringify(snapA), null)
+await click(`document.querySelector('.tab.active .tab-close')`)
+
 // ===== A table of huge values (12 rows of 1 MB text): the page keeps answering, a cell draws only the start of its value,
 // and the value stays whole: ⌘C copies all of it; an edit and a delete there reach their own rows. (A table of PDFs as
 // base64 froze the whole window: every character was drawn and measured.) =====

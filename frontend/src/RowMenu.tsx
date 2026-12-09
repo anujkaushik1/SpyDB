@@ -22,6 +22,7 @@ type Props = {
   onOpenJson?: () => void // given when that cell is json / jsonb
   onViewJson: () => void // the selected rows as JSON
   onCopy: (format: CopyFormat) => void
+  onClone?: () => void // Clone row: the rows as new, unsaved rows above the others (table tabs whose engine can add rows)
   onDelete?: () => void // asks before deleting the selected rows (DeleteRowsDialog)
   deleteBlocked?: string // why they can't be deleted now; Delete shows greyed out with it
   onClose: () => void
@@ -29,7 +30,7 @@ type Props = {
 
 // The grid's right-click menu: copy the clicked value, or the selected rows
 // in one of the formats; last, apart, delete them.
-export default function RowMenu({ x, y, rowCount, noun = ['row', 'rows'], onCopyValue, onSetNull, onOpenJson, onViewJson, onCopy, onDelete, deleteBlocked, onClose }: Props) {
+export default function RowMenu({ x, y, rowCount, noun = ['row', 'rows'], onCopyValue, onSetNull, onOpenJson, onViewJson, onCopy, onClone, onDelete, deleteBlocked, onClose }: Props) {
   const [one, many] = noun
   const root = useRef<HTMLDivElement>(null)
   const [position, setPosition] = useState({ left: x, top: y })
@@ -87,6 +88,14 @@ export default function RowMenu({ x, y, rowCount, noun = ['row', 'rows'], onCopy
           {hint && <kbd>{hint}</kbd>}
         </button>
       ))}
+      {onClone && (
+        <>
+          <div className="row-menu-sep" role="separator" />
+          <button type="button" role="menuitem" className="row-menu-item" onClick={onClone}>
+            Clone {rowCount === 1 ? one : `${rowCount.toLocaleString()} ${many}`}
+          </button>
+        </>
+      )}
       {(onDelete || deleteBlocked) && (
         <>
           <div className="row-menu-sep" role="separator" />

@@ -219,6 +219,7 @@ await shot(`${shots}/c1-edits.png`)
 
 // ----- Deletes: one row, several picked, named by key; the dialog has no cascades to check -----
 await rightClick(numOf('6'))
+check('a ClickHouse row’s menu has no Clone row (only Postgres adds rows from the grid)', !(await evaluate(`[...document.querySelectorAll('.row-menu button')].some((b) => b.innerText.trim().startsWith('Clone'))`)), await evaluate(`[...document.querySelectorAll('.row-menu button')].map((b) => b.innerText.trim())`))
 await click(`[...document.querySelectorAll('.row-menu button')].find((b) => b.innerText.trim() === 'Delete whole row…')`)
 check('the delete dialog names the row by its key and the table, without Postgres’s role line', await waitFor(`document.querySelector('.delete-rows')?.innerText.includes('id = 6') && document.querySelector('.delete-rows')?.innerText.includes('spydb_ui.spydb_ui_test') && !document.querySelector('.delete-rows')?.innerText.includes('as role')`), await dialogText())
 await waitFor(`!document.querySelector('.delete-rows .btn-danger')?.disabled`)

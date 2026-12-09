@@ -1384,6 +1384,12 @@ kbd {
 /* Pinned columns: stuck after the row numbers (left set in code) while the rest scroll. */
 .grid th.pinned { position: sticky; z-index: 3; }
 .grid td.pinned { position: sticky; z-index: 1; }
+/* New rows (Clone row), above the others until saved. */
+.grid tbody.grid-new-rows td { background: color-mix(in srgb, var(--ok) 10%, var(--grid-row)); }
+.grid tbody.grid-new-rows td.grid-rownum { color: var(--ok); font-weight: 600; text-align: center; }
+.grid tbody.grid-new-rows tr:last-child td { border-bottom: 2px solid color-mix(in srgb, var(--ok) 45%, transparent); }
+.grid td.cell-default { color: var(--text-subtle); font-style: italic; }
+.grid td.cell-generated { color: var(--text-subtle); }
 .grid .pinned-last { box-shadow: inset -1px 0 0 var(--border), 2px 0 6px -2px var(--shadow); }
 .grid-pin {
     position: absolute;

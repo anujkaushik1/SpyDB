@@ -7,6 +7,7 @@ export {
 };
 
 export type {
+    Changes,
     Column,
     ColumnDescription,
     ConnectionInfo,
@@ -30,6 +31,7 @@ export type {
     ResultPage,
     RowDelete,
     RowEdit,
+    RowInsert,
     SavedConnection,
     SavedQuery,
     SavedRow,

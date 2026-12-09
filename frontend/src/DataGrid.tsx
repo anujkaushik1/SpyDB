@@ -7,8 +7,9 @@ import { formatRows, formatValue, rowsAsJson, type CopyFormat } from './copyForm
 import { dragX } from './resize'
 import DeleteRowsDialog from './DeleteRowsDialog'
 import RowMenu, { FORMAT_LABELS } from './RowMenu'
-import ContextMenu from './ContextMenu'
+import ContextMenu, { type MenuItem } from './ContextMenu'
 import { onlyColumn } from './columnsView'
+import { changesText, cloneValues, inserts as insertsOf, newCellText, withNewValue, type NewRow } from './newRows'
 import { rowJsonEdits } from './rowJsonEdits'
 import { cellClass, cellText, clipText } from './cellValues'
 import { arrayElement, arrayToJson, jsonToArray } from './pgArray'
@@ -26,6 +27,7 @@ export type GridColumn = {
   category: string // number, bool, time, json, text or other (for colouring)
   primaryKey: boolean
   source: string // the table column an edit saves to; '' = read-only
+  generated?: boolean // Postgres alone sets it (GENERATED ALWAYS): a new row gives it no value
 }
 
 export type Sort = { column: string; desc: boolean } | null
@@ -74,6 +76,10 @@ export type GridWriter = {
   save: (target: GridTarget, edits: GridEdit[]) => Promise<GridSavedRow[] | null> // all of them or none; throws to keep them unsaved
   delete: (target: GridTarget, rows: { key: GridValues; old: GridValues }[]) => Promise<number> & { cancel: () => void }
   checksEffects: boolean
+  // Edits and new rows (Clone row) in one transaction: everything or nothing
+  // (Postgres's SaveChanges). A writer without it can't add rows.
+  apply?: (target: GridTarget, edits: GridEdit[], inserts: { values: Record<string, string | null> }[]) =>
+    Promise<{ saved: GridSavedRow[] | null; added: GridSavedRow[] | null }>
   deleteNote?: string // for the confirmation, when several rows aren't deleted as one (ClickHouse); the dialog's own words otherwise
 }
 
@@ -224,10 +230,26 @@ export default function DataGrid(props: Props) {
   // same tunnel), Go refuses rather than applying them there.
   const editedTarget = useRef<GridTarget | null>(null)
   const changePending = (next: Edits) => {
-    if (Object.keys(next).length === 0) editedTarget.current = null
+    if (Object.keys(next).length === 0 && addedRef.current.length === 0) editedTarget.current = null
     else editedTarget.current ??= target
     setPending(next)
   }
+  // New rows (Clone row): kept here until saved with the edits, in one
+  // transaction (writer.apply). Shown above the rows; a column left out is
+  // DEFAULT (Postgres fills it).
+  const [added, setAdded] = useState<NewRow[]>([])
+  const addedRef = useRef<NewRow[]>([])
+  addedRef.current = added
+  const newSeq = useRef(0)
+  const setAddedRows = (next: NewRow[]) => {
+    addedRef.current = next
+    if (next.length === 0 && Object.keys(pending).length === 0) editedTarget.current = null
+    else editedTarget.current ??= target
+    setAdded(next)
+  }
+  const [newCell, setNewCell] = useState<{ id: number; col: number } | null>(null) // a new row's cell picked
+  const [newEditing, setNewEditing] = useState<{ id: number; col: number; initial: string } | null>(null)
+  const [newMenu, setNewMenu] = useState<{ x: number; y: number; id: number; col: number | null } | null>(null)
   const [saved, setSaved] = useState<Saved>({})
   const [saving, setSaving] = useState(false)
   const [saveError, setSaveError] = useState<{ message: string; detail?: string } | null>(null)
@@ -325,7 +347,7 @@ export default function DataGrid(props: Props) {
   const autoWidths = (previous: number[] | null): number[] => {
     const t = table.current
     if (!t) return previous ?? []
-    const rows = [...t.tBodies[0]?.rows ?? []].slice(0, FIT_ROWS)
+    const rows = [...t.querySelector<HTMLTableSectionElement>('tbody.grid-rows')?.rows ?? []].slice(0, FIT_ROWS)
     const first = t.tHead?.rows[0]?.cells[0]
     const rownum = Math.max(previous?.[0] ?? 0, first ? Math.round(first.getBoundingClientRect().width) : MIN_COLUMN,
       ...rows.slice(-1).map((r) => contentWidth(r.cells[0])))
@@ -572,7 +594,9 @@ export default function DataGrid(props: Props) {
     return () => clearTimeout(timer)
   }, [copied])
 
-  useEffect(() => onDirtyChange?.(changedRows > 0), [changedRows > 0])
+  const unsaved = changedRows > 0 || added.length > 0
+  useEffect(() => onDirtyChange?.(unsaved), [unsaved])
+  useEffect(() => { if (selected) setNewCell(null) }, [selected])
 
   useEffect(() => {
     if (!savedMessage) return
@@ -614,11 +638,26 @@ export default function DataGrid(props: Props) {
 
   const save = async (edits: Edits = pending) => {
     const to = editedTarget.current ?? target
-    if ((!to && !store) || saving || Object.keys(edits).length === 0) return
+    const fresh = addedRef.current
+    if ((!to && !store) || saving || (Object.keys(edits).length === 0 && fresh.length === 0)) return
     setSaving(true)
     setSaveError(null)
     try {
       const ids = Object.keys(edits)
+      if (fresh.length > 0 && to && writer.apply) {
+        // Edits and new rows in one transaction: everything or nothing.
+        const result = await writer.apply(to, ids.map((id) => edits[id]), insertsOf(fresh))
+        const n = result.saved?.length ?? 0
+        const k = result.added?.length ?? 0
+        addedRef.current = []
+        setAdded([])
+        setNewCell(null)
+        changePending({})
+        const addedText = `${k === 1 ? '1 new row' : `${k} new rows`}`
+        setSavedMessage(n > 0 ? `Saved ${count(n)} and added ${addedText} to ${to.schema}.${to.table}` : `Added ${addedText} to ${to.schema}.${to.table}`)
+        onSaved?.()
+        return
+      }
       if (store) {
         // The store puts the saved values in the rows it gives the grid.
         const n = await store.save(ids.map((id) => edits[id]))
@@ -653,8 +692,43 @@ export default function DataGrid(props: Props) {
   }
 
   const discard = () => {
+    addedRef.current = []
+    setAdded([])
+    setNewCell(null)
+    setNewEditing(null)
     changePending({})
     setSaveError(null)
+  }
+
+  // Clone row: each row's values as shown, but the key and generated
+  // columns (left to Postgres), as new rows above the others.
+  const canClone = !!writer.apply && !!target && !store && !!props.canDelete && canEdit
+  const cloneRows = (indexes: number[]) => {
+    const made = indexes.map((r) => ({ id: ++newSeq.current, values: cloneValues(columns, (j) => shownValue(r, j)) }))
+    setAddedRows([...addedRef.current, ...made])
+    setSavedMessage(null)
+    setSelected(null)
+    setNewCell(made.length > 0 ? { id: made[0].id, col: order[0] } : null)
+    requestAnimationFrame(() => { wrap.current?.scrollTo({ top: 0 }); wrap.current?.focus({ preventScroll: true }) })
+  }
+  const newSettable = (col: number) => !!columns[col]?.source && !columns[col]?.generated
+  const setNewValue = (id: number, col: number, value: CellValue) =>
+    setAddedRows(addedRef.current.map((r) => (r.id === id ? withNewValue(r, columns[col].source, value) : r)))
+  const startNewEdit = (row: NewRow, col: number) => {
+    if (saving || !newSettable(col)) return
+    setNewCell({ id: row.id, col })
+    setNewEditing({ id: row.id, col, initial: row.values[columns[col].source] ?? '' })
+  }
+  const finishNewEdit = (result: { value: CellValue } | null, move?: 'down' | 'right' | 'left', saveAfter?: boolean) => {
+    if (!newEditing) return
+    const { id, col } = newEditing
+    if (result) { setNewValue(id, col, result.value); setSavedMessage(null) }
+    setNewEditing(null)
+    const at = place(col)
+    const next = move === 'right' ? order[Math.min(at + 1, order.length - 1)] : move === 'left' ? order[Math.max(at - 1, 0)] : col
+    setNewCell({ id, col: next })
+    wrap.current?.focus({ preventScroll: true })
+    if (saveAfter) requestAnimationFrame(() => save())
   }
 
   const startEdit = (cell: Cell, typed?: string) => {
@@ -859,8 +933,21 @@ export default function DataGrid(props: Props) {
 
   // Keys on the grid itself; while a cell is being edited its input handles them.
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
-    if (editing) return
+    if (editing || newEditing) return
     const mod = e.metaKey || e.ctrlKey
+    // A new row's cell picked: Enter / F2 edits it, Backspace sets NULL, ← → move along the row, Esc lets go.
+    const newRow = newCell ? addedRef.current.find((r) => r.id === newCell.id) : undefined
+    if (newCell && newRow && !mod) {
+      if (e.key === 'Enter' || e.key === 'F2') { e.preventDefault(); startNewEdit(newRow, newCell.col); return }
+      if (e.key === 'Backspace' || e.key === 'Delete') { e.preventDefault(); if (newSettable(newCell.col)) setNewValue(newRow.id, newCell.col, null); return }
+      if (e.key === 'Escape') { e.preventDefault(); setNewCell(null); return }
+      if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+        e.preventDefault()
+        const at = place(newCell.col) + (e.key === 'ArrowRight' ? 1 : -1)
+        setNewCell({ id: newRow.id, col: order[Math.max(0, Math.min(order.length - 1, at))] })
+        return
+      }
+    }
     if (mod && e.key.toLowerCase() === 's') {
       e.preventDefault()
       save()
@@ -926,7 +1013,7 @@ export default function DataGrid(props: Props) {
     if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && !mod && rows.length > 0) {
       const step = e.key === 'ArrowDown' ? 1 : -1
       const clamp = (row: number) => Math.max(0, Math.min(rows.length - 1, row))
-      const scrollTo = (row: number) => reveal(wrap.current?.querySelectorAll<HTMLElement>('tbody tr')[row], false)
+      const scrollTo = (row: number) => reveal(wrap.current?.querySelectorAll<HTMLElement>('tbody.grid-rows > tr')[row], false)
       if (e.shiftKey) {
         // Shift+↑/↓ grows or shrinks the row selection from the row it started
         // on: the selected cell's row, or the rows picked before.
@@ -1059,7 +1146,38 @@ export default function DataGrid(props: Props) {
                 {widths && <th className="grid-filler" aria-hidden="true" />}
               </tr>
             </thead>
-            <tbody>
+            {added.length > 0 && (
+              <tbody className="grid-new-rows">
+                {added.map((nr, k) => (
+                  <tr key={`new-${nr.id}`} className="row-new" data-new-row={k}>
+                    <td className="grid-rownum row-new-num" title="A new row: ⌘S saves it with your other changes; right-click to remove it"
+                        onContextMenu={(e) => { e.preventDefault(); setNewMenu({ x: e.clientX, y: e.clientY, id: nr.id, col: null }) }}>+</td>
+                    {order.map((j) => {
+                      const c = columns[j]
+                      const isDefault = !c.source || !(c.source in nr.values) || nr.values[c.source] === undefined
+                      const text = c.source ? newCellText(nr, c.source) : ''
+                      const isNull = !isDefault && nr.values[c.source] === null
+                      const picked = newCell?.id === nr.id && newCell.col === j
+                      return (
+                        <td key={j} data-new-cell={`${k}-${j}`}
+                            className={['cell-new', pinClass(j).trim(), isDefault && 'cell-default', isNull && 'cell-null', c.generated && 'cell-generated', picked && 'cell-selected'].filter(Boolean).join(' ')}
+                            style={{ left: pinLeft(j) }}
+                            title={c.generated ? `${c.name}: generated by Postgres` : isDefault ? `${c.name}: DEFAULT (Postgres fills it) — double-click to type a value` : `${clipText(text)} — double-click to edit`}
+                            onClick={() => { setSelected(null); setNewCell({ id: nr.id, col: j }); wrap.current?.focus({ preventScroll: true }) }}
+                            onDoubleClick={() => startNewEdit(nr, j)}
+                            onContextMenu={(e) => { e.preventDefault(); setNewCell({ id: nr.id, col: j }); setNewMenu({ x: e.clientX, y: e.clientY, id: nr.id, col: j }) }}>
+                          {newEditing?.id === nr.id && newEditing.col === j
+                            ? <CellEditor initial={newEditing.initial} typed={false} onDone={finishNewEdit} />
+                            : clipText(text)}
+                        </td>
+                      )
+                    })}
+                    {widths && <td className="grid-filler" aria-hidden="true" />}
+                  </tr>
+                ))}
+              </tbody>
+            )}
+            <tbody className="grid-rows">
               {rows.map((row, i) => (
                 <tr key={i} className={rowSelection.has(i) ? 'row-selected' : undefined}
                     onMouseDown={(e) => {
@@ -1161,6 +1279,23 @@ export default function DataGrid(props: Props) {
         {props.children}
       </div>
 
+      {newMenu && (() => {
+        const nr = added.find((r) => r.id === newMenu.id)
+        if (!nr) return null
+        const col = newMenu.col
+        const run = (action: () => void) => () => { setNewMenu(null); action() }
+        const cellItems: MenuItem[] = col !== null && newSettable(col) ? [
+          { label: 'Set to DEFAULT', onClick: run(() => setNewValue(nr.id, col, undefined)), disabled: !(columns[col].source in nr.values) },
+          { label: 'Set to NULL', onClick: run(() => setNewValue(nr.id, col, null)), disabled: nr.values[columns[col].source] === null },
+          'separator',
+        ] : []
+        return (
+          <ContextMenu x={newMenu.x} y={newMenu.y} onClose={() => setNewMenu(null)} items={[
+            ...cellItems,
+            { label: 'Remove new row', onClick: run(() => { setAddedRows(addedRef.current.filter((r) => r.id !== nr.id)); setNewCell(null) }) },
+          ]} />
+        )
+      })()}
       {headMenu && props.onHideColumns && (() => {
         const name = columns[headMenu.col]?.name ?? ''
         const hide = props.onHideColumns
@@ -1185,6 +1320,7 @@ export default function DataGrid(props: Props) {
           onOpenJson={menu.cell && opensJson(menu.cell) ? () => { closeMenu(); openJson(menu.cell!) } : undefined}
           onViewJson={() => { closeMenu(); setRowJson(menuRows(menu)) }}
           onCopy={(format) => { copyRows(format, menuRows(menu)); closeMenu() }}
+          onClone={canClone ? () => { const picked = menuRows(menu); closeMenu(); cloneRows(picked) } : undefined}
           onDelete={props.canDelete && !deleteBlocked ? () => { closeMenu(); askDelete(menuRows(menu)) } : undefined}
           deleteBlocked={props.canDelete ? deleteBlocked : undefined}
           onClose={closeMenu}
@@ -1243,12 +1379,10 @@ export default function DataGrid(props: Props) {
           <Banner tone="error" title="Couldn’t save" message={saveError.message} detail={saveError.detail} />
         </div>
       )}
-      {changedRows > 0 ? (
+      {unsaved ? (
         <div className="changes-bar" role="status">
           <span className="changes-dot" aria-hidden="true" />
-          <span className="changes-text">
-            <strong>{changedCells}</strong> unsaved change{changedCells === 1 ? '' : 's'} in {count(changedRows)}
-          </span>
+          <span className="changes-text">{changesText(changedCells, count(changedRows), added.length)}</span>
           <span className="changes-hint">{shortcut('S')} to save</span>
           <button type="button" className="btn btn-secondary btn-sm" onClick={discard} disabled={saving}>Discard</button>
           <button type="button" className="btn btn-primary btn-sm" onClick={() => save()} disabled={saving}>

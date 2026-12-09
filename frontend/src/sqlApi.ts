@@ -58,6 +58,7 @@ export const postgresWriter: GridWriter = {
   save: (target, edits) => DBService.SaveRows(target as PostgresTarget, edits),
   delete: (target, rows) => DBService.DeleteRows(target as PostgresTarget, rows),
   checksEffects: true,
+  apply: (target, edits, inserts) => DBService.SaveChanges(target as PostgresTarget, edits, inserts),
 }
 
 const clickhouseWriter: GridWriter = {
