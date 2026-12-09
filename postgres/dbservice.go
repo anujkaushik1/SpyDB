@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/anujkaushik1/SpyDB/findvalue"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgconn/ctxwatch"
@@ -39,6 +40,8 @@ type DBService struct {
 	generation  uint64                // counts connections opened; rows read over one save only over it (EditTarget.Conn)
 
 	fileMu sync.Mutex // guards connections.json (see connections.go)
+
+	searchSlots findvalue.Slots // Find a value: at most findvalue.Parallel of its queries at once (valuesearch.go)
 }
 
 // ConnectionInfo describes an open (or just tested) connection.

@@ -37,6 +37,8 @@ import { activeAfterClose, tabsToClose, type CloseCommand } from './tabActions'
 import { apiFor, clickhouseApi, type SqlEngine } from './sqlApi'
 import { completionSchema, type CompletionSchema } from './sqlCompletion'
 import { SqlSchemaContext } from './sqlSchema'
+import FindValueDialog from './FindValueDialog'
+import { dynamoFilter, sqlFilter, type FindEngine, type Hit, type Outcome } from './valueSearch'
 
 function App() {
   // The open connection, or null when disconnected.
@@ -663,6 +665,47 @@ function App() {
   const activeTable = active?.kind === 'table' ? active.table.qualifiedName : null
   const activeDynamoTable = active?.kind === 'dynamo-table' ? active.table : null
 
+  // ----- Find a value in every table (FindValueDialog.tsx) -----
+  // ⇧⌘F / Ctrl+Shift+F or the sidebar's button opens it for the connection
+  // shown. Closed, it keeps its results until another connection is shown.
+  // A hit clicked opens its table filtered on that column (or key).
+  const [finder, setFinder] = useState<{ workspace: string; shown: boolean } | null>(null)
+  const findEngine: FindEngine | null = shownPostgres ? 'postgres' : shownClickHouse ? 'clickhouse' : shownDynamo ? 'dynamo' : null
+  const openFinder = () => { if (workspace) setFinder({ workspace, shown: true }) }
+  useEffect(() => setFinder((f) => (f && f.workspace !== workspace ? null : f)), [workspace])
+  useEffect(() => {
+    if (!workspace) return
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.shiftKey && !e.altKey && e.key.toLowerCase() === 'f') {
+        e.preventDefault()
+        setFinder({ workspace, shown: true })
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [workspace])
+  const openFound = (o: Outcome, hit: Hit, value: string, part: boolean) => {
+    setFinder((f) => f && { ...f, shown: false })
+    if (!workspace) return
+    if (shownDynamo) {
+      const id = `${workspace}|dynamo:${o.table}`
+      const preset = { filters: [dynamoFilter(hit, value)], seq: ++presetSeq.current }
+      setTabs((current) => current.some((t) => t.id === id)
+        ? current.map((t) => (t.id === id && t.kind === 'dynamo-table' ? { ...t, preset } : t))
+        : [...current, { id, workspace, kind: 'dynamo-table', title: o.table, table: o.table, preset }])
+      setActiveTab(id)
+      return
+    }
+    const table = ((sqlEngine === 'clickhouse' ? chSchemas : schemas) ?? []).find((s) => s.name === o.schema)?.tables?.find((t) => t.name === o.table)
+      ?? { schema: o.schema, name: o.table, kind: 'table', qualifiedName: o.qualifiedName, estimatedRows: o.estimatedRows }
+    const id = `${workspace}|table:${table.qualifiedName}`
+    const preset = { filters: [sqlFilter(hit, value, part)], seq: ++presetSeq.current }
+    setTabs((current) => current.some((t) => t.id === id)
+      ? current.map((t) => (t.id === id && t.kind === 'table' ? { ...t, preset } : t))
+      : [...current, { id, workspace, kind: 'table', engine: sqlEngine ?? 'postgres', title: table.name, table, preset }])
+    setActiveTab(id)
+  }
+
   return (
     <div className="app">
       {/* Sits under the macOS traffic lights; drags the window. */}
@@ -758,6 +801,7 @@ function App() {
             onOpenTable={openTable}
             onTableDetails={(table) => setDetails({ engine: 'postgres', table })}
             onOpenPalette={() => setPaletteOpen(true)}
+            onFindValue={openFinder}
             connection={shownPostgres}
             onShowConnections={openConnections}
             onDisconnect={disconnect}
@@ -787,6 +831,7 @@ function App() {
             onOpenTable={openTable}
             onTableDetails={(table) => setDetails({ engine: 'clickhouse', table })}
             onOpenPalette={() => setPaletteOpen(true)}
+            onFindValue={openFinder}
             connection={shownClickHouse}
             server={{ label: 'ClickHouse', short: 'CH' }}
             onDisconnect={disconnectClickHouse}
@@ -796,7 +841,7 @@ function App() {
         {shownDynamo && (
           <DynamoSidebar connection={shownDynamo.connection} identity={shownDynamo.identity}
                          tables={dynamoTables} loading={dynamoTablesLoading} error={dynamoTablesError}
-                         onRefresh={loadDynamoTables} onOpenPalette={() => setPaletteOpen(true)}
+                         onRefresh={loadDynamoTables} onOpenPalette={() => setPaletteOpen(true)} onFindValue={openFinder}
                          activeTable={activeDynamoTable} onOpenTable={openDynamoTable} onTableDetails={(table) => setDetails({ engine: 'dynamo', table })}
                          onDisconnect={disconnectDynamo} disconnecting={disconnecting} />
         )}
@@ -877,7 +922,7 @@ function App() {
                   <ServerConnectionsPanel config={tab.config} temporary={false} />
                 )}
                 {tab.kind === 'dynamo-table' && (
-                  <DynamoTableTab table={tab.table} refreshSignal={refreshes[tab.id]} onDirtyChange={(dirty) => setTabDirty(tab.id, dirty)} />
+                  <DynamoTableTab table={tab.table} preset={tab.preset} refreshSignal={refreshes[tab.id]} onDirtyChange={(dirty) => setTabDirty(tab.id, dirty)} />
                 )}
                 {tab.kind === 'compare' && (
                   <CompareTab tabId={tab.id} engine={tab.engine} left={tab.left} right={tab.right} presets={tab.presets}
@@ -947,6 +992,10 @@ function App() {
         <ThemePicker currentId={theme} onPreview={applyTheme}
                      onPick={(t) => { keepTheme(t.id); setThemePickerOpen(false) }}
                      onClose={() => { applyTheme(themeById(theme)); setThemePickerOpen(false) }} />
+      )}
+      {finder && findEngine && finder.workspace === workspace && (
+        <FindValueDialog key={finder.workspace} engine={findEngine} shown={finder.shown}
+                     onClose={() => setFinder({ ...finder, shown: false })} onOpen={openFound} />
       )}
       {shownPostgres && paletteOpen && (
         <TablePalette

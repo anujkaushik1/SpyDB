@@ -3,6 +3,7 @@
 // the table spydb_ui_test, which run.mjs makes (and drops) in the test
 // database.
 import { CAPTURE_COPIES, check, MOD, SHIFT, sleep } from './cdp.mjs'
+import { findValuePostgres } from './findvalue.mjs'
 
 export default async function postgres(p, { shots, pg, sql }) {
 const { evaluate, click, clickWith, dblclick, rightClick, key, type, waitFor, shot } = p
@@ -1291,6 +1292,7 @@ await click(`document.querySelector('.rail-theme')`); await type('beekeeper')
 check('typing “beekeeper” lists Beekeeper Studio’s 8, under their heading', await waitFor(`document.querySelectorAll('.theme-picker .palette-item').length === 8 && document.querySelector('.theme-picker .palette-group')?.innerText.toLowerCase().includes('beekeeper')`), await evaluate(`[...document.querySelectorAll('.theme-picker .palette-item')].map((li) => li.dataset.themeId)`))
 await key('Escape')
 check('and back to SpyDB Dark', await waitFor(`document.documentElement.dataset.themeId === 'dark' && localStorage.getItem('spydb-theme') === 'dark'`), await themeId())
+await findValuePostgres(p, { sql, shots }) // Find a value in every table (findvalue.mjs)
 await click(`document.querySelector('.sidebar-footer [aria-label="Disconnect"]')`)
 const pgGroup = `[...document.querySelectorAll('.conn-group')].find((g) => g.getAttribute('aria-label') === 'PostgreSQL connections')`
 check('disconnected: the connection made at the start was kept, named after its database and host', await waitFor(`${pgGroup}?.innerText.includes('${pg.db} @ localhost')`), await evaluate(`${pgGroup}?.innerText`))

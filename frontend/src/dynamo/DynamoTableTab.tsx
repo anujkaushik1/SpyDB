@@ -45,9 +45,13 @@ type Props = {
   table: string
   refreshSignal?: number // ⌘R / Ctrl+R: a change reloads from the first page, as ↻ does
   onDirtyChange?: (dirty: boolean) => void // unsaved edits in this tab
+  preset?: DynamoPreset // filters to show and apply (Find a value); a new seq applies them again
 }
 
-export default function DynamoTableTab({ table, refreshSignal, onDirtyChange }: Props) {
+// Filters a tab opens with, as Postgres's FilterPreset: seq tells a new one apart.
+export type DynamoPreset = { filters: Filter[]; seq: number }
+
+export default function DynamoTableTab({ table, refreshSignal, onDirtyChange, preset }: Props) {
   const [sqlMode, setSqlMode] = useState(false)
   const [itemsDirty, setItemsDirty] = useState(false)
   const [resultsDirty, setResultsDirty] = useState(false)
@@ -69,8 +73,10 @@ export default function DynamoTableTab({ table, refreshSignal, onDirtyChange }: 
   const [seen, setSeen] = useState<SeenFields>({}) // every field this tab has seen, for the filter bar
   const nextKey = useRef(1)
   const emptyFilter = (): DraftFilter => ({ key: nextKey.current++, field: '', operator: 'eq', value: '' })
-  const [draft, setDraft] = useState<DraftFilter[]>(() => [emptyFilter()])
-  const [applied, setApplied] = useState<Filter[]>([])
+  const draftOf = (filters: Filter[]): DraftFilter[] =>
+    filters.length > 0 ? filters.map((f) => ({ key: nextKey.current++, field: f.field, operator: f.operator, value: f.value })) : [emptyFilter()]
+  const [draft, setDraft] = useState<DraftFilter[]>(() => draftOf(preset?.filters ?? []))
+  const [applied, setApplied] = useState<Filter[]>(preset?.filters ?? [])
   const [plan, setPlan] = useState<FindPlan | null>(null) // how the filters as typed would read it
 
   // from '' loads the first page again, replacing the items; otherwise the
@@ -135,6 +141,15 @@ export default function DynamoTableTab({ table, refreshSignal, onDirtyChange }: 
   useEffect(() => {
     reload()
   }, [table])
+  // A new preset for a tab already open (Find a value clicked again): its filters, applied.
+  const presetSeq = useRef(preset?.seq)
+  useEffect(() => {
+    if (!preset || preset.seq === presetSeq.current) return
+    presetSeq.current = preset.seq
+    setDraft(draftOf(preset.filters))
+    setApplied(preset.filters)
+    load('', preset.filters)
+  }, [preset])
   // Not while a page is loading: ↻ is off then too.
   useEffect(() => { if (refreshSignal && !loading) reload() }, [refreshSignal])
   // Saved items can bring new fields too.

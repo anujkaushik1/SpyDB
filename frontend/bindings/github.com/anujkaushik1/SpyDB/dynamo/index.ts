@@ -19,10 +19,12 @@ export type {
     ItemDelete,
     ItemEdit,
     ItemsPage,
+    KeyCount,
     PartiQLResult,
     SavedKeys,
     Shown,
     TableDetails,
+    TableSearch,
     TableSummary,
     Value
 } from "./models.js";

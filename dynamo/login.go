@@ -18,6 +18,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/anujkaushik1/SpyDB/findvalue"
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
 )
 
@@ -33,6 +34,8 @@ type Service struct {
 	keys         *AccessKeys             // access keys signed in with (KeySignIn), for Connect; nil with a profile
 
 	endpoint string // tests: a fake DynamoDB to talk to instead of AWS's
+
+	searchSlots findvalue.Slots // Find a value: at most findvalue.Parallel of its queries at once (valuesearch.go)
 }
 
 // CancelSignIn stops the sign-in running: downloading or installing the AWS

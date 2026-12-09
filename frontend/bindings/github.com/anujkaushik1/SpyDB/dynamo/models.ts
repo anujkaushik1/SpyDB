@@ -268,6 +268,36 @@ export interface ItemsPage {
 }
 
 /**
+ * KeyCount is one key a table was searched by, and how many items hold the value in it.
+ */
+export interface KeyCount {
+    /**
+     * the index; "" for the table's own key
+     */
+    "index": string;
+
+    /**
+     * the partition key field, e.g. userId
+     */
+    "key": string;
+
+    /**
+     * its type: S text, N number
+     */
+    "type": string;
+
+    /**
+     * items that hold the value, at most findvalue.CountCap
+     */
+    "count": number;
+
+    /**
+     * the count reached the cap: "1,000+"
+     */
+    "capped": boolean;
+}
+
+/**
  * PartiQLResult is what one PartiQL statement gave.
  */
 export interface PartiQLResult {
@@ -389,6 +419,35 @@ export interface TableDetails {
      */
     "createdAt": string;
     "arn": string;
+}
+
+/**
+ * TableSearch is the result of one table's search.
+ */
+export interface TableSearch {
+    "table": string;
+
+    /**
+     * the keys that hold the value
+     */
+    "found": KeyCount[] | null;
+
+    /**
+     * every key searched, with its count
+     */
+    "searched": KeyCount[] | null;
+
+    /**
+     * why no key was searched; "" when one was
+     */
+    "skipped": string;
+
+    /**
+     * the key (index: field) whose Query took longer than the time limit
+     */
+    "timedOut": string;
+    "error": string;
+    "durationMs": number;
 }
 
 /**

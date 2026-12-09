@@ -4,6 +4,7 @@
 // tables (dynamo-local.mjs) and the test Postgres; run by run.mjs.
 import { CAPTURE_COPIES, check, MOD, SHIFT, sleep } from './cdp.mjs'
 import { changedKeys, ddb, getItem, scanItems, snapshot } from './dynamo-local.mjs'
+import { findValueDynamo } from './findvalue.mjs'
 
 export default async function dynamo(p, { shots, pg }) {
 const { evaluate, click, clickWith, dblclick, rightClick, key, type, waitFor, shot } = p
@@ -819,6 +820,8 @@ await waitFor(`![...document.querySelectorAll('.tabbar .tab-title')].some((t) =>
 // The events items changed by this block go back as they were, for later runs.
 await ddb('PutItem', { TableName: 'events', Item: { id: { S: ev }, kind: { S: 'click' } } })
 }
+
+await findValueDynamo(p, { shots }) // Find a value in every table (findvalue.mjs)
 
 check('no page errors', p.errors.length === 0, p.errors)
 }

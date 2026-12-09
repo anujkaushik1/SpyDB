@@ -2,6 +2,7 @@ import { useState } from 'react'
 import type { AWSIdentity, Connection, TableSummary } from '../../bindings/github.com/anujkaushik1/SpyDB/dynamo'
 import { PowerIcon, RefreshIcon, SearchIcon, Spinner, TableIcon } from '../icons'
 import { isMac } from '../platform'
+import { FindValueIcon, findValueKeys } from '../FindValueDialog'
 import { SidebarResizer, useSidebarWidth } from '../resize'
 import { compactCount, Highlight } from '../tableMeta'
 import ContextMenu from '../ContextMenu'
@@ -18,6 +19,7 @@ type Props = {
   activeTable: string | null // the table in the active tab
   onOpenTable: (table: string) => void
   onOpenPalette: () => void // Ctrl+P / ⌘P: go to a table
+  onFindValue?: () => void // Find a value in every table (⇧⌘F); none: no button
   onDisconnect: () => void
   disconnecting: boolean
 }
@@ -46,6 +48,12 @@ export default function DynamoSidebar(props: Props) {
           Tables
           {tables && <span className="sidebar-count">{tables.length}</span>}
         </span>
+        {props.onFindValue && (
+          <button type="button" className="sidebar-icon-btn sidebar-find-value" onClick={props.onFindValue}
+                  aria-label="Find a value in every table" title={`Find a value in every table by its keys (${findValueKeys})`}>
+            <FindValueIcon />
+          </button>
+        )}
         <button type="button" className="sidebar-icon-btn" onClick={onRefresh} disabled={loading}
                 aria-label="Refresh tables" title="Refresh">
           {loading ? <Spinner /> : <RefreshIcon />}

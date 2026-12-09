@@ -128,6 +128,14 @@ export function ListTables(): $CancellablePromise<$models.SchemaInfo[] | null> {
 }
 
 /**
+ * PlanValueSearch lists every table with a column that can hold the value,
+ * from the catalog alone: nothing is searched yet.
+ */
+export function PlanValueSearch(q: $models.ValueSearch): $CancellablePromise<$models.SearchTarget[] | null> {
+    return $Call.ByID(465779260, q);
+}
+
+/**
  * RunQuery runs sql in the query editor's session and returns the first
  * page of each statement's rows. ClickHouse takes one statement per
  * request, so the text is split on semicolons (outside strings and
@@ -169,6 +177,16 @@ export function SaveRows(target: $models.EditTarget, edits: $models.RowEdit[] | 
  */
 export function SavedConnections(): $CancellablePromise<$models.ConnectionLists> {
     return $Call.ByID(3999291992);
+}
+
+/**
+ * SearchTableForValue searches one table for the value: each column that
+ * can hold it, one query at a time (see the file's top). Wails cancels ctx
+ * when the frontend cancels the call (Stop): the running query is then
+ * killed on the server too (KILL QUERY, as for RunQuery).
+ */
+export function SearchTableForValue(q: $models.ValueSearch, database: string, table: string, force: boolean): $CancellablePromise<$models.TableSearch> {
+    return $Call.ByID(3315680548, q, database, table, force);
 }
 
 /**

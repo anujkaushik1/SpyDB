@@ -187,3 +187,13 @@ export function SavedAccessKeys(): $CancellablePromise<$models.SavedKeys[] | nul
 export function SavedKeySignIn(id: string): $CancellablePromise<$models.AWSIdentity> {
     return $Call.ByID(2307058334, id);
 }
+
+/**
+ * SearchTableForValue searches one table for value by its keys (see the
+ * file's top). It only reads: DescribeTable (once per table) and Query.
+ * Wails cancels ctx when the frontend cancels the call (Stop), and the
+ * Query in flight stops with it.
+ */
+export function SearchTableForValue(value: string, table: string): $CancellablePromise<$models.TableSearch> {
+    return $Call.ByID(3657759934, value, table);
+}

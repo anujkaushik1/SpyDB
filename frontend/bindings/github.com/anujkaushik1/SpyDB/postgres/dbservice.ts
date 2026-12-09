@@ -221,6 +221,14 @@ export function ListTables(): $CancellablePromise<$models.SchemaInfo[] | null> {
 }
 
 /**
+ * PlanValueSearch lists every table with a column that can hold the value,
+ * from the catalog alone: nothing is searched yet.
+ */
+export function PlanValueSearch(q: $models.ValueSearch): $CancellablePromise<$models.SearchTarget[] | null> {
+    return $Call.ByID(2722089345, q);
+}
+
+/**
  * PreviewImport reads the whole file: the first rows to show, the row
  * count, whether the first row is column names, and for a new table
  * suggested names, types and a primary key.
@@ -329,6 +337,19 @@ export function SavedConnections(): $CancellablePromise<$models.ConnectionLists>
  */
 export function SavedQueries(): $CancellablePromise<$models.SavedQuery[] | null> {
     return $Call.ByID(4116626858);
+}
+
+/**
+ * SearchTableForValue searches one table for the value: each column that
+ * can hold it, one query at a time. A table above the row limit is
+ * searched only in its indexed columns, and a view or a foreign table not
+ * at all, unless force is true (Search anyway). A query that takes longer
+ * than the time limit, or fails, stops this table only: its result says
+ * so. Wails cancels ctx when the frontend cancels the call (Stop); the
+ * query running then is cancelled on the server too.
+ */
+export function SearchTableForValue(q: $models.ValueSearch, schema: string, table: string, force: boolean): $CancellablePromise<$models.TableSearch> {
+    return $Call.ByID(2121118465, q, schema, table, force);
 }
 
 /**

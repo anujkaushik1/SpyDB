@@ -7,6 +7,7 @@ import { compareTooltip, type Side } from './compare'
 import { KindIcon, kindClass, tableTooltip } from './tableMeta'
 import type { CloseCommand } from './tabActions'
 import type { FilterPreset } from './TableTab'
+import type { DynamoPreset } from './dynamo/DynamoTableTab'
 import type { SqlEngine } from './sqlApi'
 import ContextMenu from './ContextMenu'
 import { shortcut } from './platform'
@@ -18,7 +19,7 @@ export type Tab =
   | { id: string; workspace: string; kind: 'query'; engine: SqlEngine; title: string; savedQueryId?: string; initialSql?: string }
   | { id: string; workspace: string; kind: 'connections'; title: string; config: DBConfig }
   | { id: string; workspace: string; kind: 'table'; engine: SqlEngine; title: string; table: TableInfo; preset?: FilterPreset }
-  | { id: string; workspace: string; kind: 'dynamo-table'; title: string; table: string } // table: its name
+  | { id: string; workspace: string; kind: 'dynamo-table'; title: string; table: string; preset?: DynamoPreset } // table: its name
   | { id: string; workspace: string; kind: 'dynamo-query'; title: string; initialStatement?: string } // a PartiQL tab
   // Two tables side by side (Compare); DynamoDB's have no schema (schema '', qualifiedName = name).
   | { id: string; workspace: string; kind: 'compare'; engine: SqlEngine | 'dynamo'; title: string; left: TableInfo; right: TableInfo; presets?: Partial<Record<Side, FilterPreset>> }
