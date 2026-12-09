@@ -9,6 +9,7 @@ export {
 export type {
     Changes,
     Column,
+    ColumnCount,
     ColumnDescription,
     Config,
     ConnectionInfo,
@@ -22,6 +23,8 @@ export type {
     SavedConnection,
     SavedRow,
     SchemaInfo,
+    SearchColumn,
+    SearchTarget,
     StatementResult,
     TableColumn,
     TableColumns,
@@ -30,5 +33,7 @@ export type {
     TableFilter,
     TableInfo,
     TablePage,
-    TableQuery
+    TableQuery,
+    TableSearch,
+    ValueSearch
 } from "./models.js";

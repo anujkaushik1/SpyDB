@@ -6,6 +6,7 @@ import { compactCount, Highlight, KindIcon, kindClass, tableTooltip } from './ta
 import ContextMenu from './ContextMenu'
 import { copyText } from './clipboard'
 import { isMac } from './platform'
+import { FindValueIcon, findValueKeys } from './FindValueDialog'
 
 type Props = {
   databasePicker: ReactNode // shown at the very top
@@ -21,6 +22,7 @@ type Props = {
   onOpenTable: (table: TableInfo) => void
   onTableDetails?: (table: TableInfo) => void // right-click → Table details…
   onOpenPalette: () => void
+  onFindValue?: () => void // Find a value in every table (⇧⌘F); none: no button
   connection: ConnectionInfo
   server?: { label: string; short: string } // the product, for the strip at the bottom: PostgreSQL / PG unless given
   onShowConnections?: () => void // the server's client connections (Postgres); none: no button
@@ -111,6 +113,12 @@ export default function SchemaSidebar(props: Props) {
           Tables &amp; views
           {schemas && <span className="sidebar-count">{total}</span>}
         </span>
+        {props.onFindValue && (
+          <button type="button" className="sidebar-icon-btn sidebar-find-value" onClick={props.onFindValue}
+                  aria-label="Find a value in every table" title={`Find a value in every table (${findValueKeys})`}>
+            <FindValueIcon />
+          </button>
+        )}
         {props.onNewTable && (
           <button type="button" className="sidebar-icon-btn" onClick={props.onNewTable}
                   aria-label="New table" title="New table: columns, keys, foreign keys, without writing the SQL">

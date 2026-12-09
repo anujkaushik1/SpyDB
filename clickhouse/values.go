@@ -79,11 +79,14 @@ func checkDateTime(value string, precision int) error {
 var (
 	decimalWithScale = regexp.MustCompile(`^Decimal\(\s*\d+\s*,\s*(\d+)\s*\)$`)
 	decimalN         = regexp.MustCompile(`^Decimal(32|64|128|256)\(\s*(\d+)\s*\)$`)
+	decimalP         = regexp.MustCompile(`^Decimal\(\s*\d+\s*\)$`) // Decimal(P): scale 0
 	dateTime64       = regexp.MustCompile(`^DateTime64\(\s*(\d+)`)
 )
 
-// decimalScale is the S of Decimal(P, S) or DecimalN(S).
+// decimalScale is the S of Decimal(P, S) or DecimalN(S) (0 for
+// Decimal(P)), through Nullable and LowCardinality.
 func decimalScale(t string) (int, bool) {
+	t = baseType(t)
 	if m := decimalWithScale.FindStringSubmatch(t); m != nil {
 		n, err := strconv.Atoi(m[1])
 		return n, err == nil
@@ -91,6 +94,9 @@ func decimalScale(t string) (int, bool) {
 	if m := decimalN.FindStringSubmatch(t); m != nil {
 		n, err := strconv.Atoi(m[2])
 		return n, err == nil
+	}
+	if decimalP.MatchString(t) {
+		return 0, true
 	}
 	return 0, false
 }

@@ -9,6 +9,8 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+
+	"github.com/anujkaushik1/SpyDB/findvalue"
 )
 
 // Config is the connection form. Only exported fields reach the frontend,
@@ -63,6 +65,8 @@ type Service struct {
 	generation  uint64                // counts connections opened; rows read over one save only over it (EditTarget.Conn)
 
 	fileMu sync.Mutex // guards clickhouse-connections.json (see connections.go)
+
+	searchSlots findvalue.Slots // Find a value: at most findvalue.Parallel of its queries at once (valuesearch.go)
 }
 
 // TestConnection reaches the server with cfg and asks who it is. A nil

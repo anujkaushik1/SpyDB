@@ -31,6 +31,24 @@ export interface Column {
 }
 
 /**
+ * ColumnCount is a column that holds the value, and in how many rows.
+ */
+export interface ColumnCount {
+    "column": string;
+    "type": string;
+
+    /**
+     * rows that hold the value, at most findvalue.CountCap
+     */
+    "count": number;
+
+    /**
+     * the count reached the cap: "1,000+"
+     */
+    "capped": boolean;
+}
+
+/**
  * ColumnDescription is one column as Postgres defines it.
  */
 export interface ColumnDescription {
@@ -652,6 +670,43 @@ export interface SchemaInfo {
 }
 
 /**
+ * SearchColumn is a column that can hold the value.
+ */
+export interface SearchColumn {
+    "name": string;
+
+    /**
+     * as format_type writes it, e.g. character varying(10)
+     */
+    "type": string;
+
+    /**
+     * an index starts with it (for a part match: a trigram index)
+     */
+    "indexed": boolean;
+}
+
+/**
+ * SearchTarget is a table with the columns that can hold the value.
+ */
+export interface SearchTarget {
+    "schema": string;
+    "table": string;
+    "qualifiedName": string;
+
+    /**
+     * table, partitioned table, foreign table, view, materialized view
+     */
+    "kind": string;
+
+    /**
+     * nil for a view or a foreign table
+     */
+    "estimatedRows": number | null;
+    "columns": SearchColumn[] | null;
+}
+
+/**
  * ServerConnection is one row of pg_stat_activity.
  */
 export interface ServerConnection {
@@ -937,4 +992,83 @@ export interface TableRead {
     "problem": string;
     "line": number;
     "column": number;
+}
+
+/**
+ * TableSearch is the result of one table's search.
+ */
+export interface TableSearch {
+    "schema": string;
+    "table": string;
+    "qualifiedName": string;
+    "kind": string;
+    "estimatedRows": number | null;
+
+    /**
+     * the columns that hold the value
+     */
+    "found": ColumnCount[] | null;
+
+    /**
+     * the columns searched
+     */
+    "searched": string[] | null;
+
+    /**
+     * not searched: the table is above the row limit, and no index starts with them
+     */
+    "unindexed": string[] | null;
+
+    /**
+     * not searched: the value is not a valid value of their type
+     */
+    "invalid": string[] | null;
+
+    /**
+     * why the table was not searched (a view, a foreign table); "" when it was
+     */
+    "skipped": string;
+
+    /**
+     * the column whose query took longer than the time limit
+     */
+    "timedOut": string;
+
+    /**
+     * not searched: a time-out or an error stopped the table first
+     */
+    "notReached": string[] | null;
+
+    /**
+     * the query failed (no permission…); the columns after it are in NotReached
+     */
+    "error": string;
+
+    /**
+     * each query's time limit, for "took longer than 5 s"
+     */
+    "timeLimitMs": number;
+    "durationMs": number;
+}
+
+/**
+ * ValueSearch is what to find, and the limits of the search.
+ */
+export interface ValueSearch {
+    "value": string;
+
+    /**
+     * match part of the text (ILIKE '%value%'), not the whole value
+     */
+    "part": boolean;
+
+    /**
+     * above this many rows (estimated), only indexed columns are searched; 0 is 200,000
+     */
+    "rowLimit": number;
+
+    /**
+     * each query's time limit; 0 is 5,000
+     */
+    "timeoutMs": number;
 }

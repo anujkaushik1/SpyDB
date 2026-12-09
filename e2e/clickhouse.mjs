@@ -11,6 +11,7 @@ import { CAPTURE_COPIES, check, MOD, SHIFT, sleep } from './cdp.mjs'
 import { ch, changedKeys, snapshot } from './clickhouse-local.mjs'
 import { clickhouseKept } from './kept.mjs'
 import { appToast, editorText, importSqlFile, moreMenu, noToast, pick, sqlFiles } from './files.mjs'
+import { findValueClickHouse } from './findvalue.mjs'
 
 export default async function clickhouse(p, { shots }) {
 const { evaluate, click, clickWith, dblclick, rightClick, key, type, waitFor, shot } = p
@@ -656,6 +657,8 @@ await rightClick(`[...__t.grid().querySelectorAll('thead th[data-col]')].find((t
 await click(`[...document.querySelectorAll('.row-menu button')].find((b) => b.innerText.trim() === 'Show all columns')`)
 check(`Show all columns: all ${all} again`, await waitFor(`__t.grid().querySelectorAll('thead th[data-col]').length === ${all}`), await shownCols())
 }
+
+await findValueClickHouse(p, { shots }) // Find a value in every table (findvalue.mjs); its tabs close again
 
 // ----- Switching engines keeps ClickHouse connected; disconnect; the saved connection connects again -----
 tabCount = await evaluate(`document.querySelectorAll('.tabbar .tab').length`) // the tabs open now, to find again after the switch

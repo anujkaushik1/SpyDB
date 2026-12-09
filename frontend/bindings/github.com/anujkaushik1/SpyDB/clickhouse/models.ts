@@ -34,6 +34,24 @@ export interface Column {
 }
 
 /**
+ * ColumnCount is a column that holds the value, and in how many rows.
+ */
+export interface ColumnCount {
+    "column": string;
+    "type": string;
+
+    /**
+     * rows that hold the value, at most findvalue.CountCap
+     */
+    "count": number;
+
+    /**
+     * the count reached the cap: "1,000+"
+     */
+    "capped": boolean;
+}
+
+/**
  * ColumnDescription is one column as ClickHouse defines it.
  */
 export interface ColumnDescription {
@@ -262,6 +280,43 @@ export interface SavedRow {
 export interface SchemaInfo {
     "name": string;
     "tables": TableInfo[] | null;
+}
+
+/**
+ * SearchColumn is a column that can hold the value.
+ */
+export interface SearchColumn {
+    "name": string;
+
+    /**
+     * as ClickHouse writes it, e.g. LowCardinality(String)
+     */
+    "type": string;
+
+    /**
+     * in the primary key, or in a data skipping index (for a part match: an ngram or token index)
+     */
+    "indexed": boolean;
+}
+
+/**
+ * SearchTarget is a table with the columns that can hold the value.
+ */
+export interface SearchTarget {
+    /**
+     * the database
+     */
+    "schema": string;
+    "table": string;
+    "qualifiedName": string;
+    "kind": string;
+    "engine": string;
+
+    /**
+     * system.tables.total_rows; nil when the engine doesn't know
+     */
+    "estimatedRows": number | null;
+    "columns": SearchColumn[] | null;
 }
 
 /**
@@ -507,4 +562,72 @@ export interface TableQuery {
      * combined with AND
      */
     "filters": TableFilter[] | null;
+}
+
+/**
+ * TableSearch is the result of one table's search (see the Postgres one).
+ */
+export interface TableSearch {
+    "schema": string;
+    "table": string;
+    "qualifiedName": string;
+    "kind": string;
+    "estimatedRows": number | null;
+    "found": ColumnCount[] | null;
+    "searched": string[] | null;
+
+    /**
+     * not searched: the table is above the row limit (or of unknown size), and they have no index
+     */
+    "unindexed": string[] | null;
+
+    /**
+     * not searched: the value is not a valid value of their type
+     */
+    "invalid": string[] | null;
+
+    /**
+     * why the table was not searched; "" when it was
+     */
+    "skipped": string;
+
+    /**
+     * Skipped, and Search anyway can't change that (reading it would change it)
+     */
+    "never": boolean;
+
+    /**
+     * the column whose query took longer than the time limit
+     */
+    "timedOut": string;
+
+    /**
+     * not searched: a time-out or an error stopped the table first
+     */
+    "notReached": string[] | null;
+    "error": string;
+    "timeLimitMs": number;
+    "durationMs": number;
+}
+
+/**
+ * ValueSearch is what to find, and the limits of the search.
+ */
+export interface ValueSearch {
+    "value": string;
+
+    /**
+     * match part of the text (ILIKE '%value%'), not the whole value
+     */
+    "part": boolean;
+
+    /**
+     * above this many rows, only indexed columns are searched; 0 is 200,000
+     */
+    "rowLimit": number;
+
+    /**
+     * each query's time limit; 0 is 5,000
+     */
+    "timeoutMs": number;
 }
