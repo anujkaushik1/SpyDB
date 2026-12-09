@@ -40,8 +40,10 @@ const suites = {
       DROP TABLE IF EXISTS spydb_ui_nokey; CREATE TABLE spydb_ui_nokey (status text, n int);
       INSERT INTO spydb_ui_nokey VALUES ('a', 1), ('a', 1), ('a', 1), ('b', 2), ('b', 2), ('c', 3);
       DROP TABLE IF EXISTS spydb_ui_pair; CREATE TABLE spydb_ui_pair (a int, b int, note text, PRIMARY KEY (a, b));
-      INSERT INTO spydb_ui_pair SELECT a, b, 'n' || a || b FROM generate_series(1, 3) a, generate_series(1, 3) b`),
-    after: () => sql('DROP TABLE IF EXISTS spydb_ui_made; DROP TABLE IF EXISTS spydb_ui_test; DROP TABLE IF EXISTS spydb_ui_parent; DROP TABLE IF EXISTS spydb_ui_big; DROP TABLE IF EXISTS spydb_ui_nokey; DROP TABLE IF EXISTS spydb_ui_pair'),
+      INSERT INTO spydb_ui_pair SELECT a, b, 'n' || a || b FROM generate_series(1, 3) a, generate_series(1, 3) b;
+      DROP TABLE IF EXISTS spydb_ui_huge; CREATE TABLE spydb_ui_huge (id int PRIMARY KEY, name text, blob text);
+      INSERT INTO spydb_ui_huge SELECT i, 'big ' || i, repeat(md5(i::text), 32768) FROM generate_series(1, 12) i`),
+    after: () => sql('DROP TABLE IF EXISTS spydb_ui_made; DROP TABLE IF EXISTS spydb_ui_test; DROP TABLE IF EXISTS spydb_ui_parent; DROP TABLE IF EXISTS spydb_ui_big; DROP TABLE IF EXISTS spydb_ui_nokey; DROP TABLE IF EXISTS spydb_ui_pair; DROP TABLE IF EXISTS spydb_ui_huge'),
   },
   dynamo: { before: seed, after: () => {} },
   clickhouse: { before: seedClickHouse, after: dropClickHouse },

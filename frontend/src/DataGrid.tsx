@@ -10,7 +10,7 @@ import RowMenu, { FORMAT_LABELS } from './RowMenu'
 import ContextMenu from './ContextMenu'
 import { onlyColumn } from './columnsView'
 import { rowJsonEdits } from './rowJsonEdits'
-import { cellClass, cellText } from './cellValues'
+import { cellClass, cellText, clipText } from './cellValues'
 import { arrayElement, arrayToJson, jsonToArray } from './pgArray'
 import { shortcut } from './platform'
 import { postgresWriter } from './sqlApi'
@@ -448,8 +448,8 @@ export default function DataGrid(props: Props) {
     for (const j of order) if (columns[j].name.toLowerCase().includes(findQuery)) add({ row: rows.length > 0 ? 0 : -1, col: j })
     for (let i = 0; i < rows.length; i++) {
       for (const j of order) {
-        const v = shownValue(i, j)
-        if (v != null && v.toLowerCase().includes(findQuery)) add({ row: i, col: j })
+        const v = shownValue(i, j) // the text drawn: a long value's start only
+        if (v != null && clipText(v).toLowerCase().includes(findQuery)) add({ row: i, col: j })
       }
     }
     return out
@@ -1076,7 +1076,8 @@ export default function DataGrid(props: Props) {
                   {order.map((j) => {
                     const value = shownValue(i, j)
                     const category = columns[j].category
-                    const tip = value === undefined ? `no ${columns[j].name}` : value ?? 'NULL'
+                    // Only the start of a long value is drawn (clipText): its whole text in the cell or the tooltip froze the window.
+                    const tip = value === undefined ? `no ${columns[j].name}` : value === null ? 'NULL' : clipText(value)
                     const isSelected = selected?.row === i && selected?.col === j
                     const isEditing = editing?.cell.row === i && editing?.cell.col === j
                     const links = props.onFollow && !isEditing ? linksOf(i, j) : []
@@ -1139,7 +1140,7 @@ export default function DataGrid(props: Props) {
                         {isEditing && editing ? (
                           <CellEditor initial={editing.initial} typed={editing.typed} onDone={finishEdit}
                                       removable={store && baseValue(i, j) !== undefined ? one : undefined} />
-                        ) : value === null ? 'NULL' : value === undefined ? '' : cellText(value, category)}
+                        ) : value === null ? 'NULL' : value === undefined ? '' : clipText(cellText(value, category))}
                         {links.length > 0 && (
                           <button type="button" className="cell-link" tabIndex={-1}
                                   title={links.length === 1 ? linkTitle(links[0]) : `Open the row it points to (${links.length} tables)`}

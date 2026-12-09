@@ -778,6 +778,39 @@ await waitFor(`!document.querySelector('.create-table')`)
 await openTable('spydb_ui_pair')
 check('three short columns stay short: the last ends well before the pane’s edge, the rest is filler', await evaluate(`(() => { const g = __t.grid(); const w = g.getBoundingClientRect(); const ths = [...g.querySelectorAll('thead th[data-col]')]; const last = ths[ths.length - 1].getBoundingClientRect(); return ths.length === 3 && last.width < 220 && last.right < w.right - 300 && !!g.querySelector('th.grid-filler') })()`),
   await evaluate(`[...__t.grid().querySelectorAll('thead th[data-col]')].map((th) => Math.round(th.getBoundingClientRect().width))`))
+// ===== A table of huge values (12 rows of 1 MB text): the page keeps answering, a cell draws only the start of its value,
+// and the value stays whole: ⌘C copies all of it; an edit and a delete there reach their own rows. (A table of PDFs as
+// base64 froze the whole window: every character was drawn and measured.) =====
+await evaluate(CAPTURE_COPIES)
+const hugeOpened = Date.now()
+await click(`[...document.querySelectorAll('.tree-item')].find((b) => b.innerText.includes('spydb_ui_huge'))`)
+check('spydb_ui_huge opens: its 12 rows show within 10 s', await waitFor(`document.querySelector('.tab.active .tab-title')?.innerText === 'spydb_ui_huge' && [...document.querySelectorAll('.tab-panel')].find((e) => !e.hidden)?.querySelectorAll('.rows-pane .grid-wrap tbody tr').length === 12`, 10000), (Date.now() - hugeOpened) + ' ms')
+await evaluate(helpers)
+let pingWorst = 0
+for (let k = 0; k < 8; k++) { const s0 = Date.now(); await evaluate('1'); pingWorst = Math.max(pingWorst, Date.now() - s0); await sleep(150) }
+check(`…and the page keeps answering (the longest wait ${pingWorst} ms, under 1 s)`, pingWorst < 1000, pingWorst)
+const blobCell = (id) => `[...__t.grid().querySelectorAll('tbody tr')].find((tr) => tr.querySelector('td[data-col="0"]')?.innerText === '${id}').children[__t.col('blob')]`
+const blobShown = await evaluate(`(() => { const td = ${blobCell(1)}; return { text: td.innerText.length, title: td.title.length, starts: td.innerText.slice(0, 32), ends: td.innerText.slice(-1) } })()`)
+const md5one = sql(`select md5('1')`)
+check('a 1 MB cell draws its first 1,000 characters and …; its tooltip is short too', blobShown.text === 1001 && blobShown.ends === '…' && blobShown.starts === md5one && blobShown.title < 1100, blobShown)
+await click(blobCell(1)); await key('c', MOD)
+check('⌘C on that cell copies the whole value (1,048,576 characters)', await waitFor(`typeof window.__copied === 'string' && window.__copied.length === 1048576`), await evaluate(`typeof window.__copied === 'string' ? window.__copied.length : window.__copied`))
+// Snapshots of this table by md5 of each row: whole rows would overflow psql's output buffer.
+const hugeSnapshot = () => Object.fromEntries(sql(`select id || E'\t' || md5(row_to_json(t)::text) from spydb_ui_huge t order by id`).split('\n').filter(Boolean).map((l) => l.split('\t')))
+const onlyHuge = (what, before, ids) => { const diff = diffOf(before, hugeSnapshot()); check(`${what}: of spydb_ui_huge, only ${ids.join(', ')} changed`, JSON.stringify(diff) === JSON.stringify(ids.map(String)), diff) }
+const hugeSnap = hugeSnapshot()
+await dblclick(`${blobCell(2)}.parentElement.children[__t.col('name')]`); await key('a', MOD); await type('big two edited'); await key('Enter'); await key('s', MOD); await sleep(1000)
+check('an edit of name in a row with a 1 MB value saves to that row; its blob stays whole', sql(`select name || ' ' || length(blob) || ' ' || (blob = repeat(md5('2'), 32768)) from spydb_ui_huge where id = 2`) === 'big two edited 1048576 true', sql(`select name || ' ' || length(blob) from spydb_ui_huge where id = 2`))
+onlyHuge('the edit next to a huge value', hugeSnap, [2])
+const hugeSnap2 = hugeSnapshot()
+await rightClick(`[...__t.grid().querySelectorAll('tbody tr')].find((tr) => tr.querySelector('td[data-col="0"]')?.innerText === '3').querySelector('td.grid-rownum')`)
+await click(`[...document.querySelectorAll('.row-menu button')].find((b) => b.innerText.trim() === 'Delete whole row…')`)
+await waitFor(`!document.querySelector('.delete-rows .btn-danger')?.disabled`)
+await click(`document.querySelector('.delete-rows .btn-danger')`)
+check('a delete of a row with a 1 MB value (checked whole in Postgres): that row goes', await waitFor(`__t.grid().querySelectorAll('tbody tr').length === 11`) && sql(`select count(*) from spydb_ui_huge where id = 3`) === '0', sql(`select count(*) from spydb_ui_huge`))
+onlyHuge('the delete of a huge row', hugeSnap2, [3])
+await click(`document.querySelector('.tab.active .tab-close')`)
+
 // ===== Compare: two tables side by side in one tab. Each side is a whole table tab (filters, pages, edits, deletes, SQL)
 // and touches only its own table; a side's picker shows another table there (asking first over unsaved edits). =====
 const cmpSide = (s) => `document.querySelector('.tab-panel:not([hidden]) .compare-pane[data-side="${s}"]')`

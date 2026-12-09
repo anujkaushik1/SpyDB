@@ -13,3 +13,14 @@ export function cellText(value: string, category: string) {
   if (category === 'bool') return value === 't' ? 'true' : value === 'f' ? 'false' : value
   return value
 }
+
+// The most of a value a grid cell draws, and its tooltip shows: the rest is
+// cut and marked with "…". Laying out megabytes of text in cells froze the
+// window (a table of PDFs as base64). The value itself stays whole: editing,
+// copying, the JSON view and saving use all of it. 1,000 characters fill a
+// column dragged far wider than any screen.
+export const CELL_TEXT_MAX = 1000
+
+export function clipText(text: string, max = CELL_TEXT_MAX): string {
+  return text.length > max ? `${text.slice(0, max)}…` : text
+}

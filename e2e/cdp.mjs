@@ -93,9 +93,29 @@ export const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 // clipboard where Wails can't; the test machine's clipboard is left alone.
 export const CAPTURE_COPIES = `(() => {
   const realFetch = window.fetch
-  window.fetch = (url, opts) => {
+  const isCopy = (text) => { try { const b = JSON.parse(text); if (b.object === 1 && b.method === 0) { window.__copied = b.args?.text; return true } } catch {} return false }
+  // A large call (a long value copied, a delete of rows with big values) comes in pieces (the runtime's
+  // sendChunked): they are kept until the last one; a copy is caught whole, anything else goes on in order.
+  const chunks = new Map()
+  window.fetch = async (url, opts) => {
     if (opts?.method === 'POST' && String(url).endsWith('/wails/runtime')) {
-      try { const b = JSON.parse(opts.body); if (b.object === 1 && b.method === 0) { window.__copied = b.args?.text; return Promise.resolve(new Response('', { status: 200 })) } } catch {}
+      const h = opts.headers ?? {}
+      const id = h['x-wails-chunk-id']
+      if (id) {
+        const list = chunks.get(id) ?? []
+        list.push(opts)
+        chunks.set(id, list)
+        if (Number(h['x-wails-chunk-index']) < Number(h['x-wails-chunk-total']) - 1) return new Response('', { status: 200 })
+        chunks.delete(id)
+        const all = new Uint8Array(list.reduce((n, o) => n + o.body.byteLength, 0))
+        let at = 0
+        for (const o of list) { all.set(o.body, at); at += o.body.byteLength }
+        if (isCopy(new TextDecoder().decode(all))) return new Response('', { status: 200 })
+        let last
+        for (const o of list) last = await realFetch(url, o)
+        return last
+      }
+      if (typeof opts.body === 'string' && isCopy(opts.body)) return new Response('', { status: 200 })
     }
     return realFetch(url, opts)
   }
