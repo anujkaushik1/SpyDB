@@ -202,6 +202,31 @@ export interface EditTarget {
 }
 
 /**
+ * Explain is what Visual explain draws: the plan of one statement.
+ */
+export interface Explain {
+    /**
+     * EXPLAIN's FORMAT JSON output
+     */
+    "plan": string;
+
+    /**
+     * with ANALYZE: actual times, rows and pages read
+     */
+    "analyzed": boolean;
+
+    /**
+     * the statement explained, without a leading EXPLAIN
+     */
+    "statement": string;
+
+    /**
+     * what the plan doesn't show, said above it
+     */
+    "notes": string[] | null;
+}
+
+/**
  * ForeignKey is one FOREIGN KEY constraint of a table: its Columns point at
  * RefColumns of RefSchema.RefTable, pair by pair.
  */

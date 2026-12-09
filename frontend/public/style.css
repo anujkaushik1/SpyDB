@@ -2551,6 +2551,7 @@ body.resizing-rows * { cursor: row-resize !important; user-select: none !importa
 .playground-editor { flex: 0 0 45%; min-height: 0; display: flex; }
 .sql-pane {
     flex: 1;
+    min-width: 0; /* the one-line hint below mustn't widen the pane past the screen */
     min-height: 0;
     display: flex;
     flex-direction: column;
@@ -3073,3 +3074,101 @@ body.resizing-rows * { cursor: row-resize !important; user-select: none !importa
 .value-search-problem .value-search-why { color: var(--error); }
 .value-search-skip .btn { flex: 0 0 auto; }
 .value-search-limits { margin-left: auto; }
+
+/* ----- Visual explain (ExplainView.tsx): the plan as steps with arrows ----- */
+.vx { flex: 1; min-height: 0; overflow: auto; padding: 12px 16px 20px; display: flex; flex-direction: column; gap: 12px; background: var(--bg); --vx-edge: var(--text-subtle); }
+.vx-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; }
+.vx-tabs { display: inline-flex; gap: 4px; }
+.vx-tab { border: 1px solid transparent; background: transparent; color: var(--text-muted); padding: 4px 10px; border-radius: 6px; font: inherit; font-size: 12.5px; cursor: pointer; }
+.vx-tab:hover { color: var(--text); }
+.vx-tab[aria-selected="true"] { background: var(--surface); border-color: var(--border); color: var(--text); }
+.vx-summary { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.vx-fig { display: inline-flex; flex-direction: column; padding: 4px 10px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); min-width: 84px; }
+.vx-fig-label { font-size: 10px; letter-spacing: .07em; text-transform: uppercase; color: var(--text-subtle); }
+.vx-fig-value { font-family: var(--font-mono); font-size: 13.5px; font-variant-numeric: tabular-nums; color: var(--text); }
+.vx-verdict { display: inline-flex; align-items: center; gap: 7px; padding: 6px 12px; border-radius: 999px; font-size: 12.5px; font-weight: 500; border: 1px solid; }
+.vx-verdict::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+.vx-verdict.ok { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 40%, transparent); background: color-mix(in srgb, var(--ok) 10%, transparent); }
+.vx-verdict.bad { color: var(--error); border-color: color-mix(in srgb, var(--error) 40%, transparent); background: color-mix(in srgb, var(--error) 10%, transparent); }
+.vx-verdict.plain { color: var(--text-muted); border-color: var(--border); background: var(--surface); }
+.vx-note .banner { margin: 0; }
+
+.vx-flow-box { border: 1px solid var(--border); border-radius: var(--radius-lg); padding: 12px 14px 16px;
+  background: radial-gradient(circle at 1px 1px, color-mix(in srgb, var(--text-subtle) 30%, transparent) 1px, transparent 0) 0 0 / 18px 18px, var(--surface-sunken); }
+.vx-flow-caption { margin: 0 0 10px; font-size: 10.5px; letter-spacing: .07em; text-transform: uppercase; color: var(--text-subtle); }
+.vx-flow { overflow-x: auto; padding-bottom: 4px; }
+.vx-branch { display: flex; align-items: center; width: max-content; }
+.vx-kids { display: flex; flex-direction: column; gap: 18px; }
+.vx-kid { display: flex; align-items: center; justify-content: flex-end; position: relative; }
+/* The bracket that joins several inputs, then one arrow into the step. */
+.vx-kid::after { content: ""; position: absolute; right: 0; width: 2px; top: -9px; bottom: -9px; background: var(--vx-edge); }
+.vx-kid:first-child::after { top: 50%; }
+.vx-kid:last-child::after { bottom: 50%; }
+.vx-kid:only-child::after { display: none; }
+.vx-edge { flex: 0 0 auto; width: 128px; display: flex; flex-direction: column; gap: 3px; padding-left: 10px; text-align: center; }
+.vx-edge-line { height: 2px; background: var(--vx-edge); }
+.vx-edge-label { font-family: var(--font-mono); font-size: 11.5px; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+.vx-edge-sub { font-size: 10.5px; color: var(--text-subtle); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.vx-join { flex: 0 0 auto; width: 14px; height: 2px; margin-right: 8px; background: var(--vx-edge); position: relative; }
+.vx-join::after { content: ""; position: absolute; right: -7px; top: -4px; border: 5px solid transparent; border-left: 7px solid var(--vx-edge); border-right: 0; }
+
+.vx-self { position: relative; display: flex; flex-direction: column; align-items: center; }
+.vx-self.has-store { padding-block: 64px; }
+.vx-store { position: absolute; top: 0; left: 50%; transform: translateX(-50%); height: 46px; max-width: 236px; display: flex; flex-direction: column; justify-content: center;
+  padding: 4px 12px 4px 30px; border: 1px dashed var(--border-hover); border-radius: var(--radius); background: var(--surface); white-space: nowrap; }
+.vx-store::before { content: ""; position: absolute; left: 10px; top: 50%; width: 12px; height: 15px; transform: translateY(-50%); border: 2px solid currentColor; border-radius: 6px / 3px; color: var(--kind-table); }
+.vx-store.index::before { color: var(--ok); }
+.vx-store::after { content: ""; position: absolute; left: 50%; bottom: -18px; width: 2px; height: 12px; transform: translateX(-1px); background: var(--vx-edge); }
+.vx-store-name { font-family: var(--font-mono); font-size: 12px; color: var(--text); overflow: hidden; text-overflow: ellipsis; }
+.vx-store-sub { font-size: 10.5px; color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; }
+
+.vx-node { --tone: var(--text-subtle); width: 220px; position: relative; display: flex; flex-direction: column; gap: 4px; padding: 9px 12px 10px 14px; text-align: left;
+  border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); color: var(--text); font: inherit; cursor: pointer; transition: border-color .12s, box-shadow .12s; }
+.vx-node:hover { border-color: var(--border-hover); }
+.vx-node:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.vx-node[aria-pressed="true"] { border-color: var(--focus); box-shadow: 0 0 0 3px var(--accent-bg-strong); }
+.vx-node::before { content: ""; position: absolute; left: -1px; top: 9px; bottom: 9px; width: 3px; border-radius: 0 3px 3px 0; background: var(--tone); }
+.vx-node.t-ok { --tone: var(--ok); }
+.vx-node.t-bad { --tone: var(--error); }
+.vx-node.t-join { --tone: var(--focus); }
+.vx-node-top { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+.vx-node-tag { font-size: 9.5px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--tone); }
+.vx-node-time { font-family: var(--font-mono); font-size: 11.5px; color: var(--text-muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.vx-node-name { font-size: 13.5px; font-weight: 600; }
+.vx-node-on { font-size: 11.5px; color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vx-node-on code { font-family: var(--font-mono); color: var(--text); }
+.vx-bar { height: 5px; border-radius: 3px; background: var(--grid-line); overflow: hidden; }
+.vx-bar span { display: block; height: 100%; border-radius: 3px; background: var(--tone); }
+.vx-node-meta { display: flex; justify-content: space-between; gap: 8px; font-size: 11px; color: var(--text-muted); font-variant-numeric: tabular-nums; }
+.vx-flag { font-size: 11px; font-weight: 500; line-height: 1.35; }
+.vx-flag.bad { color: var(--error); }
+.vx-flag.warn { color: var(--warn); }
+
+.vx-detail { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); gap: 16px; padding: 14px 16px; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--surface); }
+.vx-detail h3 { margin: 0 0 6px; font-size: 14px; font-weight: 600; }
+.vx-detail-on { font-family: var(--font-mono); font-size: 12.5px; font-weight: 400; color: var(--text-muted); }
+.vx-detail-sub { color: var(--text-subtle) !important; font-size: 12px; }
+.vx-detail-main p { margin: 0 0 8px; color: var(--text-muted); font-size: 13px; line-height: 1.5; max-width: 70ch; }
+.vx-detail-flag.bad { color: var(--error) !important; font-weight: 500; }
+.vx-detail-flag.warn { color: var(--warn) !important; font-weight: 500; }
+.vx-hint { margin-top: 6px; padding: 10px 12px; border-radius: var(--radius); border: 1px solid color-mix(in srgb, var(--error) 35%, transparent); background: color-mix(in srgb, var(--error) 6%, transparent); }
+.vx-hint pre { margin: 0 0 8px; padding: 8px 10px; border-radius: 6px; background: var(--surface-sunken); font-family: var(--font-mono); font-size: 12px; overflow-x: auto; color: var(--text); }
+.vx-facts { margin: 0; display: grid; gap: 5px; font-size: 12.5px; }
+.vx-fact { display: grid; grid-template-columns: 130px minmax(0, 1fr); gap: 10px; }
+.vx-fact dt { color: var(--text-subtle); }
+.vx-fact dd { margin: 0; font-family: var(--font-mono); font-size: 12px; color: var(--text); overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+@media (max-width: 900px) { .vx-detail { grid-template-columns: minmax(0, 1fr); } }
+
+.vx-text-box { border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--surface); overflow: hidden; }
+.vx-text-bar { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 8px 12px; border-bottom: 1px solid var(--border); font-size: 12px; color: var(--text-muted); }
+.vx-text { margin: 0; padding: 10px 0; overflow-x: auto; font-family: var(--font-mono); font-size: 12px; line-height: 1.65; color: var(--text); }
+.vx-text-line { display: block; padding: 0 14px; white-space: pre; cursor: default; }
+.vx-text-line[class] { min-width: max-content; }
+.vx-text-line:hover { background: var(--hover); }
+.vx-text-line.picked { background: var(--accent-bg); }
+.sql-explain svg { width: 14px; height: 14px; }
+/* A wide plan, plan text or hint scrolls inside its own box: width 0 with
+   min-width 100% keeps its content out of the pane's own width (else the
+   pane grows and pushes the Run button off screen). */
+.vx { min-width: 0; }
+.vx-flow, .vx-text, .vx-hint pre { width: 0; min-width: 100%; }

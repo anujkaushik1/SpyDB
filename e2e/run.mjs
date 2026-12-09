@@ -37,6 +37,9 @@ const suites = {
       CREATE TABLE spydb_ui_parent (id int PRIMARY KEY, label text); INSERT INTO spydb_ui_parent SELECT i, 'parent ' || i FROM generate_series(1, 20) i;
       CREATE TABLE spydb_ui_test (id int PRIMARY KEY, name text, n int, flag boolean, j jsonb, parent_id int REFERENCES spydb_ui_parent(id), wide1 text, wide2 text, wide3 text, wide4 text);
       INSERT INTO spydb_ui_test SELECT i, 'name ' || i, i * 10, i % 2 = 0, jsonb_build_object('k', i), i, repeat('w', 40), repeat('x', 40), repeat('y', 40), repeat('z', 40) FROM generate_series(1, 20) i;
+      DROP TABLE IF EXISTS spydb_ui_explain; CREATE TABLE spydb_ui_explain (id int PRIMARY KEY, user_id text, n int);
+      INSERT INTO spydb_ui_explain SELECT i, 'u' || (i % 2000), i % 1000 FROM generate_series(1, 50000) i;
+      CREATE INDEX spydb_ui_explain_user ON spydb_ui_explain (user_id); ANALYZE spydb_ui_explain;
       DROP TABLE IF EXISTS spydb_ui_big; CREATE TABLE spydb_ui_big (id int PRIMARY KEY, grp text, val int);
       INSERT INTO spydb_ui_big SELECT i, chr(65 + i % 3), i * 2 FROM generate_series(1, 250) i;
       DROP TABLE IF EXISTS spydb_ui_nokey; CREATE TABLE spydb_ui_nokey (status text, n int);

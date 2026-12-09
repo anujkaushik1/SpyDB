@@ -35,6 +35,7 @@ type Props = {
   onSelectionChange: (hasSelection: boolean) => void
   onRun: () => void // Mod-Enter (Mod is ⌘ on macOS, Ctrl elsewhere)
   onRunCurrent: () => void // Mod-Shift-Enter
+  onExplain?: () => void // Mod-e: Visual explain (Postgres)
   onSave?: () => void // Mod-s
   onEscape: () => boolean // Esc; true when it did something (cancelled a query)
 }
@@ -142,6 +143,7 @@ export default forwardRef<SqlCodeEditorHandle, Props>(function SqlCodeEditor(pro
     const ownKeys = Prec.highest(keymap.of([
       { key: 'Mod-Enter', run: () => { latest.current.onRun(); return true } },
       { key: 'Mod-Shift-Enter', run: () => { latest.current.onRunCurrent(); return true } },
+      { key: 'Mod-e', preventDefault: true, run: () => { latest.current.onExplain?.(); return !!latest.current.onExplain } },
       { key: 'Mod-s', preventDefault: true, run: () => { latest.current.onSave?.(); return !!latest.current.onSave } },
       { key: 'Escape', run: () => latest.current.onEscape() },
     ]))

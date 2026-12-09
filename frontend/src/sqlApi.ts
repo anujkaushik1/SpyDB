@@ -6,6 +6,7 @@
 // The calls are the bindings' own, so their promises keep cancel() for the
 // Cancel buttons and closing tabs. No React imports.
 import type { CancellablePromise } from '@wailsio/runtime'
+import type { ExplainLike } from './ExplainView'
 import { DBService, type EditTarget as PostgresTarget, type ForeignKey, type SchemaInfo, type TableColumns } from '../bindings/github.com/anujkaushik1/SpyDB/postgres'
 import { Service as ClickHouse, type EditTarget as ClickHouseTarget } from '../bindings/github.com/anujkaushik1/SpyDB/clickhouse'
 import type { GridTarget, GridWriter } from './DataGrid'
@@ -40,6 +41,7 @@ export type SqlApi = {
   ExportTable: (e: TableExportLike, path: string, format: string) => Promise<number>
   ForeignKeys?: (schema: string, table: string) => CancellablePromise<ForeignKey[] | null> // Postgres only: ClickHouse has none
   RunQuery: (tab: string, sql: string) => CancellablePromise<QueryResultLike>
+  explain?: (sql: string) => CancellablePromise<ExplainLike> // Visual explain: Postgres only
   FetchRows: (tab: string, runId: number, statement: number, offset: number) => Promise<ResultPageLike>
   ForgetRun: (tab: string) => Promise<void>
   ExportResult: (tab: string, runId: number, statement: number, path: string, format: string) => Promise<number>
@@ -81,6 +83,7 @@ export const postgresApi: SqlApi = {
   ExportTable: DBService.ExportTable,
   ForeignKeys: DBService.ForeignKeys,
   RunQuery: DBService.RunQuery,
+  explain: DBService.ExplainQuery,
   FetchRows: DBService.FetchRows,
   ForgetRun: DBService.ForgetRun,
   ExportResult: DBService.ExportResult,

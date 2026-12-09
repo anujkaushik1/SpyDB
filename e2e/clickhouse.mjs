@@ -403,6 +403,7 @@ await clearFilters()
 await key('t', MOD)
 await evaluate(helpers)
 check('⌘T: a query tab', await waitFor(`document.querySelector('.tab.active .tab-title')?.innerText.startsWith('Query')`), null)
+check('no Visual explain for ClickHouse: no button, and the hint doesn’t name it', await evaluate(`!__t.pane().querySelector('.sql-explain') && !__t.pane().querySelector('.sql-pane-hint')?.innerText.includes('visual explain')`), await evaluate(`__t.pane().querySelector('.sql-pane-hint')?.innerText`))
 check('the editor says what carries over: SET and USE', await evaluate(`__t.pane().querySelector('.sql-pane-hint')?.innerText.includes('SET and USE carry over')`), await evaluate(`__t.pane().querySelector('.sql-pane-hint')?.innerText`))
 const runSql = async (sql) => { await click(`__t.pane().querySelector('.cm-content')`); await key('a', MOD); await type(sql); await key('Enter', MOD) }
 await runSql('SELECT * FROM spydb_ui_test ORDER BY id')
