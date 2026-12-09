@@ -9,6 +9,7 @@
 // which run.mjs makes (and drops).
 import { CAPTURE_COPIES, check, MOD, SHIFT, sleep } from './cdp.mjs'
 import { ch, changedKeys, snapshot } from './clickhouse-local.mjs'
+import { clickhouseKept } from './kept.mjs'
 
 export default async function clickhouse(p, { shots }) {
 const { evaluate, click, clickWith, dblclick, rightClick, key, type, waitFor, shot } = p
@@ -614,4 +615,7 @@ check('deleted: both saved connections are gone from the sidebar', await waitFor
 await shot(`${shots}/c3-connect.png`)
 
 check('no page errors', p.errors.length === 0, p.errors)
+
+// The query history and the tabs kept for the next start (kept.mjs).
+await clickhouseKept(p, { chUrl })
 }
