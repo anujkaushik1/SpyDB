@@ -8,18 +8,21 @@ import type { CellValue, GridValues } from './DataGrid'
 
 export type NewRow = { id: number; values: GridValues }
 
-export type NewRowColumn = { source: string; primaryKey: boolean; generated?: boolean }
+export type NewRowColumn = { source: string; insertSource?: string; primaryKey: boolean; generated?: boolean; hasDefault?: boolean }
 
 // cloneValues is what a clone of a row starts with: each column's value as
-// shown (unsaved edits included), except the key, which Postgres fills or
-// you type (a copy would only clash with the row cloned), generated columns
-// (Postgres alone sets them) and columns that can't be written (no source).
+// shown (unsaved edits included), except a key the database fills (an
+// identity, a serial, a DEFAULT: left out, so it gets a new one), generated
+// columns (the database alone sets them) and columns that can't be written.
+// A key the database doesn't fill is copied, to be changed: the save
+// refuses a key another row has.
 export function cloneValues(columns: readonly NewRowColumn[], shown: (col: number) => CellValue): GridValues {
   const values: GridValues = {}
   columns.forEach((c, j) => {
-    if (!c.source || c.primaryKey || c.generated) return
+    const field = c.insertSource ?? c.source
+    if (!field || c.generated || (c.primaryKey && c.hasDefault)) return
     const v = shown(j)
-    if (v !== undefined) values[c.source] = v
+    if (v !== undefined) values[field] = v
   })
   return values
 }

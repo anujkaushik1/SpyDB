@@ -47,19 +47,29 @@ func (s *Service) SaveRows(ctx context.Context, target EditTarget, edits []RowEd
 	if err != nil {
 		return nil, err
 	}
+	plans, err := planEdits(ctx, c, target, columns, edits)
+	if err != nil {
+		return nil, err
+	}
+	return applyEdits(ctx, c, target, columns, edits, plans)
+}
+
+// editPlan is what one row's edit changes, checked before anything runs.
+type editPlan struct {
+	where   string
+	p       *params
+	sets    []string
+	changed []string // the edited columns, sorted
+}
+
+// planEdits checks every edit (its columns, its values, its row as it is
+// now) and makes its mutation; nothing is written.
+func planEdits(ctx context.Context, c *client, target EditTarget, columns []column, edits []RowEdit) ([]editPlan, error) {
 	byName := map[string]column{}
 	for _, col := range columns {
 		byName[col.Name] = col
 	}
-
-	// What each row changes, checked before anything runs.
-	type plan struct {
-		where   string
-		p       *params
-		sets    []string
-		changed []string // the edited columns, sorted
-	}
-	plans := make([]plan, len(edits))
+	plans := make([]editPlan, len(edits))
 	for i, e := range edits {
 		if len(e.Values) == 0 {
 			return nil, fmt.Errorf("Row %d has no changed cells.", i+1)
@@ -86,15 +96,25 @@ func (s *Service) SaveRows(ctx context.Context, target EditTarget, edits []RowEd
 				}
 				sets = append(sets, quoteIdent(name)+" = NULL")
 			} else {
+				if err := checkValue(col.Type, *v); err != nil {
+					return nil, fmt.Errorf("%s: %s. Nothing was saved.", name, err)
+				}
+				if err := checkCompound(ctx, c, col.Type, *v); err != nil {
+					return nil, fmt.Errorf("%s: %s. Nothing was saved.", name, err)
+				}
 				sets = append(sets, quoteIdent(name)+" = "+typedValue(col.Type, *v, p))
 			}
 		}
 		if err := checkRow(ctx, c, target, columns, e.Key, e.Old); err != nil {
 			return nil, err
 		}
-		plans[i] = plan{where: where, p: p, sets: sets, changed: changed}
+		plans[i] = editPlan{where: where, p: p, sets: sets, changed: changed}
 	}
+	return plans, nil
+}
 
+// applyEdits runs the planned mutations one by one and reads each row back.
+func applyEdits(ctx context.Context, c *client, target EditTarget, columns []column, edits []RowEdit, plans []editPlan) ([]SavedRow, error) {
 	saved := make([]SavedRow, 0, len(edits))
 	for i, pl := range plans {
 		sql := fmt.Sprintf("ALTER TABLE %s UPDATE %s WHERE %s", quoteTable(target.Schema, target.Table), strings.Join(pl.sets, ", "), pl.where)

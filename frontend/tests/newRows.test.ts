@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import { changesText, cloneValues, inserts, newCellText, withNewValue, type NewRow } from '../src/newRows'
 
 const columns = [
-  { source: 'id', primaryKey: true },
+  { source: 'id', primaryKey: true, hasDefault: true }, // an identity: left to the database
   { source: 'name', primaryKey: false },
   { source: 'note', primaryKey: false },
   { source: 'name_len', primaryKey: false, generated: true },
@@ -22,9 +22,14 @@ test('a clone keeps NULL as NULL (not DEFAULT)', () => {
   assert.equal(v.note, null)
 })
 
-test('a table whose key is two columns: both left to the database', () => {
+test('a key the database doesn’t fill is copied, to be changed (the save refuses a taken key)', () => {
   const two = [{ source: 'a', primaryKey: true }, { source: 'b', primaryKey: true }, { source: 'c', primaryKey: false }]
-  assert.deepEqual(cloneValues(two, (j) => ['1', '2', '3'][j]), { c: '3' })
+  assert.deepEqual(cloneValues(two, (j) => ['1', '2', '3'][j]), { a: '1', b: '2', c: '3' })
+})
+
+test('a ClickHouse key: no edit source, but new rows write it (insertSource)', () => {
+  const ch = [{ source: '', insertSource: 'id', primaryKey: true }, { source: 's', insertSource: 's', primaryKey: false }, { source: '', insertSource: '', primaryKey: false, generated: true }]
+  assert.deepEqual(cloneValues(ch, (j) => ['5', 'five', '10'][j]), { id: '5', s: 'five' })
 })
 
 test('inserts send only the values given; DEFAULT is left out', () => {

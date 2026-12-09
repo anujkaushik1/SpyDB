@@ -141,6 +141,28 @@ export function RunQuery(tab: string, sql: string): $CancellablePromise<$models.
 }
 
 /**
+ * SaveChanges saves the grid's edits (as SaveRows does) and adds its new
+ * rows. ClickHouse has no transactions, so everything is checked before
+ * anything is written:
+ *   - the edits, as SaveRows checks them;
+ *   - each new row's values, cast to their columns' types as an edit's are
+ *     (a value that doesn't fit stops the save), with no value for a
+ *     column ClickHouse computes and no NULL where the type has none;
+ *   - each new row's key: given in full, and held by no row of the table
+ *     and no other new row. ClickHouse takes a second row with the same
+ *     key, and then SpyDB, which finds rows by their key, could change
+ *     neither of them.
+ * 
+ * Then the edits run (one mutation per row, as SaveRows), then the new rows
+ * go in with one INSERT, which ClickHouse writes as one block: all of them
+ * or none. Each new row is read back by its key. A failure after the first
+ * write says what was written.
+ */
+export function SaveChanges(target: $models.EditTarget, edits: $models.RowEdit[] | null, inserts: $models.RowInsert[] | null): $CancellablePromise<$models.Changes> {
+    return $Call.ByID(1836010242, target, edits, inserts);
+}
+
+/**
  * SaveConnection adds c to Saved, or updates the saved connection with c.ID.
  * The connect screen calls it on every connect that works, so nothing has
  * to be saved by hand: with no ID, a saved connection to the same server,

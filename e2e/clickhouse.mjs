@@ -219,7 +219,7 @@ await shot(`${shots}/c1-edits.png`)
 
 // ----- Deletes: one row, several picked, named by key; the dialog has no cascades to check -----
 await rightClick(numOf('6'))
-check('a ClickHouse row’s menu has no Clone row (only Postgres adds rows from the grid)', !(await evaluate(`[...document.querySelectorAll('.row-menu button')].some((b) => b.innerText.trim().startsWith('Clone'))`)), await evaluate(`[...document.querySelectorAll('.row-menu button')].map((b) => b.innerText.trim())`))
+check('a ClickHouse row’s menu offers Clone row', await evaluate(`[...document.querySelectorAll('.row-menu button')].some((b) => b.innerText.trim() === 'Clone row')`), await evaluate(`[...document.querySelectorAll('.row-menu button')].map((b) => b.innerText.trim())`))
 await click(`[...document.querySelectorAll('.row-menu button')].find((b) => b.innerText.trim() === 'Delete whole row…')`)
 check('the delete dialog names the row by its key and the table, without Postgres’s role line', await waitFor(`document.querySelector('.delete-rows')?.innerText.includes('id = 6') && document.querySelector('.delete-rows')?.innerText.includes('spydb_ui.spydb_ui_test') && !document.querySelector('.delete-rows')?.innerText.includes('as role')`), await dialogText())
 await waitFor(`!document.querySelector('.delete-rows .btn-danger')?.disabled`)
@@ -434,6 +434,64 @@ await click(`__t.pane().querySelector('.export-btn')`)
 check('Export offers the full table as CSV and Excel', await waitFor(`document.querySelector('.export-dropdown')?.innerText.includes('Full table') && document.querySelector('.export-dropdown')?.innerText.includes('CSV')`), await evaluate(`document.querySelector('.export-dropdown')?.innerText`))
 await key('Escape')
 
+// ----- Clone row on ClickHouse: the key is copied, to be changed (the save refuses a key a row has: SpyDB tells rows
+// apart by it); every value is checked before anything is written; the new rows go in with one INSERT -----
+{
+for (let i = 0; i < 8; i++) {
+  const open = `[...document.querySelectorAll('.tabbar .tab')].find((t) => t.querySelector('.tab-title')?.innerText === 'spydb_ui_big')`
+  if (!(await evaluate(`!!${open}`))) break
+  await click(`${open}.querySelector('.tab-close')`); await sleep(250)
+}
+await openTable('spydb_ui_big')
+const bigSnap = () => snapshot('spydb_ui_big')
+const newCount = () => evaluate(`__t.grid().querySelectorAll('tbody.grid-new-rows tr').length`)
+const newCell = (k, name) => `__t.grid().querySelectorAll('tbody.grid-new-rows tr')[${k}].children[__t.col('${name}')]`
+const rowNum = (id) => `[...__t.grid().querySelectorAll('tbody.grid-rows tr')].find((tr) => tr.querySelector('td[data-col="0"]')?.innerText === '${id}').querySelector('td.grid-rownum')`
+const item = (label) => `[...document.querySelectorAll('.row-menu button')].find((b) => b.innerText.trim() === '${label}')`
+const errText = () => evaluate(`__t.pane().querySelector('.changes-error')?.innerText ?? ''`)
+const editNew = async (k, name, value) => { await dblclick(newCell(k, name)); await waitFor(`!!${newCell(k, name)}.querySelector('.cell-editor input')`); await key('a', MOD); await type(value); await key('Enter') }
+const [first, second] = (await ch(`SELECT arrayStringConcat(groupArray(toString(id)), ',') FROM (SELECT id FROM spydb_ui_big ORDER BY id LIMIT 2)`)).split(',')
+const firstRow = await ch(`SELECT concat(grp, '|', toString(val)) FROM spydb_ui_big WHERE id = ${first}`)
+let snap = await bigSnap()
+await rightClick(rowNum(first)); await click(item('Clone row'))
+check('Clone row: a new row with the key copied (to be changed) and the other values', await waitFor(`__t.grid().querySelectorAll('tbody.grid-new-rows tr').length === 1`) && (await evaluate(`${newCell(0, 'id')}.innerText`)) === first && `${await evaluate(`${newCell(0, 'grp')}.innerText`)}|${await evaluate(`${newCell(0, 'val')}.innerText`)}` === firstRow, [await evaluate(`${newCell(0, 'id')}.innerText`), firstRow])
+await key('s', MOD)
+check(`saved as it is: refused, a row with id = ${first} is there already; nothing written`, await waitFor(`/is there already/.test(__t.pane().querySelector('.changes-error')?.innerText ?? '')`) && (await newCount()) === 1, await errText())
+{ const d = changedKeys(snap, await bigSnap()); check('…the table is as it was', d.length === 0, d) }
+await editNew(0, 'id', '9001')
+await editNew(0, 'val', 'abc')
+await key('Escape'); await key('s', MOD)
+check('a value that isn’t a number: refused before anything is written', await waitFor(`/Cannot parse/.test(__t.pane().querySelector('.changes-error')?.innerText ?? '')`), await errText())
+{ const d = changedKeys(snap, await bigSnap()); check('…the table is as it was', d.length === 0, d) }
+await editNew(0, 'val', '4242')
+await key('Escape'); await key('s', MOD)
+check('id 9001: added; the new row goes', await waitFor(`__t.grid().querySelectorAll('tbody.grid-new-rows tr').length === 0 && !document.querySelector('.tab.active .tab-dirty')`), [await newCount(), await errText()])
+check('…in ClickHouse: id 9001 with the row’s group and val 4242', (await ch(`SELECT concat(grp, '|', toString(val)) FROM spydb_ui_big WHERE id = 9001`)) === `${firstRow.split('|')[0]}|4242`, await ch(`SELECT concat(grp, '|', toString(val)) FROM spydb_ui_big WHERE id = 9001`))
+{ const d = changedKeys(snap, await bigSnap()); check('…only that row added', JSON.stringify(d) === '["9001"]', d) }
+// Two clones and an edit, saved together; then two clones with one key between them: refused, nothing written.
+snap = await bigSnap()
+await click(rowNum(first)); await clickWith(rowNum(second), SHIFT)
+await rightClick(rowNum(first)); await click(item('Clone 2 rows'))
+await waitFor(`__t.grid().querySelectorAll('tbody.grid-new-rows tr').length === 2`)
+await editNew(0, 'id', '9002'); await editNew(1, 'id', '9003')
+await key('Escape')
+await dblclick(`[...__t.grid().querySelectorAll('tbody.grid-rows tr')].find((tr) => tr.querySelector('td[data-col="0"]')?.innerText === '${second}').children[__t.col('val')]`); await key('a', MOD); await type('777'); await key('Enter')
+await key('s', MOD)
+check('two clones and an edit: saved', await waitFor(`__t.grid().querySelectorAll('tbody.grid-new-rows tr').length === 0 && /Saved 1 row and added 2 new rows/.test(__t.pane().querySelector('.changes-bar')?.innerText ?? '')`), [await newCount(), await errText()])
+{ const d = changedKeys(snap, await bigSnap()); check(`…exactly ${second}, 9002 and 9003 changed`, JSON.stringify(d) === JSON.stringify([second, '9002', '9003'].sort()), d) }
+snap = await bigSnap()
+await rightClick(rowNum(first)); await click(item('Clone row'))
+await rightClick(rowNum(first)); await click(item('Clone row'))
+await waitFor(`__t.grid().querySelectorAll('tbody.grid-new-rows tr').length === 2`)
+await editNew(0, 'id', '9010'); await editNew(1, 'id', '9010')
+await key('Escape'); await key('s', MOD)
+check('two new rows with one key: refused', await waitFor(`/same id = '9010' as new row 1/.test(__t.pane().querySelector('.changes-error')?.innerText ?? '')`), await errText())
+{ const d = changedKeys(snap, await bigSnap()); check('…nothing written', d.length === 0, d) }
+await click(`[...__t.pane().querySelectorAll('.changes-bar .btn')].find((b) => b.innerText === 'Discard')`)
+check('Discard: the new rows go, the tab is saved', await waitFor(`__t.grid().querySelectorAll('tbody.grid-new-rows tr').length === 0 && !document.querySelector('.tab.active .tab-dirty')`), await newCount())
+await click(`document.querySelector('.tab.active .tab-close')`)
+}
+
 // ----- Compare: two ClickHouse tables side by side; each side edits and deletes in its own table only (rows found by its sorting key) -----
 {
 const side = (s) => `document.querySelector('.tab-panel:not([hidden]) .compare-pane[data-side="${s}"]')`
@@ -577,6 +635,7 @@ check(`Show all columns: all ${all} again`, await waitFor(`__t.grid().querySelec
 }
 
 // ----- Switching engines keeps ClickHouse connected; disconnect; the saved connection connects again -----
+tabCount = await evaluate(`document.querySelectorAll('.tabbar .tab').length`) // the tabs open now, to find again after the switch
 await click(`[...document.querySelectorAll('.rail-engine')].find((b) => b.innerText.trim() === 'Pg')`)
 check('Pg shows Postgres’s connect form; CH still marked connected', await waitFor(`document.querySelector('.card-subtitle')?.innerText === 'PostgreSQL'`) && (await evaluate(`!![...document.querySelectorAll('.rail-engine')].find((b) => b.innerText.trim() === 'CH').querySelector('.rail-engine-dot')`)), null)
 await click(`[...document.querySelectorAll('.rail-engine')].find((b) => b.innerText.trim() === 'CH')`)

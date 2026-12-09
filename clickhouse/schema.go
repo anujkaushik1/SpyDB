@@ -242,6 +242,8 @@ func tableColumns(ctx context.Context, c *client, database, table string) ([]col
 		col.PrimaryKey = text(row[3]) == "1"
 		col.nullable = strings.HasPrefix(col.Type, "Nullable(") || strings.HasPrefix(col.Type, "LowCardinality(Nullable(")
 		col.Editable = !col.PrimaryKey && col.defaultKind != "MATERIALIZED" && col.defaultKind != "ALIAS" && !dynamic(col.Type)
+		col.Generated = col.defaultKind == "MATERIALIZED" || col.defaultKind == "ALIAS"
+		col.HasDefault = col.defaultKind == "DEFAULT"
 		columns = append(columns, col)
 	}
 	if len(columns) == 0 {

@@ -36,6 +36,11 @@ type TableColumn struct {
 	Category   string `json:"category"`   // number, bool, time, json, text or other (for colouring)
 	PrimaryKey bool   `json:"primaryKey"` // in the sorting key: part of each row's identity
 	Editable   bool   `json:"editable"`   // can be changed: not in the key, not MATERIALIZED or ALIAS
+	// For a new row (Clone row): Generated means ClickHouse computes it
+	// (MATERIALIZED or ALIAS), so a new row gives it no value; HasDefault
+	// means a DEFAULT expression fills it when a new row leaves it out.
+	Generated  bool `json:"generated"`
+	HasDefault bool `json:"hasDefault"`
 }
 
 // EditTarget is the table that edited cells are saved to, and how each row
@@ -119,11 +124,16 @@ func escapeParam(value string) string {
 // the grid shows them), else accurateCast of a String parameter, which
 // refuses what doesn't fit (200 as an Int8, 'toolong' as a FixedString(4))
 // where a plain CAST would quietly bend it.
+//
+// The cast is to the type inside Nullable and LowCardinality: accurateCast
+// to Nullable(Int8) turns "abc" or 300 into NULL instead of an error, so an
+// edit would have stored NULL. NULL itself never comes here (the callers
+// write NULL), and the column takes the inner type's value as it is.
 func typedValue(typ, value string, p *params) string {
 	if compound(typ) {
 		return p.addTyped(value, typ)
 	}
-	return "accurateCast(" + p.add(value) + ", " + quoteString(typ) + ")"
+	return "accurateCast(" + p.add(value) + ", " + quoteString(baseType(typ)) + ")"
 }
 
 // quoteString is a ClickHouse string literal.
@@ -276,10 +286,16 @@ func buildTableQuery(q TableQuery, columns []column, keyNames []string) (string,
 			}
 			typed := make([]string, len(values))
 			for i, v := range values {
+				if err := checkValue(c.Type, v); err != nil {
+					return "", nil, fmt.Errorf("Filter on %s: %s.", c.Name, err)
+				}
 				typed[i] = typedValue(c.Type, v, p)
 			}
 			where = append(where, fmt.Sprintf(pattern, col, strings.Join(typed, ", ")))
 		default:
+			if err := checkValue(c.Type, f.Value); err != nil {
+				return "", nil, fmt.Errorf("Filter on %s: %s.", c.Name, err)
+			}
 			where = append(where, fmt.Sprintf(pattern, col, typedValue(c.Type, f.Value, p)))
 		}
 	}

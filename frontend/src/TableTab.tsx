@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { TableFilter, TableInfo } from '../bindings/github.com/anujkaushik1/SpyDB/postgres'
 import Banner, { errorDetail, errorMessage, isCancelled } from './Banner'
-import DataGrid, { type GridColumn, type GridForeignKey, type Sort } from './DataGrid'
+import DataGrid, { type GridColumn, type GridForeignKey, type GridMarks, type GridView, type Sort } from './DataGrid'
 import ExportMenu, { type ExportChoice } from './ExportMenu'
 import ImportDialog from './ImportDialog'
 import SqlEditor from './SqlEditor'
@@ -53,12 +53,14 @@ type Props = {
   onFollow: (target: FollowTarget) => void
   onFiltersChange?: (filters: TableFilter[]) => void // the applied filters, for Duplicate
   refreshSignal?: number // ⌘R / Ctrl+R: a change reloads the rows, as ↻ does
+  onView?: (view: GridView) => void // Compare: the rows loaded
+  marks?: GridMarks // Compare: the differences to draw
 }
 
 // One table or view: rows a page at a time with sorting and filters
 // (api.TableData). Clicking </> swaps the filter bar for a SQL editor;
 // the rows stay below until a query returns rows of its own.
-export default function TableTab({ api, table, tabId, preset, onSchemaChange, onDirtyChange, onFollow, onFiltersChange, refreshSignal }: Props) {
+export default function TableTab({ api, table, tabId, preset, onSchemaChange, onDirtyChange, onFollow, onFiltersChange, refreshSignal, onView, marks }: Props) {
   const [sqlMode, setSqlMode] = useState(false)
   // Unsaved edits in the table's rows and in query results, shown as a dot on the tab.
   const [rowsDirty, setRowsDirty] = useState(false)
@@ -100,6 +102,8 @@ export default function TableTab({ api, table, tabId, preset, onSchemaChange, on
           results={sql.results}
           showResults={sqlMode && sql.results !== null}
           onDirtyChange={setRowsDirty}
+          onView={onView}
+          marks={marks}
         />
       )}
     </SqlEditor>
@@ -120,9 +124,11 @@ type TableViewProps = {
   results: ReactNode // query results, or null
   showResults: boolean // results take the rows' place (both stay mounted, so edits survive)
   onDirtyChange: (dirty: boolean) => void
+  onView?: (view: GridView) => void
+  marks?: GridMarks
 }
 
-function TableView({ api, table, preset, onFollow, onFiltersChange, onImported, toggle, reloadSignal, top, notice, results, showResults, onDirtyChange }: TableViewProps) {
+function TableView({ api, table, preset, onFollow, onFiltersChange, onImported, toggle, reloadSignal, top, notice, results, showResults, onDirtyChange, onView, marks }: TableViewProps) {
   const [importOpen, setImportOpen] = useState(false)
   const [page, setPage] = useState(0)
   const [sort, setSort] = useState<Sort>(null)
@@ -289,7 +295,8 @@ function TableView({ api, table, preset, onFollow, onFiltersChange, onImported, 
   // ones it computes) gets no source, so the grid leaves it alone.
   const target = data?.target ?? null
   const readOnlyReason = data && !target ? data.readOnly : null
-  const gridColumns: GridColumn[] = columns.map((c) => ({ ...c, source: c.editable === false ? '' : c.name }))
+  // A new row (Clone row) gives a value to every column the database doesn't compute, keys too (insertSource).
+  const gridColumns: GridColumn[] = columns.map((c) => ({ ...c, source: c.editable === false ? '' : c.name, insertSource: c.generated ? '' : c.name }))
 
   // Export: every page, in the order shown. Full table ignores the filters.
   const exportOrder = { schema: table.schema, table: table.name, sortBy: sort?.column ?? '', sortDesc: sort?.desc ?? false }
@@ -414,6 +421,8 @@ function TableView({ api, table, preset, onFollow, onFiltersChange, onImported, 
         onNearEnd={loadMore}
         leading={applied.map((f) => f.column)}
         hiddenColumns={cleanHidden(hiddenColumns, columns)}
+        onView={onView}
+        marks={marks}
         onHideColumns={setHiddenColumns}
         onFollow={(key, values) => onFollow({
           schema: key.refSchema,

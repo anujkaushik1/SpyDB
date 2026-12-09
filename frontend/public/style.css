@@ -1195,6 +1195,18 @@ kbd {
 
 /* ----- Compare: two tables side by side ----------------------------------- */
 .tab-panel-compare { display: flex; }
+.compare-wrap { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+.compare-bar { flex: 0 0 auto; display: flex; align-items: center; gap: 12px; padding: 6px 12px; background: var(--surface); border-bottom: 1px solid var(--border); font-size: 12px; color: var(--text-muted); }
+.compare-diff-toggle.on { color: var(--focus); border-color: var(--accent-bg-strong); background: var(--accent-bg); }
+.compare-diff-summary { display: inline-flex; align-items: center; gap: 6px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.compare-diff-key { width: 10px; height: 10px; border-radius: 3px; flex: 0 0 auto; }
+.compare-diff-key.changed { background: color-mix(in srgb, var(--warn) 45%, transparent); }
+.compare-diff-key.only { background: color-mix(in srgb, var(--focus) 35%, transparent); }
+/* A row with no match on the other side, and a cell that differs. */
+.grid tbody.grid-rows tr.diff-only td { background: color-mix(in srgb, var(--focus) 12%, var(--grid-row)); }
+.grid tbody.grid-rows tr.diff-only td.grid-rownum { box-shadow: inset 3px 0 0 var(--focus); }
+.grid tbody.grid-rows tr.diff-changed td.grid-rownum { box-shadow: inset 3px 0 0 var(--warn); }
+.grid tbody.grid-rows td.cell-diff { background: color-mix(in srgb, var(--warn) 24%, var(--grid-row)); }
 .compare { flex: 1; min-width: 0; min-height: 0; display: flex; }
 .compare-pane { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
 .compare-left { flex: 0 0 calc(var(--split, 50%) - 3px); }

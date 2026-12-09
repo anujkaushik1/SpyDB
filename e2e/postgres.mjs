@@ -1155,6 +1155,40 @@ if (await evaluate(`!!document.querySelector('.delete-rows')`)) { await key('Esc
 await click(`document.querySelector('.tab.active .tab-close')`)
 await waitFor(`![...document.querySelectorAll('.tabbar .tab-title')].some((t) => t.innerText.includes('⇄'))`)
 
+// ===== Compare, Show differences: among the rows loaded on both sides, rows with no match on the other side are marked,
+// and in matched rows (by key) the cells that differ. Checked against what Postgres holds. =====
+for (let i = 0; i < 8; i++) {
+  const open = `[...document.querySelectorAll('.tabbar .tab')].find((t) => t.querySelector('.tab-title')?.innerText === 'spydb_ui_test')`
+  if (!(await evaluate(`!!${open}`))) break
+  await click(`${open}.querySelector('.tab-close')`); await sleep(250)
+}
+await openTable('spydb_ui_test')
+await rightClick(`document.querySelector('.tab.active')`)
+await click(`[...document.querySelectorAll('.row-menu button')].find((b) => b.innerText.trim() === 'Compare')`)
+await waitFor(`document.querySelector('.tab.active .tab-title')?.innerText === 'spydb_ui_test ⇄ spydb_ui_test'`)
+await cmpLoaded('left'); await cmpLoaded('right')
+const diffBar = () => evaluate(`document.querySelector('.tab-panel:not([hidden]) .compare-diff-summary')?.innerText ?? ''`)
+const diffToggle = `document.querySelector('.tab-panel:not([hidden]) .compare-diff-toggle')`
+const marked = (s, cls) => evaluate(`[...${cmpGrid(s)}.querySelectorAll('tbody.grid-rows tr.${cls}')].map((tr) => tr.querySelector('td[data-col="0"]').innerText).sort((a, b) => a - b).join(',')`)
+const diffCells = (s) => evaluate(`[...${cmpGrid(s)}.querySelectorAll('td.cell-diff')].map((td) => td.closest('tr').querySelector('td[data-col="0"]').innerText + ':' + [...${cmpGrid(s)}.querySelectorAll('thead th')][[...td.parentElement.children].indexOf(td)].querySelector('.grid-col-name').innerText).sort().join(',')`)
+const nRows = Number(sql('select count(*) from spydb_ui_test'))
+await click(diffToggle)
+check('Show differences on the same table: nothing differs, every row the same', await waitFor(`/^0 differ · 0 only on the left · 0 only on the right · ${nRows} the same/.test(document.querySelector('.tab-panel:not([hidden]) .compare-diff-summary')?.innerText ?? '')`) && (await diffBar()).includes('matched by id'), await diffBar())
+check('…and no row or cell marked', (await marked('left', 'diff-changed')) === '' && (await marked('left', 'diff-only')) === '' && (await diffCells('left')) === '', null)
+const [d1, d2] = sql(`select string_agg(id::text, ',' order by id) from (select id from spydb_ui_test order by id limit 2) q`).split(',')
+sql(`update spydb_ui_test set name = 'changed behind' where id = ${d1}`)
+await click(`${cmpSide('right')}.querySelector('[aria-label="Reload rows"]')`); await cmpLoaded('right')
+check(`a name changed in Postgres, the right side read again: row ${d1} differs, in name only, marked on both sides`, await waitFor(`/^1 differs · 0 only on the left · 0 only on the right/.test(document.querySelector('.tab-panel:not([hidden]) .compare-diff-summary')?.innerText ?? '')`) && (await marked('left', 'diff-changed')) === d1 && (await marked('right', 'diff-changed')) === d1 && (await diffCells('left')) === `${d1}:name` && (await diffCells('right')) === `${d1}:name`, [await diffBar(), await diffCells('left'), await diffCells('right')])
+await cmpFilter('right', 0, 'id', 'eq', d2); await click(cmpButton('right', 'Apply')); await cmpLoaded('right')
+check(`the right filtered to id ${d2}: every other loaded left row is only on the left`, await waitFor(`/0 differ · ${nRows - 1} only on the left · 0 only on the right · 1 the same/.test(document.querySelector('.tab-panel:not([hidden]) .compare-diff-summary')?.innerText ?? '')`) && (await marked('left', 'diff-only')).split(',').length === nRows - 1 && !(await marked('left', 'diff-only')).split(',').includes(d2), await diffBar())
+await click(cmpButton('right', 'Clear')); await cmpLoaded('right')
+await cmpPick('right', 'spydb_ui_big')
+check('another table on the right (spydb_ui_big): matched by id, the columns both have compared', await waitFor(`/matched by id/.test(document.querySelector('.tab-panel:not([hidden]) .compare-diff-summary')?.innerText ?? '') && ${cmpGrid('right')}?.querySelectorAll('tbody.grid-rows tr').length === 100`), await diffBar())
+await click(diffToggle)
+check('Hide differences: no marks, no summary', await waitFor(`!document.querySelector('.tab-panel:not([hidden]) .compare-diff-summary') && !${cmpGrid('left')}.querySelector('tr.diff-only, tr.diff-changed, td.cell-diff')`), await diffBar())
+sql(`update spydb_ui_test set name = 'name ${d1}' where id = ${d1}`)
+await click(`document.querySelector('.tab.active .tab-close')`)
+
 // ===== Columns: draw only the columns picked (the Columns button, a header's right-click menu). The rows keep every value,
 // so saves and deletes still find their rows with the key hidden; find, copy and the arrows see only what is drawn. =====
 // A fresh tab: the old ones keep the filters and sorts of earlier checks.

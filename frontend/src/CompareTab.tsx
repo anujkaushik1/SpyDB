@@ -1,6 +1,7 @@
-import { Fragment, useRef, useState, type PointerEvent } from 'react'
+import { Fragment, useMemo, useRef, useState, type PointerEvent } from 'react'
 import type { TableInfo } from '../bindings/github.com/anujkaushik1/SpyDB/postgres'
-import { anyDirty, NOTHING_DIRTY, pickTable, SIDES, sideLabel, SPLIT_START, splitAfterDrag, splitForKey, tableOptions, type Dirty, type Side } from './compare'
+import { anyDirty, diffSides, differencesText, NOTHING_DIRTY, pickTable, SIDES, sideLabel, SPLIT_START, splitAfterDrag, splitForKey, tableOptions, type Dirty, type Side } from './compare'
+import type { GridView } from './DataGrid'
 import ConfirmDialog from './ConfirmDialog'
 import DynamoTableTab from './dynamo/DynamoTableTab'
 import FieldPicker from './FieldPicker'
@@ -34,6 +35,12 @@ export default function CompareTab({ tabId, engine, left, right, presets, tables
   const [asking, setAsking] = useState<{ side: Side; table: TableInfo } | null>(null)
   const dirty = useRef<Dirty>(NOTHING_DIRTY)
   const root = useRef<HTMLDivElement>(null)
+  // Differences: each side tells the rows it has loaded; with the switch on,
+  // the rows with no match on the other side and the cells that differ are marked.
+  const [views, setViews] = useState<Partial<Record<Side, GridView>>>({})
+  const [showDiff, setShowDiff] = useState(false)
+  const diff = useMemo(() => (showDiff && views.left && views.right ? diffSides(views.left, views.right) : null), [showDiff, views.left, views.right])
+  const viewOf = (side: Side) => (view: GridView) => setViews((current) => ({ ...current, [side]: view }))
 
   const setDirty = (side: Side, value: boolean) => {
     if (dirty.current[side] === value) return
@@ -55,6 +62,22 @@ export default function CompareTab({ tabId, engine, left, right, presets, tables
   }
 
   return (
+    <div className="compare-wrap">
+    <div className="compare-bar">
+      <button type="button" className={showDiff ? 'btn btn-secondary btn-sm compare-diff-toggle on' : 'btn btn-secondary btn-sm compare-diff-toggle'}
+              aria-pressed={showDiff} onClick={() => setShowDiff((on) => !on)}
+              title="Mark the rows that have no match on the other side, and the cells that differ (among the rows loaded)">
+        {showDiff ? 'Hide differences' : 'Show differences'}
+      </button>
+      {diff && views.left && views.right && (
+        <span className="compare-diff-summary" role="status">
+          <span className="compare-diff-key changed" aria-hidden="true" />
+          <span className="compare-diff-key only" aria-hidden="true" />
+          {differencesText(diff, { left: views.left.rows.length, right: views.right.rows.length })}
+        </span>
+      )}
+      {showDiff && (!views.left || !views.right) && <span className="compare-diff-summary">Loading both sides…</span>}
+    </div>
     <div className="compare" ref={root} style={{ ['--split' as string]: `${split * 100}%` }}>
       {SIDES.map((side) => {
         const table = tableOf(side)
@@ -78,11 +101,11 @@ export default function CompareTab({ tabId, engine, left, right, presets, tables
               <div className="compare-body">
                 {engine === 'dynamo' ? (
                   <DynamoTableTab key={table.qualifiedName} table={table.name} refreshSignal={refreshSignal}
-                                  onDirtyChange={(d) => setDirty(side, d)} />
+                                  onDirtyChange={(d) => setDirty(side, d)} onView={viewOf(side)} marks={diff?.[side]} />
                 ) : (
                   <TableTab key={table.qualifiedName} api={apiFor(engine)} table={table} tabId={`${tabId}|${side}`}
                             preset={presets?.[side]} onSchemaChange={onSchemaChange} onDirtyChange={(d) => setDirty(side, d)}
-                            onFollow={onFollow} refreshSignal={refreshSignal} />
+                            onFollow={onFollow} refreshSignal={refreshSignal} onView={viewOf(side)} marks={diff?.[side]} />
                 )}
               </div>
             </section>
@@ -98,6 +121,7 @@ export default function CompareTab({ tabId, engine, left, right, presets, tables
           onCancel={() => setAsking(null)}
         />
       )}
+    </div>
     </div>
   )
 }

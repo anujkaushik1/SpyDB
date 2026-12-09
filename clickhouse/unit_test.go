@@ -327,7 +327,7 @@ func TestBuildTableQuery(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want = "SELECT `id`, `name`, `n` FROM `db`.`t` WHERE `n` IN (accurateCast({p0:String}, 'Int32'), accurateCast({p1:String}, 'Int32'), accurateCast({p2:String}, 'Int32')) AND `name` NOT IN (accurateCast({p3:String}, 'Nullable(String)'), accurateCast({p4:String}, 'Nullable(String)')) LIMIT 11 OFFSET 0"
+	want = "SELECT `id`, `name`, `n` FROM `db`.`t` WHERE `n` IN (accurateCast({p0:String}, 'Int32'), accurateCast({p1:String}, 'Int32'), accurateCast({p2:String}, 'Int32')) AND `name` NOT IN (accurateCast({p3:String}, 'String'), accurateCast({p4:String}, 'String')) LIMIT 11 OFFSET 0"
 	if sql != want {
 		t.Errorf("in:\n%s\nwant:\n%s", sql, want)
 	}
@@ -359,7 +359,8 @@ func TestTypedValues(t *testing.T) {
 	if got := typedValue("Enum8('a' = 1)", "a", p); got != `accurateCast({p1:String}, 'Enum8(\'a\' = 1)')` || p.m["p1"] != "a" {
 		t.Errorf("enum: %s %v", got, p.m)
 	}
-	if got := typedValue("Nullable(String)", "tab\there\nnew \\ back", p); got != "accurateCast({p2:String}, 'Nullable(String)')" || p.m["p2"] != `tab\there\nnew \\ back` {
+	// The cast is to the type inside Nullable: accurateCast to Nullable(T) gives NULL for a value that doesn't fit.
+	if got := typedValue("Nullable(String)", "tab\there\nnew \\ back", p); got != "accurateCast({p2:String}, 'String')" || p.m["p2"] != `tab\there\nnew \\ back` {
 		t.Errorf("string escapes: %s %q", got, p.m["p2"])
 	}
 	if escapeParam(`\N`) != `\\N` || escapeParam("plain") != "plain" || escapeParam("\x00") != `\0` {

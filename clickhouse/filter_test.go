@@ -73,7 +73,7 @@ func TestFilterInEveryType(t *testing.T) {
 	}{
 		{TableFilter{"dec", "in", "12.34, abc"}, "abc"},
 		{TableFilter{"u", "in", "550e8400-e29b-41d4-a716-446655440001, nope"}, "nope"},
-		{TableFilter{"d", "not_in", "2024-01-02, soon"}, "Cannot parse Date"},
+		{TableFilter{"d", "not_in", "2024-01-02, soon"}, "isn't a date"},
 	} {
 		if _, err := s.TableData(ctx, TableQuery{Schema: testDatabase, Table: "t_in", PageSize: 100, Filters: []TableFilter{bad.filter}}); err == nil || !strings.Contains(err.Error(), bad.text) {
 			t.Errorf("%v: %v", bad.filter, err)
