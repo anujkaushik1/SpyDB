@@ -23,5 +23,6 @@ export type {
     QueryResult,
     SavedConnection,
     Shown,
+    Target,
     Value
 } from "./models.js";

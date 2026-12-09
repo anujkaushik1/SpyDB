@@ -27,6 +27,7 @@ type Service struct {
 	info   *ConnectionInfo
 	cfg    Config          // the open connection's settings, for Recent
 	txns   bool            // the server can run transactions (a replica set or sharded cluster), so a save is all or nothing
+	gen    uint64          // counts the connections opened: documents read over an older one can't be saved (Target.Conn)
 	runs   map[string]*run // each query tab's latest result still being read (query.go)
 	runSeq int             // last RunID handed out
 
@@ -40,6 +41,7 @@ type ConnectionInfo struct {
 	Database      string `json:"database"`      // the database the sidebar lists and the query editor's db is
 	ServerVersion string `json:"serverVersion"` // e.g. "8.2.7"
 	Topology      string `json:"topology"`      // "standalone", "replica set rs0" or "sharded cluster"
+	Conn          uint64 `json:"conn"`          // which connection this is (a new one on every Connect): tabs read again when it changes
 }
 
 // CollectionInfo is one collection (or view) of the open database.
@@ -88,6 +90,8 @@ func (s *Service) Connect(cfg Config) (ConnectionInfo, error) {
 	}
 	s.mu.Lock()
 	old := s.client
+	s.gen++
+	info.Conn = s.gen
 	s.client, s.info, s.cfg, s.txns = client, &info, cfg, txns
 	s.closeRunsLocked()
 	s.mu.Unlock()
@@ -292,16 +296,4 @@ func (s *Service) connected() (*mongo.Client, ConnectionInfo, error) {
 		return nil, ConnectionInfo{}, errors.New("Not connected to MongoDB: connect first.")
 	}
 	return s.client, *s.info, nil
-}
-
-// collection is the open database's collection by name.
-func (s *Service) collection(name string) (*mongo.Collection, ConnectionInfo, error) {
-	client, info, err := s.connected()
-	if err != nil {
-		return nil, ConnectionInfo{}, err
-	}
-	if name == "" {
-		return nil, ConnectionInfo{}, errors.New("Pick a collection.")
-	}
-	return client.Database(info.Database).Collection(name), info, nil
 }

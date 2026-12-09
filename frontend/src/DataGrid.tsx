@@ -51,8 +51,12 @@ export type GridValues = Record<string, CellValue> // column (or key name) → v
 // holds each edited cell's value before the edit (the save checks nobody
 // changed it meanwhile). In a document store's grid a value can be undefined
 // (take the field off), and `types` says what a field's new value is when
-// the JSON view decided it (5 a number, "5" text); see GridStore.
-export type GridEdit = { key: GridValues; old: GridValues; values: GridValues; types?: Record<string, string> }
+// the JSON view decided it (5 a number, "5" text); see GridStore. `meta`
+// is the store's own note on the row (GridStore.rowMeta), taken when the
+// row's first edit was made and kept until it is saved or discarded.
+export type GridEdit = { key: GridValues; old: GridValues; values: GridValues; types?: Record<string, string>; meta?: unknown }
+// A row to delete: its key, every shown value, and the store's note on it.
+export type GridDelete = { key: GridValues; old: GridValues; meta?: unknown }
 type Edits = Record<string, GridEdit>
 // Rows saved from query results, which aren't reloaded: their new key (a
 // ctid changes on every save) and values as Postgres now shows them.
@@ -93,7 +97,11 @@ export type GridStore = {
   noun: [string, string] // a row is an ['item', 'items'], or a ['document', 'documents']
   keyNames: string[]
   save: (edits: GridEdit[]) => Promise<number> // all of them or none; throws to keep them unsaved
-  delete: (rows: { key: GridValues; old: GridValues }[]) => Promise<number> // likewise
+  delete: (rows: GridDelete[]) => Promise<number> // likewise
+  // A note on a row as it is now, kept with its edits (GridEdit.meta) and
+  // deletes: a document store's exact fingerprints of what was loaded
+  // (MongoDB's hashes), so a save can tell the row didn't change since.
+  rowMeta?: (row: number) => unknown
   // The rows (indexes) as JSON, unsaved edits included: one object, or an array (asArray, or several rows).
   rowsJson: (rows: number[], edit: (row: number) => GridEdit | undefined, asArray: boolean) => string
   // Edited JSON back into field changes (row: index into rows), or what's wrong with it.
@@ -267,7 +275,7 @@ export default function DataGrid(props: Props) {
   const [linkMenu, setLinkMenu] = useState<{ x: number; y: number; links: Link[] } | null>(null) // a value that points at rows in several tables
   // Rows asked to be deleted, as they were when Delete was clicked: what Go
   // deletes, even if the rows on screen change meanwhile.
-  const [toDelete, setToDelete] = useState<{ target: GridTarget | null; rows: { key: GridValues; old: GridValues }[]; names: string[] } | null>(null)
+  const [toDelete, setToDelete] = useState<{ target: GridTarget | null; rows: GridDelete[]; names: string[] } | null>(null)
   const deleting = useRef<{ cancel: () => void } | null>(null) // the delete running, for Stop
   const stopped = useRef(false)
   const ownRef = useRef<HTMLDivElement>(null)
@@ -609,7 +617,7 @@ export default function DataGrid(props: Props) {
   // view made the value (a document store's); a typed value drops it.
   const withValue = (edits: Edits, row: number, source: string, base: CellValue, value: CellValue, type?: string): Edits => {
     const id = rowId(row)
-    const entry = edits[id] ?? { key: currentKey(row), old: {}, values: {} }
+    const entry: GridEdit = edits[id] ?? { key: currentKey(row), old: {}, values: {}, ...(store?.rowMeta && { meta: store.rowMeta(row) }) }
     const values = { ...entry.values }
     const old = { ...entry.old }
     const types = { ...entry.types }
@@ -624,7 +632,7 @@ export default function DataGrid(props: Props) {
     else types[source] = type
     const next = { ...edits }
     if (Object.keys(values).length === 0) delete next[id]
-    else next[id] = { key: entry.key, old, values, ...(Object.keys(types).length > 0 && { types }) }
+    else next[id] = { key: entry.key, old, values, ...(Object.keys(types).length > 0 && { types }), ...(entry.meta !== undefined && { meta: entry.meta }) }
     return next
   }
   const withCell = (edits: Edits, cell: Cell, value: CellValue): Edits =>
@@ -887,6 +895,7 @@ export default function DataGrid(props: Props) {
       rows: deletable.map((i) => ({
         key: currentKey(i),
         old: Object.fromEntries(columns.flatMap((c, j) => (c.source ? [[c.source, baseValue(i, j)]] : []))),
+        ...(store?.rowMeta && { meta: store.rowMeta(i) }),
       })),
       // Rows matched by address (Postgres, 'ctid') or by every value (ClickHouse, 'row') are named by number.
       names: deletable.map((i) => store || (target?.kind !== 'ctid' && target?.kind !== 'row')

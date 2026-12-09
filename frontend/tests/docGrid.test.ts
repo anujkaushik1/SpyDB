@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { addSeen, applyDocsJson, columnHint, docColumns, docKeys, docRows, docsJson, documentDeletes, documentEdits, fieldType, type Doc } from '../src/mongo/docGrid'
+import { addSeen, applyDocsJson, columnHint, docColumns, docKeys, docMeta, docRows, docsJson, documentDeletes, documentEdits, fieldType, withoutRepeats, type Doc } from '../src/mongo/docGrid'
 import type { GridEdit } from '../src/DataGrid'
 
-const v = (type: string, text = '') => ({ type, text })
-const doc = (id: string, fields: Record<string, { type: string; text: string }>): Doc => ({ id, fields, order: Object.keys(fields) })
+const v = (type: string, text = '', hash = `h-${type}-${text}`) => ({ type, text, hash })
+const doc = (id: string, fields: Record<string, { type: string; text: string; hash?: string }>): Doc => ({ id, fields, order: Object.keys(fields), hash: `doc-${id}` })
 
 const docs: Doc[] = [
   doc('{"$oid":"64f1c0ffee0000000000abcd"}', {
@@ -116,20 +116,22 @@ test('the JSON view refuses a changed _id, bad JSON, and adding documents', () =
   assert.match(err(applyDocsJson(docs, [0, 1], '[{}]', noEdits, {})), /expected 2, found 1/)
 })
 
-test('edits and deletes as Go takes them', () => {
+test('edits and deletes as Go takes them, with the hashes kept from when they began', () => {
+  const meta = { hash: 'doc', fields: { total: 'h-total', paid: 'h-paid', note: 'h-note' } }
   const edits: GridEdit[] = [{
     key: { _id: docs[0].id },
     old: { total: '1500', paid: 't', rating: undefined, note: null },
     values: { total: '1600', paid: undefined, rating: '4.5', note: '{"a":1}' },
     types: { note: 'json' },
+    meta,
   }]
   assert.deepEqual(documentEdits(edits, { rating: 'double' }), [{
     id: docs[0].id,
     old: {
-      total: { has: true, null: false, text: '1500' },
-      paid: { has: true, null: false, text: 't' },
-      rating: { has: false, null: false, text: '' },
-      note: { has: true, null: true, text: '' },
+      total: { has: true, null: false, text: '1500', hash: 'h-total' },
+      paid: { has: true, null: false, text: 't', hash: 'h-paid' },
+      rating: { has: false, null: false, text: '', hash: '' },
+      note: { has: true, null: true, text: '', hash: 'h-note' },
     },
     changes: {
       total: { remove: false, null: false, text: '1600', type: '', typed: false },
@@ -138,7 +140,24 @@ test('edits and deletes as Go takes them', () => {
       note: { remove: false, null: false, text: '{"a":1}', type: 'json', typed: true },
     },
   }])
-  assert.deepEqual(documentDeletes([{ key: { _id: '{"$numberInt":"2"}' }, old: { total: 'n/a', name: undefined } }]), [
-    { id: '{"$numberInt":"2"}', old: { total: { has: true, null: false, text: 'n/a' }, name: { has: false, null: false, text: '' } } },
+  assert.deepEqual(documentDeletes([{ key: { _id: '{"$numberInt":"2"}' }, old: { total: 'n/a', name: undefined }, meta: docMeta(docs[1]) }]), [
+    { id: '{"$numberInt":"2"}', hash: 'doc-{"$numberInt":"2"}', old: { total: { has: true, null: false, text: 'n/a', hash: 'h-string-n/a' }, name: { has: false, null: false, text: '', hash: '' } } },
   ])
+  // Without a note (no store meta) the hashes are empty, and Go refuses to change anything.
+  assert.equal(documentDeletes([{ key: { _id: '{"$numberInt":"2"}' }, old: {} }])[0].hash, '')
+  assert.equal(documentEdits([{ key: { _id: '1' }, old: { a: 'x' }, values: { a: 'y' } }], {})[0].old.a.hash, '')
+})
+
+test('docMeta: the document’s hash and each field’s', () => {
+  assert.deepEqual(docMeta(docs[1]), {
+    hash: 'doc-{"$numberInt":"2"}',
+    fields: { total: 'h-string-n/a', _id: 'h-int-2', paid: 'h-bool-false', note: 'h-null-', price: 'h-decimal-9.90' },
+  })
+})
+
+test('withoutRepeats: a document loaded twice (pages read by skip) shows once', () => {
+  const a = doc('1', { _id: v('int', '1') })
+  const b = doc('2', { _id: v('int', '2') })
+  const noId = doc('', { n: v('int', '5') })
+  assert.deepEqual(withoutRepeats([a, b, { ...a }, noId, noId]).map((d) => d.id), ['1', '2', '', ''])
 })

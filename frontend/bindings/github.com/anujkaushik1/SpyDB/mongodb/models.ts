@@ -91,6 +91,11 @@ export interface ConnectionInfo {
      * "standalone", "replica set rs0" or "sharded cluster"
      */
     "topology": string;
+
+    /**
+     * which connection this is (a new one on every Connect): tabs read again when it changes
+     */
+    "conn": number;
 }
 
 /**
@@ -123,6 +128,13 @@ export interface Document {
      * the field names in the document's own order
      */
     "order": string[] | null;
+
+    /**
+     * Hash is a digest of the whole document's BSON, as read: a delete
+     * sends it back, and nothing is deleted unless the document is still
+     * exactly that, every field, type and order.
+     */
+    "hash"?: string;
 }
 
 /**
@@ -132,7 +144,12 @@ export interface DocumentDelete {
     "id": string;
 
     /**
-     * its fields as the grid showed them: nothing is deleted if one changed since
+     * its Document.Hash as loaded: nothing is deleted unless it is still exactly that
+     */
+    "hash": string;
+
+    /**
+     * its fields as the grid showed them, to say which one changed
      */
     "old": { [_ in string]?: Shown } | null;
 }
@@ -147,7 +164,7 @@ export interface DocumentEdit {
     "id": string;
 
     /**
-     * each changed field as loaded: the save stops if one changed since
+     * each changed field as loaded, with its hash: the save stops if one isn't exactly that any more
      */
     "old": { [_ in string]?: Shown } | null;
 
@@ -161,6 +178,10 @@ export interface DocumentEdit {
  * DocumentPage is one page of documents.
  */
 export interface DocumentPage {
+    /**
+     * where they came from: their edits and deletes go back there
+     */
+    "target": Target;
     "documents": Document[] | null;
 
     /**
@@ -174,6 +195,10 @@ export interface DocumentPage {
  * DocumentQuery is one page of a collection, sorted and filtered.
  */
 export interface DocumentQuery {
+    /**
+     * the tab's database; "" is the open one
+     */
+    "database": string;
     "collection": string;
 
     /**
@@ -199,6 +224,10 @@ export interface DocumentQuery {
  * the filters (all of them with none), in the tab's order.
  */
 export interface ExportQuery {
+    /**
+     * the tab's database; "" is the open one
+     */
+    "database": string;
     "collection": string;
     "filters": Filter[] | null;
     "sortBy": string;
@@ -288,6 +317,11 @@ export interface QueryResult {
     "collection": string;
 
     /**
+     * where it ran: a find's edits and deletes go back there
+     */
+    "target": Target;
+
+    /**
      * find, findOne, aggregate, distinct: the first page; nil for the others
      */
     "documents": Document[] | null;
@@ -301,6 +335,11 @@ export interface QueryResult {
      * find / findOne: the documents can be edited (they're the collection's own, found by _id)
      */
     "editable": boolean;
+
+    /**
+     * …and deleted: they're whole (no projection), so a delete can check every field
+     */
+    "deletable": boolean;
 
     /**
      * what a write or a count did: "Inserted 1 document", "42 documents"
@@ -344,6 +383,36 @@ export interface Shown {
      * otherwise its Value.Text
      */
     "text": string;
+
+    /**
+     * its Value.Hash when it had the field: the exact value, type included
+     */
+    "hash": string;
+}
+
+/**
+ * Target is where a grid's documents came from: the connection, the
+ * database and the collection. The screen keeps it with the documents and
+ * sends it back with their edits and deletes. So a save goes exactly to
+ * the collection the documents were read from, whatever database the
+ * sidebar (or another window) shows by then.
+ */
+export interface Target {
+    /**
+     * the connection they were read over (ConnectionInfo.Conn)
+     */
+    "conn": number;
+    "database": string;
+    "collection": string;
+
+    /**
+     * UUID is the collection's own id when they were read. A collection
+     * dropped and made again under the same name is another collection,
+     * even when its documents have the same _ids. "" when the server
+     * didn't say (a view, a collection not made yet, or a user who may not
+     * list collections).
+     */
+    "uuid": string;
 }
 
 /**
@@ -359,4 +428,12 @@ export interface Value {
      * "Delhi", "1500", "true", "" for null; ObjectId as hex, a date as ISO 8601 (UTC); objects, arrays and other types as relaxed Extended JSON
      */
     "text": string;
+
+    /**
+     * Hash is a digest of the value's exact BSON (its type and its bytes,
+     * all the way down). The text can't tell a long 5 from an int 5, or a
+     * double inside an object from an int; the hash can. A save sends it
+     * back, and nothing is written unless the field still has exactly it.
+     */
+    "hash"?: string;
 }

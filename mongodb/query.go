@@ -17,9 +17,11 @@ type QueryResult struct {
 	RunID      int        `json:"runId"`      // for FetchMore
 	Method     string     `json:"method"`     // "find", "aggregate", "insertOne"…
 	Collection string     `json:"collection"` // the collection it ran on
+	Target     Target     `json:"target"`     // where it ran: a find's edits and deletes go back there
 	Documents  []Document `json:"documents"`  // find, findOne, aggregate, distinct: the first page; nil for the others
 	More       bool       `json:"more"`       // there are more to fetch (FetchMore)
 	Editable   bool       `json:"editable"`   // find / findOne: the documents can be edited (they're the collection's own, found by _id)
+	Deletable  bool       `json:"deletable"`  // …and deleted: they're whole (no projection), so a delete can check every field
 	Message    string     `json:"message"`    // what a write or a count did: "Inserted 1 document", "42 documents"
 	DurationMs int64      `json:"durationMs"`
 }
@@ -40,23 +42,25 @@ type run struct {
 	cursor *mongo.Cursor
 }
 
-// RunQuery runs one command of a query tab (see parseCommand) on the open
-// database. A find or aggregate result's first page comes back now, the
-// rest with FetchMore. A new run, or ForgetRun, closes the tab's last one.
-func (s *Service) RunQuery(ctx context.Context, tab string, text string) (QueryResult, error) {
+// RunQuery runs one command of a query tab (see parseCommand) on the
+// tab's database ("" is the open one): db in the command is that database,
+// whatever the sidebar shows by then. A find or aggregate result's first
+// page comes back now, the rest with FetchMore. A new run, or ForgetRun,
+// closes the tab's last one.
+func (s *Service) RunQuery(ctx context.Context, tab string, database string, text string) (QueryResult, error) {
 	cmd, err := parseCommand(text)
 	if err != nil {
 		return QueryResult{}, err
 	}
-	coll, _, err := s.collection(cmd.collection)
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+	defer cancel()
+	coll, target, err := s.readTarget(ctx, database, cmd.collection)
 	if err != nil {
 		return QueryResult{}, err
 	}
 	s.ForgetRun(tab)
 	began := time.Now()
-	result := QueryResult{Method: cmd.method, Collection: cmd.collection}
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
-	defer cancel()
+	result := QueryResult{Method: cmd.method, Collection: cmd.collection, Target: target}
 
 	var cursor *mongo.Cursor
 	switch cmd.method {
@@ -65,16 +69,24 @@ func (s *Service) RunQuery(ctx context.Context, tab string, text string) (QueryR
 		if err := applyChain(cmd, opts); err != nil {
 			return QueryResult{}, err
 		}
-		if p := arg(cmd, 1); p != nil {
+		p := arg(cmd, 1)
+		if p != nil {
 			opts.SetProjection(p)
 		}
 		if cursor, err = coll.Find(ctx, filterArg(cmd, 0), opts); err != nil {
 			return QueryResult{}, err
 		}
 		result.Editable = true
+		result.Deletable = wholeDocuments(p)
+		for _, c := range cmd.chain {
+			if (c.method == "projection" || c.method == "project") && len(c.args) > 0 && !wholeDocuments(c.args[0]) {
+				result.Deletable = false
+			}
+		}
 	case "findOne":
 		opts := options.FindOne()
-		if p := arg(cmd, 1); p != nil {
+		p := arg(cmd, 1)
+		if p != nil {
 			opts.SetProjection(p)
 		}
 		raw, err := coll.FindOne(ctx, filterArg(cmd, 0), opts).Raw()
@@ -90,6 +102,7 @@ func (s *Service) RunQuery(ctx context.Context, tab string, text string) (QueryR
 			result.Documents = append(result.Documents, doc)
 		}
 		result.Editable = true
+		result.Deletable = wholeDocuments(p)
 	case "aggregate":
 		pipeline, ok := arg(cmd, 0).(bson.A)
 		if !ok {
@@ -366,4 +379,14 @@ func plural(n int64, noun string) string {
 		return "1 " + noun
 	}
 	return fmt.Sprintf("%d %ss", n, noun)
+}
+
+// wholeDocuments says whether a find with this projection returns whole
+// documents: no projection, or an empty one ({}).
+func wholeDocuments(projection any) bool {
+	if projection == nil {
+		return true
+	}
+	d, ok := projection.(bson.D)
+	return ok && len(d) == 0
 }

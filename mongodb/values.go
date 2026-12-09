@@ -2,6 +2,8 @@ package mongodb
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"math"
@@ -16,6 +18,11 @@ import (
 type Value struct {
 	Type string `json:"type"` // string, int, long, double, decimal, bool, null, objectId, date, object, array; others by their BSON name (binary, timestamp, regex…)
 	Text string `json:"text"` // "Delhi", "1500", "true", "" for null; ObjectId as hex, a date as ISO 8601 (UTC); objects, arrays and other types as relaxed Extended JSON
+	// Hash is a digest of the value's exact BSON (its type and its bytes,
+	// all the way down). The text can't tell a long 5 from an int 5, or a
+	// double inside an object from an int; the hash can. A save sends it
+	// back, and nothing is written unless the field still has exactly it.
+	Hash string `json:"hash,omitempty"`
 }
 
 // Document is one document as the grid shows it.
@@ -23,6 +30,29 @@ type Document struct {
 	ID     string           `json:"id"`     // its _id as canonical Extended JSON, which finds it again exactly; "" if it has none (an aggregate's output)
 	Fields map[string]Value `json:"fields"` // field name → value
 	Order  []string         `json:"order"`  // the field names in the document's own order
+	// Hash is a digest of the whole document's BSON, as read: a delete
+	// sends it back, and nothing is deleted unless the document is still
+	// exactly that, every field, type and order.
+	Hash string `json:"hash,omitempty"`
+}
+
+// digest is a short, exact fingerprint of some BSON: 96 bits of its SHA-256.
+func digest(parts ...[]byte) string {
+	h := sha256.New()
+	for _, p := range parts {
+		h.Write(p)
+	}
+	return base64.RawURLEncoding.EncodeToString(h.Sum(nil)[:12])
+}
+
+// valueHash is a field value's Value.Hash: its type and its bytes.
+func valueHash(v bson.RawValue) string {
+	return digest([]byte{byte(v.Type)}, v.Value)
+}
+
+// documentHash is a document's Document.Hash.
+func documentHash(raw bson.Raw) string {
+	return digest(raw)
 }
 
 // typeNames are BSON's types as SpyDB names them (mongosh's names, mostly).
@@ -107,8 +137,14 @@ func extJSON(v any, canonical bool) string {
 	return string(bytes.TrimSuffix(bytes.TrimPrefix(b, []byte(`{"v":`)), []byte("}")))
 }
 
-// toDocument is a document as the grid shows it.
+// toDocument is a document as the grid shows it, with the hashes that a
+// save or a delete checks it by.
 func toDocument(raw bson.Raw) (Document, error) {
+	return readDocument(raw, true)
+}
+
+// readDocument is toDocument, with or without the hashes (an export has no use for them).
+func readDocument(raw bson.Raw, hashes bool) (Document, error) {
 	elements, err := raw.Elements()
 	if err != nil {
 		return Document{}, err
@@ -120,11 +156,18 @@ func toDocument(raw bson.Raw) (Document, error) {
 			continue // BSON allows the same name twice; the server reads the first
 		}
 		v := e.Value()
-		doc.Fields[key] = toValue(v)
+		value := toValue(v)
+		if hashes {
+			value.Hash = valueHash(v)
+		}
+		doc.Fields[key] = value
 		doc.Order = append(doc.Order, key)
 		if key == "_id" {
 			doc.ID = extJSON(v, true)
 		}
+	}
+	if hashes {
+		doc.Hash = documentHash(raw)
 	}
 	return doc, nil
 }
@@ -148,6 +191,7 @@ type Shown struct {
 	Has  bool   `json:"has"`  // the document had the field
 	Null bool   `json:"null"` // it was null
 	Text string `json:"text"` // otherwise its Value.Text
+	Hash string `json:"hash"` // its Value.Hash when it had the field: the exact value, type included
 }
 
 // shownAs is how field v (absent when ok is false) shows.
@@ -156,9 +200,19 @@ func shownAs(v bson.RawValue, ok bool) Shown {
 		return Shown{}
 	}
 	if v.Type == bson.TypeNull {
-		return Shown{Has: true, Null: true}
+		return Shown{Has: true, Null: true, Hash: valueHash(v)}
 	}
-	return Shown{Has: true, Text: toValue(v).Text}
+	return Shown{Has: true, Text: toValue(v).Text, Hash: valueHash(v)}
+}
+
+// sameExactly says whether a field is still exactly what was loaded: as
+// shown, and (when it had the field) the same BSON, by its hash. A field
+// sent without its hash can't be checked that closely, so it doesn't pass.
+func sameExactly(was, now Shown) bool {
+	if !sameShown(was, now) {
+		return false
+	}
+	return !was.Has || (was.Hash != "" && was.Hash == now.Hash)
 }
 
 // sameShown says whether a field still shows as it did; true / false and
@@ -363,6 +417,9 @@ func likeOld(v any, old bson.RawValue) any {
 	if extJSON(nv, false) == extJSON(old, false) {
 		return old
 	}
+	if n, ok := asOldNumber(nv, old); ok {
+		return n
+	}
 	switch {
 	case nv.Type == bson.TypeEmbeddedDocument && old.Type == bson.TypeEmbeddedDocument:
 		elements, err := nv.Document().Elements()
@@ -394,6 +451,48 @@ func likeOld(v any, old bson.RawValue) any {
 		return out
 	}
 	return v
+}
+
+// asOldNumber is a changed number inside an object or array in old's
+// number type, when it fits exactly: JSON has one kind of number, so 9
+// typed where a long was stays a long, 3 where a double was stays a
+// double, 7.25 where a decimal was stays a decimal (as numberLike does
+// for a field). ok is false when either isn't a number, or it doesn't fit.
+func asOldNumber(nv, old bson.RawValue) (any, bool) {
+	var whole int64
+	isWhole := false
+	switch nv.Type {
+	case bson.TypeInt32:
+		whole, isWhole = int64(nv.Int32()), true
+	case bson.TypeInt64:
+		whole, isWhole = nv.Int64(), true
+	case bson.TypeDouble:
+	default:
+		return nil, false
+	}
+	switch old.Type {
+	case bson.TypeInt64:
+		if isWhole {
+			return whole, true
+		}
+	case bson.TypeInt32:
+		if isWhole && whole == int64(int32(whole)) {
+			return int32(whole), true
+		}
+	case bson.TypeDouble:
+		if isWhole && whole >= -(1<<53) && whole <= 1<<53 {
+			return float64(whole), true
+		}
+	case bson.TypeDecimal128:
+		text := strconv.FormatInt(whole, 10)
+		if !isWhole {
+			text = strconv.FormatFloat(nv.Double(), 'g', -1, 64)
+		}
+		if d, err := bson.ParseDecimal128(text); err == nil {
+			return d, true
+		}
+	}
+	return nil, false
 }
 
 func shorten(s string, n int) string {

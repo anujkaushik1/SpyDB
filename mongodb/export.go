@@ -21,6 +21,7 @@ import (
 // ExportQuery is what a collection tab exports: every document that matches
 // the filters (all of them with none), in the tab's order.
 type ExportQuery struct {
+	Database   string   `json:"database"` // the tab's database; "" is the open one
 	Collection string   `json:"collection"`
 	Filters    []Filter `json:"filters"`
 	SortBy     string   `json:"sortBy"`
@@ -43,7 +44,7 @@ func (s *Service) ExportCollection(ctx context.Context, q ExportQuery, path, for
 	if format != "csv" && format != "xlsx" {
 		return 0, fmt.Errorf("Unknown export format %q.", format)
 	}
-	coll, _, err := s.collection(q.Collection)
+	coll, _, err := s.readTarget(ctx, q.Database, q.Collection)
 	if err != nil {
 		return 0, err
 	}
@@ -80,7 +81,7 @@ func (s *Service) ExportCollection(ctx context.Context, q ExportQuery, path, for
 	types := map[string]map[string]bool{} // field → the types it holds, for Excel's numbers and booleans
 	n := 0
 	for cursor.Next(ctx) {
-		doc, err := toDocument(cursor.Current)
+		doc, err := readDocument(cursor.Current, false)
 		if err != nil {
 			return 0, err
 		}

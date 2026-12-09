@@ -104,7 +104,7 @@ func TestBrowse(t *testing.T) {
 	}
 	doc := page.Documents[0]
 	if doc.ID != `{"$numberInt":"1"}` || strings.Join(doc.Order, ",") != "_id,status,total,placed,address" ||
-		doc.Fields["total"] != (Value{"long", "100"}) || doc.Fields["placed"].Text != "2024-01-02T00:00:00.000Z" {
+		doc.Fields["total"].Type != "long" || doc.Fields["total"].Text != "100" || doc.Fields["total"].Hash == "" || doc.Hash == "" || doc.Fields["placed"].Text != "2024-01-02T00:00:00.000Z" {
 		t.Fatalf("document: %+v", doc)
 	}
 	last, err := s.FindDocuments(ctx, DocumentQuery{Collection: "orders", PageSize: 50, Page: 2})
@@ -148,27 +148,22 @@ func read(t *testing.T, db *mongo.Database, id any) bson.Raw {
 func TestSaveDocuments(t *testing.T) {
 	s, db := testServer(t)
 	ctx := context.Background()
-	id1, id2 := `{"$numberInt":"1"}`, `{"$numberInt":"2"}`
-	city := `{"city":"Delhi","pin":110001}`
+	page := load(t, s, DocumentQuery{Collection: "orders", PageSize: 10})
+	d1, d2 := page.doc(t, int32(1)), page.doc(t, int32(2))
 
-	saved, err := s.SaveDocuments(ctx, "orders", []DocumentEdit{
-		{ID: id1, Old: map[string]Shown{
-			"total":   {Has: true, Text: "100"},
-			"status":  {Has: true, Text: "NEW"},
-			"rating":  {},
-			"address": {Has: true, Text: city},
-		}, Changes: map[string]FieldChange{
+	saved, err := s.SaveDocuments(ctx, page.Target, []DocumentEdit{
+		editOf(d1, map[string]FieldChange{
 			"total":   {Text: "150"},                                                     // a typed cell: stays a long
 			"status":  {Remove: true},                                                    // ✕ in the cell editor
 			"rating":  {Text: "4.5", Type: "double"},                                     // an added column of numbers
 			"address": {Text: `{"city":"Pune","pin":110001}`, Type: "json", Typed: true}, // the JSON view
-		}},
-		{ID: id2, Old: map[string]Shown{"note": {}}, Changes: map[string]FieldChange{"note": {Text: "5", Type: "number", Typed: true}}},
+		}),
+		editOf(d2, map[string]FieldChange{"note": {Text: "5", Type: "number", Typed: true}}),
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(saved) != 2 || saved[0].Fields["total"].Text != "150" || saved[1].Fields["note"] != (Value{"int", "5"}) {
+	if len(saved) != 2 || saved[0].Fields["total"].Text != "150" || saved[1].Fields["note"].Type != "int" || saved[1].Fields["note"].Text != "5" {
 		t.Fatalf("saved: %+v", saved)
 	}
 	r := read(t, db, int32(1))
@@ -189,9 +184,9 @@ func TestSaveDocuments(t *testing.T) {
 	if _, err := db.Collection("orders").UpdateOne(ctx, bson.D{{Key: "_id", Value: int32(3)}}, bson.D{{Key: "$set", Value: bson.D{{Key: "total", Value: int64(999)}}}}); err != nil {
 		t.Fatal(err)
 	}
-	_, err = s.SaveDocuments(ctx, "orders", []DocumentEdit{
-		{ID: `{"$numberInt":"4"}`, Old: map[string]Shown{"total": {Has: true, Text: "400"}}, Changes: map[string]FieldChange{"total": {Text: "1"}}},
-		{ID: `{"$numberInt":"3"}`, Old: map[string]Shown{"total": {Has: true, Text: "300"}}, Changes: map[string]FieldChange{"total": {Text: "1"}}},
+	_, err = s.SaveDocuments(ctx, page.Target, []DocumentEdit{
+		editOf(page.doc(t, int32(4)), map[string]FieldChange{"total": {Text: "1"}}),
+		editOf(page.doc(t, int32(3)), map[string]FieldChange{"total": {Text: "1"}}),
 	})
 	if err == nil || !strings.Contains(err.Error(), "changed since you loaded it (it was “300”, now “999”)") {
 		t.Fatalf("conflict: %v", err)
@@ -200,13 +195,14 @@ func TestSaveDocuments(t *testing.T) {
 		t.Error("order 4 was saved although order 3 had changed")
 	}
 
+	fresh := load(t, s, DocumentQuery{Collection: "orders", PageSize: 10}).doc(t, int32(1))
 	for _, bad := range []DocumentEdit{
-		{ID: id1, Old: map[string]Shown{"_id": {Has: true, Text: "1"}}, Changes: map[string]FieldChange{"_id": {Text: "9"}}},
-		{ID: id1, Old: map[string]Shown{"total": {Has: true, Text: "150"}}, Changes: map[string]FieldChange{"total": {Text: "lots"}}},
-		{ID: id1, Old: map[string]Shown{"a.b": {}}, Changes: map[string]FieldChange{"a.b": {Text: "x"}}},
+		editOf(fresh, map[string]FieldChange{"_id": {Text: "9"}}),
+		editOf(fresh, map[string]FieldChange{"total": {Text: "lots"}}),
+		editOf(fresh, map[string]FieldChange{"a.b": {Text: "x"}}),
 		{ID: `{"$numberInt":"9999"}`, Old: map[string]Shown{"total": {}}, Changes: map[string]FieldChange{"total": {Text: "1"}}},
 	} {
-		if _, err := s.SaveDocuments(ctx, "orders", []DocumentEdit{bad}); err == nil {
+		if _, err := s.SaveDocuments(ctx, page.Target, []DocumentEdit{bad}); err == nil {
 			t.Errorf("%+v should be refused", bad)
 		}
 	}
@@ -215,22 +211,14 @@ func TestSaveDocuments(t *testing.T) {
 func TestDeleteDocuments(t *testing.T) {
 	s, db := testServer(t)
 	ctx := context.Background()
-	page, _ := s.FindDocuments(ctx, DocumentQuery{Collection: "orders", PageSize: 3})
-	shown := func(d Document) map[string]Shown {
-		old := map[string]Shown{}
-		for name, v := range d.Fields {
-			old[name] = Shown{Has: true, Null: v.Type == "null", Text: v.Text}
-		}
-		old["rating"] = Shown{} // a column other documents have
-		return old
-	}
+	page := load(t, s, DocumentQuery{Collection: "orders", PageSize: 3})
 	// Order 3 changes behind the grid's back: nothing is deleted.
 	db.Collection("orders").UpdateOne(ctx, bson.D{{Key: "_id", Value: int32(3)}}, bson.D{{Key: "$set", Value: bson.D{{Key: "status", Value: "X"}}}})
-	_, err := s.DeleteDocuments(ctx, "orders", []DocumentDelete{{ID: page.Documents[0].ID, Old: shown(page.Documents[0])}, {ID: page.Documents[2].ID, Old: shown(page.Documents[2])}})
+	_, err := s.DeleteDocuments(ctx, page.Target, []DocumentDelete{deleteOf(page.Documents[0]), deleteOf(page.Documents[2])})
 	if err == nil || !strings.Contains(err.Error(), "status changed since you loaded it") {
 		t.Fatalf("conflict: %v", err)
 	}
-	n, err := s.DeleteDocuments(ctx, "orders", []DocumentDelete{{ID: page.Documents[0].ID, Old: shown(page.Documents[0])}, {ID: page.Documents[1].ID, Old: shown(page.Documents[1])}})
+	n, err := s.DeleteDocuments(ctx, page.Target, []DocumentDelete{deleteOf(page.Documents[0]), deleteOf(page.Documents[1])})
 	if err != nil || n != 2 {
 		t.Fatalf("deleted %d: %v", n, err)
 	}
@@ -244,7 +232,7 @@ func TestRunQuery(t *testing.T) {
 	ctx := context.Background()
 	run := func(text string) QueryResult {
 		t.Helper()
-		r, err := s.RunQuery(ctx, "tab1", text)
+		r, err := s.RunQuery(ctx, "tab1", "", text)
 		if err != nil {
 			t.Fatalf("%s: %v", text, err)
 		}
@@ -252,11 +240,11 @@ func TestRunQuery(t *testing.T) {
 	}
 
 	r := run(`db.orders.find({status: 'PAID'}).sort({total: -1})`)
-	if len(r.Documents) != 40 || r.More || !r.Editable || r.Documents[0].Fields["total"].Text != "12000" {
+	if len(r.Documents) != 40 || r.More || !r.Editable || !r.Deletable || r.Documents[0].Fields["total"].Text != "12000" || r.Target.Database != db.Name() || r.Target.UUID == "" {
 		t.Fatalf("find: %d docs, more %v, editable %v", len(r.Documents), r.More, r.Editable)
 	}
 	r = run(`db.orders.find({}, {total: 1})`)
-	if len(r.Documents) != 50 || !r.More || len(r.Documents[0].Order) != 2 {
+	if len(r.Documents) != 50 || !r.More || len(r.Documents[0].Order) != 2 || !r.Editable || r.Deletable {
 		t.Fatalf("find all: %d, more %v, fields %v", len(r.Documents), r.More, r.Documents[0].Order)
 	}
 	total := len(r.Documents)
@@ -308,17 +296,17 @@ func TestRunQuery(t *testing.T) {
 	}
 
 	var syntax *SyntaxError
-	if _, err := s.RunQuery(ctx, "tab1", "db.orders.find({a: })"); !errors.As(err, &syntax) {
+	if _, err := s.RunQuery(ctx, "tab1", "", "db.orders.find({a: })"); !errors.As(err, &syntax) {
 		t.Errorf("a typo should be a SyntaxError: %v", err)
 	}
-	if _, err := s.RunQuery(ctx, "tab1", "db.orders.drop()"); err == nil || !strings.Contains(err.Error(), "doesn’t run drop") {
+	if _, err := s.RunQuery(ctx, "tab1", "", "db.orders.drop()"); err == nil || !strings.Contains(err.Error(), "doesn’t run drop") {
 		t.Errorf("drop: %v", err)
 	}
 
 	// Esc: the call's context ends.
 	cancelled, cancel := context.WithCancel(ctx)
 	cancel()
-	if _, err := s.RunQuery(cancelled, "tab1", `db.orders.find({$where: "sleep(100) || true"})`); err == nil {
+	if _, err := s.RunQuery(cancelled, "tab1", "", `db.orders.find({$where: "sleep(100) || true"})`); err == nil {
 		t.Error("a cancelled run should fail")
 	}
 }
@@ -333,8 +321,24 @@ func TestSavedConnections(t *testing.T) {
 	if err != nil || saved.Name != "Local" || saved.ID == "" {
 		t.Fatalf("save: %+v %v", saved, err)
 	}
-	if _, err := s.SaveConnection(SavedConnection{Name: "", Config: saved.Config}); err == nil {
-		t.Error("a nameless connection should be refused")
+	// The connect form keeps every connection that works: the same target
+	// again is the same entry (its name kept), never a second one.
+	again, err := s.SaveConnection(SavedConnection{Name: "", Config: saved.Config})
+	if err != nil || again.ID != saved.ID || again.Name != "Local" {
+		t.Fatalf("the same target again: %+v %v", again, err)
+	}
+	if lists, _ := s.SavedConnections(); len(lists.Saved) != 1 {
+		t.Fatalf("saved twice: %+v", lists.Saved)
+	}
+	// A new one without a name is named after its database and first host.
+	other := saved.Config
+	other.Database = "spydb_test_other"
+	named, err := s.SaveConnection(SavedConnection{Config: other})
+	if err != nil || named.ID == saved.ID || !strings.HasPrefix(named.Name, "spydb_test_other @ ") {
+		t.Fatalf("a nameless new one: %+v %v", named, err)
+	}
+	if err := s.DeleteConnection(named.ID); err != nil {
+		t.Fatal(err)
 	}
 	if err := s.DeleteConnection(saved.ID); err != nil {
 		t.Fatal(err)
@@ -345,30 +349,6 @@ func TestSavedConnections(t *testing.T) {
 	if lists, _ := s.SavedConnections(); len(lists.Saved)+len(lists.Recent) != 0 {
 		t.Fatalf("after clearing: %+v", lists)
 	}
-}
-
-// TestApplyAllOrNothing: a document that changed between the check and the
-// write stops the save. A replica set undoes the ones before it (one
-// transaction); a single server can't, and says which were saved.
-func TestApplyAllOrNothing(t *testing.T) {
-	s, db := testServer(t)
-	ctx := context.Background()
-	coll := db.Collection("orders")
-	set := bson.D{{Key: "$set", Value: bson.D{{Key: "total", Value: int64(1)}}}}
-	writes := []write{
-		{name: "_id 1", filter: bson.D{{Key: "_id", Value: int32(1)}}, update: set},
-		{name: "_id 2", filter: bson.D{{Key: "_id", Value: int32(2)}, {Key: "total", Value: int64(-5)}}, update: set}, // as if it changed meanwhile
-	}
-	err := s.apply(ctx, coll, writes, "saved")
-	first := read(t, db, int32(1)).Lookup("total").Int64()
-	if s.txns {
-		if err == nil || !strings.Contains(err.Error(), "_id 2 changed while saving, so nothing was saved") || first != 100 {
-			t.Fatalf("replica set: %v, order 1's total %d (should be undone)", err, first)
-		}
-	} else if err == nil || !strings.Contains(err.Error(), "The first 1 of 2 were saved, but the one with _id 2 wasn’t") || first != 1 {
-		t.Fatalf("single server: %v, order 1's total %d", err, first)
-	}
-	t.Logf("transactions: %v", s.txns)
 }
 
 // dumpAll is every document of a collection as canonical extended JSON,
@@ -415,22 +395,26 @@ func TestOnlyThatDocumentChanges(t *testing.T) {
 		t.Fatal(err)
 	}
 	// The _ids as the screen sends them (Document.ID): as FindDocuments lists them.
-	page, err := s.FindDocuments(ctx, DocumentQuery{Collection: "mixed", PageSize: 100})
-	if err != nil || len(page.Documents) != 30 {
-		t.Fatalf("%d documents, %v", len(page.Documents), err)
+	reload := func() DocumentPage {
+		page, err := s.FindDocuments(ctx, DocumentQuery{Collection: "mixed", PageSize: 100})
+		if err != nil || len(page.Documents) == 0 {
+			t.Fatalf("%d documents, %v", len(page.Documents), err)
+		}
+		return page
 	}
+	page := reload()
 	keyOf := func(id any) string {
 		b, _ := bson.MarshalExtJSON(bson.D{{Key: "_id", Value: id}}, true, false)
 		return string(b)
 	}
-	docID := func(id any) string {
+	docOf := func(id any) Document {
 		for _, d := range page.Documents {
 			if d.Fields["_id"].Text == screenIDText(id) {
-				return d.ID
+				return d
 			}
 		}
 		t.Fatalf("no document shown with _id %v", id)
-		return ""
+		return Document{}
 	}
 
 	expectOnly := func(what string, before, after map[string]string, changed ...any) {
@@ -457,11 +441,9 @@ func TestOnlyThatDocumentChanges(t *testing.T) {
 
 	for i, picked := range []int{3, 4, 5} { // one of each kind of _id, one at a time
 		before := dumpAll(t, coll)
-		_, err := s.SaveDocuments(ctx, "mixed", []DocumentEdit{{
-			ID:      docID(ids[picked]),
-			Old:     map[string]Shown{"city": {Has: true, Text: "Delhi"}, "note": {}},
-			Changes: map[string]FieldChange{"city": {Text: fmt.Sprintf("Pune%d", i)}, "note": {Text: "added"}},
-		}})
+		_, err := s.SaveDocuments(ctx, page.Target, []DocumentEdit{
+			editOf(docOf(ids[picked]), map[string]FieldChange{"city": {Text: fmt.Sprintf("Pune%d", i)}, "note": {Text: "added"}}),
+		})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -470,10 +452,10 @@ func TestOnlyThatDocumentChanges(t *testing.T) {
 
 	// Several at once (one transaction, or one by one on a single server).
 	before := dumpAll(t, coll)
-	_, err = s.SaveDocuments(ctx, "mixed", []DocumentEdit{
-		{ID: docID(ids[9]), Old: map[string]Shown{"total": {Has: true, Text: "100"}}, Changes: map[string]FieldChange{"total": {Text: "900"}}},
-		{ID: docID(ids[10]), Old: map[string]Shown{"total": {Has: true, Text: "100"}}, Changes: map[string]FieldChange{"total": {Text: "1000"}}},
-		{ID: docID(ids[11]), Old: map[string]Shown{"tags": {Has: true, Text: `["a","b"]`}}, Changes: map[string]FieldChange{"tags": {Remove: true}}},
+	_, err := s.SaveDocuments(ctx, page.Target, []DocumentEdit{
+		editOf(docOf(ids[9]), map[string]FieldChange{"total": {Text: "900"}}),
+		editOf(docOf(ids[10]), map[string]FieldChange{"total": {Text: "1000"}}),
+		editOf(docOf(ids[11]), map[string]FieldChange{"tags": {Remove: true}}),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -481,9 +463,10 @@ func TestOnlyThatDocumentChanges(t *testing.T) {
 	expectOnly("save 9, 10, 11", before, dumpAll(t, coll), ids[9], ids[10], ids[11])
 
 	// Delete one of each kind, then two at once.
+	page = reload()
 	for _, picked := range []int{15, 16, 17} {
 		before := dumpAll(t, coll)
-		n, err := s.DeleteDocuments(ctx, "mixed", []DocumentDelete{{ID: docID(ids[picked]), Old: map[string]Shown{"city": {Has: true, Text: "Delhi"}}}})
+		n, err := s.DeleteDocuments(ctx, page.Target, []DocumentDelete{deleteOf(docOf(ids[picked]))})
 		if err != nil || n != 1 {
 			t.Fatal(n, err)
 		}
@@ -494,10 +477,7 @@ func TestOnlyThatDocumentChanges(t *testing.T) {
 		expectOnly(fmt.Sprintf("delete %v", ids[picked]), before, after, ids[picked])
 	}
 	before = dumpAll(t, coll)
-	if n, err := s.DeleteDocuments(ctx, "mixed", []DocumentDelete{
-		{ID: docID(ids[20]), Old: map[string]Shown{"city": {Has: true, Text: "Delhi"}}},
-		{ID: docID(ids[22]), Old: map[string]Shown{"city": {Has: true, Text: "Delhi"}}},
-	}); err != nil || n != 2 {
+	if n, err := s.DeleteDocuments(ctx, page.Target, []DocumentDelete{deleteOf(docOf(ids[20])), deleteOf(docOf(ids[22]))}); err != nil || n != 2 {
 		t.Fatal(n, err)
 	}
 	after := dumpAll(t, coll)

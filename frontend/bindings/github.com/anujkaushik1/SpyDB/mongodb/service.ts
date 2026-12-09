@@ -52,12 +52,14 @@ export function DeleteConnection(id: string): $CancellablePromise<void> {
 }
 
 /**
- * DeleteDocuments deletes documents of a collection, each only if it still
- * holds exactly what it held when checked against the grid. All or nothing
- * as SaveDocuments is; it returns how many were deleted.
+ * DeleteDocuments deletes documents of the target collection, each only
+ * while it is still exactly the document that was loaded: the same BSON,
+ * every field, type and order (Document.Hash). The delete's filter holds
+ * the _id and the whole document, and must match exactly one. All of them
+ * or none, as SaveDocuments; it returns how many were deleted.
  */
-export function DeleteDocuments(collection: string, deletes: $models.DocumentDelete[] | null): $CancellablePromise<number> {
-    return $Call.ByID(2018038355, collection, deletes);
+export function DeleteDocuments(target: $models.Target, deletes: $models.DocumentDelete[] | null): $CancellablePromise<number> {
+    return $Call.ByID(2018038355, target, deletes);
 }
 
 /**
@@ -118,12 +120,14 @@ export function ListDatabases(): $CancellablePromise<string[] | null> {
 }
 
 /**
- * RunQuery runs one command of a query tab (see parseCommand) on the open
- * database. A find or aggregate result's first page comes back now, the
- * rest with FetchMore. A new run, or ForgetRun, closes the tab's last one.
+ * RunQuery runs one command of a query tab (see parseCommand) on the
+ * tab's database ("" is the open one): db in the command is that database,
+ * whatever the sidebar shows by then. A find or aggregate result's first
+ * page comes back now, the rest with FetchMore. A new run, or ForgetRun,
+ * closes the tab's last one.
  */
-export function RunQuery(tab: string, text: string): $CancellablePromise<$models.QueryResult> {
-    return $Call.ByID(1672349839, tab, text);
+export function RunQuery(tab: string, database: string, text: string): $CancellablePromise<$models.QueryResult> {
+    return $Call.ByID(1672349839, tab, database, text);
 }
 
 /**
@@ -134,20 +138,25 @@ export function SaveConnection(c: $models.SavedConnection): $CancellablePromise<
 }
 
 /**
- * SaveDocuments saves edited fields of a collection's documents: each
- * changed field gets its new value with $set (keeping its type, see
- * newValue) or goes with $unset. A document is only changed if every
- * changed field still holds what was loaded; otherwise nothing is saved
- * and the error says which. It returns the saved documents as they are now.
+ * SaveDocuments saves edited fields of documents of the target collection:
+ * each changed field gets its new value with $set (keeping its type, see
+ * newValue) or goes with $unset. Nothing else of a document is written.
  * 
- * On a replica set or sharded cluster all of them save in one transaction.
- * A single server (standalone) can't run transactions, so there they save
- * one after another, after checking all of them first: only a change made
- * by someone else in the moment between the check and the save can stop
- * one halfway, and then the error says which were saved.
+ * A document is found by its _id and changed only while each changed
+ * field is still exactly what was loaded: the same BSON, type included
+ * (Shown.Hash). The update's filter holds the _id and those values, so a
+ * document that changes between the check and the write isn't matched.
+ * Each write must match exactly one document.
+ * 
+ * On a replica set or sharded cluster, every document is checked and
+ * written in one transaction: all of them, or none. A single server
+ * (standalone) can't run transactions: there every document is checked
+ * first, then each is written with its own filter; if one of them changed
+ * in the moment between, the error names the ones already saved.
+ * It returns the saved documents as they are now.
  */
-export function SaveDocuments(collection: string, edits: $models.DocumentEdit[] | null): $CancellablePromise<$models.Document[] | null> {
-    return $Call.ByID(1519618473, collection, edits);
+export function SaveDocuments(target: $models.Target, edits: $models.DocumentEdit[] | null): $CancellablePromise<$models.Document[] | null> {
+    return $Call.ByID(1519618473, target, edits);
 }
 
 /**

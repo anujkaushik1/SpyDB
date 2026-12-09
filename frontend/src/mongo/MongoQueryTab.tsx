@@ -4,6 +4,7 @@ import MongoQueryEditor from './MongoQueryEditor'
 
 type Props = {
   tabId: string
+  database: string // the tab's database (its workspace's)
   initialText: string // a new tab's example, or a duplicate's text
   active: boolean // this tab is showing (focus the editor)
   collections: string[]
@@ -23,9 +24,9 @@ const SHORTCUTS: [string, string[]][] = [
 
 // A Ctrl+T / ⌘T tab in MongoDB: the query editor on top, results below, like
 // Postgres's SQL tabs. A find()'s documents can be edited in place.
-export default function MongoQueryTab({ tabId, initialText, active, collections, onDirtyChange, onTextChange, onRan }: Props) {
+export default function MongoQueryTab({ tabId, database, initialText, active, collections, onDirtyChange, onTextChange, onRan }: Props) {
   return (
-    <MongoQueryEditor tabId={tabId} initialText={initialText} active={active} leading={null} layout="playground"
+    <MongoQueryEditor tabId={tabId} database={database} initialText={initialText} active={active} leading={null} layout="playground"
                       collections={collections} onDirtyChange={onDirtyChange} onTextChange={onTextChange}
                       onRan={(result) => { if (result.documents === null) onRan() }}>
       {(q) => (

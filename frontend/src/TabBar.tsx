@@ -21,10 +21,13 @@ export type Tab =
   | { id: string; workspace: string; kind: 'table'; engine: SqlEngine; title: string; table: TableInfo; preset?: FilterPreset }
   | { id: string; workspace: string; kind: 'dynamo-table'; title: string; table: string } // table: its name
   | { id: string; workspace: string; kind: 'dynamo-query'; title: string; initialStatement?: string } // a PartiQL tab
-  // Two tables side by side (Compare); DynamoDB's have no schema (schema '', qualifiedName = name).
-  | { id: string; workspace: string; kind: 'compare'; engine: SqlEngine | 'dynamo'; title: string; left: TableInfo; right: TableInfo; presets?: Partial<Record<Side, FilterPreset>> }
-  | { id: string; workspace: string; kind: 'mongo-collection'; title: string; collection: string; preset?: MongoPreset }
-  | { id: string; workspace: string; kind: 'mongo-query'; title: string; initialText?: string } // a MongoDB query tab
+  // Two tables side by side (Compare); DynamoDB's have no schema (schema '', qualifiedName = name);
+  // MongoDB's collections have their database as schema (qualifiedName = name). mongoPresets: each
+  // MongoDB side's first filters.
+  | { id: string; workspace: string; kind: 'compare'; engine: SqlEngine | 'dynamo' | 'mongo'; title: string; left: TableInfo; right: TableInfo; presets?: Partial<Record<Side, FilterPreset>>; mongoPresets?: Partial<Record<Side, MongoPreset>> }
+  // A MongoDB collection and query tab, each in the database it was opened in.
+  | { id: string; workspace: string; kind: 'mongo-collection'; title: string; database: string; collection: string; preset?: MongoPreset }
+  | { id: string; workspace: string; kind: 'mongo-query'; title: string; database: string; initialText?: string }
 
 type Props = {
   tabs: Tab[]
@@ -228,7 +231,7 @@ export default function TabBar({ tabs, activeId, onSelect, onClose, onDuplicate,
             { label: 'Close All', onClick: run(() => onClose(id, 'all')) },
             'separator',
             ...(menu.tab.kind === 'connections' ? [] : [{ label: 'Duplicate', onClick: run(() => onDuplicate(id)) }]),
-            ...((menu.tab.kind === 'table' || menu.tab.kind === 'dynamo-table') && onCompare ? [{ label: 'Compare', onClick: run(() => onCompare(id)) }] : []),
+            ...((menu.tab.kind === 'table' || menu.tab.kind === 'dynamo-table' || menu.tab.kind === 'mongo-collection') && onCompare ? [{ label: 'Compare', onClick: run(() => onCompare(id)) }] : []),
             ...(tableName(menu.tab) !== null ? [{ label: 'Copy Name', onClick: run(() => copyName(menu.tab)) }] : []),
           ]} />
         )

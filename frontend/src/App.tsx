@@ -601,14 +601,14 @@ function App() {
     openTab({ id: `query-${queryNumber.current}`, workspace, kind: 'query', engine: sqlEngine, title: `Query ${queryNumber.current}` })
   }
   const openMongoCollection = (name: string) => {
-    if (workspace) openTab({ id: `${workspace}|collection:${name}`, workspace, kind: 'mongo-collection', title: name, collection: name })
+    if (workspace && shownMongo) openTab({ id: `${workspace}|collection:${name}`, workspace, kind: 'mongo-collection', title: name, database: shownMongo.database, collection: name })
   }
   // A new MongoDB query tab starts with a find() on the open collection, if any.
   const queryCollection = useRef('collection') // set below, once the active tab is known
   const newMongoQueryTab = () => {
-    if (!workspace) return
+    if (!workspace || !shownMongo) return
     queryNumber.current += 1
-    openTab({ id: `query-${queryNumber.current}`, workspace, kind: 'mongo-query', title: `Query ${queryNumber.current}`, initialText: `${collectionRef(queryCollection.current)}.find({})` })
+    openTab({ id: `query-${queryNumber.current}`, workspace, kind: 'mongo-query', title: `Query ${queryNumber.current}`, database: shownMongo.database, initialText: `${collectionRef(queryCollection.current)}.find({})` })
   }
   const newPartiqlTab = () => {
     if (!workspace) return
@@ -711,12 +711,12 @@ function App() {
     } else if (tab.kind === 'mongo-collection') {
       duplicateSeq.current += 1
       copy = {
-        id: `${tab.id}#${duplicateSeq.current}`, workspace, kind: 'mongo-collection', title: tab.title, collection: tab.collection,
+        id: `${tab.id}#${duplicateSeq.current}`, workspace, kind: 'mongo-collection', title: tab.title, database: tab.database, collection: tab.collection,
         preset: { filters: state?.mongoFilters ?? tab.preset?.filters ?? [], seq: ++presetSeq.current },
       }
     } else if (tab.kind === 'mongo-query') {
       queryNumber.current += 1
-      copy = { id: `query-${queryNumber.current}`, workspace, kind: 'mongo-query', title: `${tab.title} (copy)`, initialText: state?.sql ?? tab.initialText ?? '' }
+      copy = { id: `query-${queryNumber.current}`, workspace, kind: 'mongo-query', title: `${tab.title} (copy)`, database: tab.database, initialText: state?.sql ?? tab.initialText ?? '' }
     } else if (tab.kind === 'dynamo-query') {
       queryNumber.current += 1
       copy = { id: `query-${queryNumber.current}`, workspace, kind: 'dynamo-query', title: `${tab.title} (copy)`, initialStatement: state?.sql ?? tab.initialStatement ?? '' }
@@ -748,6 +748,12 @@ function App() {
     } else if (tab.kind === 'dynamo-table') {
       const table = dynamoTableInfo(tab.table)
       copy = { id: newId, workspace, kind: 'compare', engine: 'dynamo', title: compareTitle(table, table), left: table, right: table }
+    } else if (tab.kind === 'mongo-collection') {
+      // The same collection on both sides; each starts with the filters the tab has applied.
+      const table = mongoTableInfo(tab.database, tab.collection)
+      const filters = tabState.current[id]?.mongoFilters ?? tab.preset?.filters ?? []
+      const mongoPresets = filters.length > 0 ? { left: { filters, seq: ++presetSeq.current }, right: { filters, seq: ++presetSeq.current } } : undefined
+      copy = { id: newId, workspace, kind: 'compare', engine: 'mongo', title: compareTitle(table, table), left: table, right: table, mongoPresets }
     } else {
       return
     }
@@ -763,12 +769,13 @@ function App() {
     setTabs((current) => current.map((t) => {
       if (t.id !== id || t.kind !== 'compare') return t
       const pair = withSide(t, side, table)
-      return { ...t, ...pair, title: compareTitle(pair.left, pair.right), presets: { ...t.presets, [side]: undefined } }
+      return { ...t, ...pair, title: compareTitle(pair.left, pair.right), presets: { ...t.presets, [side]: undefined }, mongoPresets: { ...t.mongoPresets, [side]: undefined } }
     }))
   }
   // The tables a compare side can show: the connection's, as the sidebar lists them.
-  const compareTables = (engine: SqlEngine | 'dynamo'): TableInfo[] =>
+  const compareTables = (engine: SqlEngine | 'dynamo' | 'mongo'): TableInfo[] =>
     engine === 'dynamo' ? (dynamoTables ?? []).map((t) => dynamoTableInfo(t.name, t.itemCount))
+    : engine === 'mongo' ? (mongoCollections ?? []).filter((c) => c.kind !== 'view').map((c) => mongoTableInfo(mongo?.database ?? '', c.name, c.count))
     : ((engine === 'clickhouse' ? chSchemas : schemas) ?? []).flatMap((s) => s.tables ?? [])
 
   const active = workspaceTabs.find((t) => t.id === activeTab)
@@ -1015,7 +1022,7 @@ function App() {
           )}
           {workspace && workspaceTabs.length > 0 && (
             <TabBar tabs={workspaceTabs} activeId={activeTab} onSelect={setActiveTab} onClose={requestClose} onReorder={reorderTab}
-                    onDuplicate={duplicateTab} onCompare={compareTab} dirtyIds={dirtyTabs} onNewQuery={sqlEngine ? newQueryTab : newPartiqlTab} />
+                    onDuplicate={duplicateTab} onCompare={compareTab} dirtyIds={dirtyTabs} onNewQuery={sqlEngine ? newQueryTab : shownMongo ? newMongoQueryTab : newPartiqlTab} />
           )}
           {/* Every open tab stays mounted, other connections' and while disconnected too (hidden),
               so coming back keeps its page, filters, SQL, results and unsaved edits. */}
@@ -1023,7 +1030,8 @@ function App() {
             const shown = tab.workspace === workspace && tab.id === activeTab
             // A SQL tab's engine: its calls, its sidebar to reload, and its autocomplete (ClickHouse's columns over Postgres's).
             const ch = (tab.kind === 'table' || tab.kind === 'query' || tab.kind === 'compare') && tab.engine === 'clickhouse'
-            const onSchemaChange = tab.kind === 'compare' && tab.engine === 'dynamo' ? loadDynamoTables : ch ? loadChSchemas : loadSchemas
+            const onSchemaChange = tab.kind === 'compare' && tab.engine === 'dynamo' ? loadDynamoTables
+              : tab.kind === 'compare' && tab.engine === 'mongo' ? loadMongoCollections : ch ? loadChSchemas : loadSchemas
             const panel = (
               <div key={tab.id} role="tabpanel" className={`tab-panel tab-panel-${tab.kind}`} hidden={!shown}>
                 {tab.kind === 'table' && (
@@ -1047,18 +1055,20 @@ function App() {
                 )}
                 {tab.kind === 'compare' && (
                   <CompareTab tabId={tab.id} engine={tab.engine} left={tab.left} right={tab.right} presets={tab.presets}
+                              mongo={{ conn: mongo?.conn ?? 0, shown, collections: collectionNames, presets: tab.mongoPresets }}
                               tables={compareTables(tab.engine)} refreshSignal={refreshes[tab.id]}
                               onPick={(side, table) => pickCompareSide(tab.id, side, table)} onSchemaChange={onSchemaChange}
                               onDirtyChange={(dirty) => setTabDirty(tab.id, dirty)} onFollow={followKey} />
                 )}
                 {tab.kind === 'mongo-collection' && (
-                  <MongoCollectionTab collection={tab.collection} tabId={tab.id} collections={collectionNames} preset={tab.preset}
+                  <MongoCollectionTab database={tab.database} collection={tab.collection} tabId={tab.id} conn={mongo?.conn ?? 0} shown={shown}
+                                      collections={collectionNames} preset={tab.preset}
                                       onDirtyChange={(dirty) => setTabDirty(tab.id, dirty)}
                                       onFiltersChange={(filters) => { tabState.current[tab.id] = { ...tabState.current[tab.id], mongoFilters: filters } }}
                                       onCollectionsChange={loadMongoCollections} refreshSignal={refreshes[tab.id]} />
                 )}
                 {tab.kind === 'mongo-query' && (
-                  <MongoQueryTab tabId={tab.id} initialText={tab.initialText ?? ''} active={shown} collections={collectionNames}
+                  <MongoQueryTab tabId={tab.id} database={tab.database} initialText={tab.initialText ?? ''} active={shown} collections={collectionNames}
                                  onDirtyChange={(dirty) => setTabDirty(tab.id, dirty)} onRan={loadMongoCollections}
                                  onTextChange={(sql) => { tabState.current[tab.id] = { ...tabState.current[tab.id], sql } }} />
                 )}
@@ -1158,6 +1168,10 @@ function App() {
     </div>
   )
 }
+
+// A MongoDB collection as Compare takes it: its database as the schema, its name for both names.
+const mongoTableInfo = (database: string, name: string, count?: number | null): TableInfo =>
+  ({ schema: database, name, kind: 'table', qualifiedName: name, estimatedRows: count ?? null } as TableInfo)
 
 // A DynamoDB table as the table lists and Compare take it: no schema, its name for both names.
 const dynamoTableInfo = (name: string, items?: number | null): TableInfo =>

@@ -4,16 +4,26 @@ import { anyDirty, NOTHING_DIRTY, pickTable, SIDES, sideLabel, SPLIT_START, spli
 import ConfirmDialog from './ConfirmDialog'
 import DynamoTableTab from './dynamo/DynamoTableTab'
 import FieldPicker from './FieldPicker'
+import MongoCollectionTab, { type MongoPreset } from './mongo/MongoCollectionTab'
 import { dragX } from './resize'
 import { apiFor, type SqlEngine } from './sqlApi'
 import TableTab, { type FilterPreset, type FollowTarget } from './TableTab'
 
+// What a MongoDB compare needs besides the two collections (schema: the database).
+type MongoSides = {
+  conn: number // the open connection: a side reads again after a reconnect
+  shown: boolean // the compare tab is on screen
+  collections: string[] // for the query editors' suggestions
+  presets?: Partial<Record<Side, MongoPreset>> // the filters each side starts with
+}
+
 type Props = {
   tabId: string
-  engine: SqlEngine | 'dynamo'
+  engine: SqlEngine | 'dynamo' | 'mongo'
   left: TableInfo
   right: TableInfo
   presets?: Partial<Record<Side, FilterPreset>> // the filters each side starts with (those of the tab it came from)
+  mongo?: MongoSides
   tables: TableInfo[] // the connection's tables and views, for the pickers
   refreshSignal?: number // ⌘R / Ctrl+R: both sides read their rows again
   onPick: (side: Side, table: TableInfo) => void
@@ -28,7 +38,7 @@ type Props = {
 // another table there; with unsaved edits on that side it asks first.
 // The divider drags (or ← → when focused; a double-click halves it). ⌘F
 // opens the find bar of the side last clicked or typed in.
-export default function CompareTab({ tabId, engine, left, right, presets, tables, refreshSignal, onPick, onSchemaChange, onDirtyChange, onFollow }: Props) {
+export default function CompareTab({ tabId, engine, left, right, presets, mongo, tables, refreshSignal, onPick, onSchemaChange, onDirtyChange, onFollow }: Props) {
   const [split, setSplit] = useState(SPLIT_START)
   const [activeSide, setActiveSide] = useState<Side>('left')
   const [asking, setAsking] = useState<{ side: Side; table: TableInfo } | null>(null)
@@ -79,6 +89,14 @@ export default function CompareTab({ tabId, engine, left, right, presets, tables
                 {engine === 'dynamo' ? (
                   <DynamoTableTab key={table.qualifiedName} table={table.name} refreshSignal={refreshSignal}
                                   onDirtyChange={(d) => setDirty(side, d)} />
+                ) : engine === 'mongo' ? (
+                  // Each side reads, saves and deletes on its own, checked against
+                  // exactly what it loaded: a side left stale by the other's save is refused.
+                  <MongoCollectionTab key={`${table.schema}.${table.name}`} database={table.schema} collection={table.name}
+                                      tabId={`${tabId}|${side}`} conn={mongo?.conn ?? 0} shown={mongo?.shown ?? true}
+                                      collections={mongo?.collections ?? []} preset={mongo?.presets?.[side]}
+                                      onDirtyChange={(d) => setDirty(side, d)} onCollectionsChange={onSchemaChange}
+                                      refreshSignal={refreshSignal} />
                 ) : (
                   <TableTab key={table.qualifiedName} api={apiFor(engine)} table={table} tabId={`${tabId}|${side}`}
                             preset={presets?.[side]} onSchemaChange={onSchemaChange} onDirtyChange={(d) => setDirty(side, d)}

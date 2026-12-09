@@ -48,11 +48,13 @@ func (s *Service) SavedConnections() (ConnectionLists, error) {
 }
 
 // SaveConnection adds c to Saved, or updates the saved connection with c.ID.
+// The connect form calls it on every connect that works, as Postgres's and
+// ClickHouse's do, so nothing has to be saved by hand: with no ID, a saved
+// connection to the same servers, user and database is updated rather than
+// doubled, keeping its name unless c brings one; with no name, a new one is
+// named after its database and first host ("shop @ cluster0.ab12.mongodb.net").
 func (s *Service) SaveConnection(c SavedConnection) (SavedConnection, error) {
 	c.Name = strings.TrimSpace(c.Name)
-	if c.Name == "" {
-		return SavedConnection{}, errors.New("Give the connection a name.")
-	}
 	if err := c.Config.validate(); err != nil {
 		return SavedConnection{}, err
 	}
@@ -64,12 +66,26 @@ func (s *Service) SaveConnection(c SavedConnection) (SavedConnection, error) {
 		return SavedConnection{}, err
 	}
 	if c.ID == "" {
+		for i := range lists.Saved {
+			if sameTarget(lists.Saved[i].Config, c.Config) {
+				c.ID = lists.Saved[i].ID
+				break
+			}
+		}
+	}
+	if c.ID == "" {
+		if c.Name == "" {
+			c.Name = defaultName(c.Config)
+		}
 		c.ID = newID()
 		lists.Saved = append(lists.Saved, c)
 	} else {
 		found := false
 		for i := range lists.Saved {
 			if lists.Saved[i].ID == c.ID {
+				if c.Name == "" {
+					c.Name = lists.Saved[i].Name
+				}
 				c.LastUsed = lists.Saved[i].LastUsed
 				lists.Saved[i] = c
 				found = true
@@ -80,6 +96,24 @@ func (s *Service) SaveConnection(c SavedConnection) (SavedConnection, error) {
 		}
 	}
 	return c, writeConnections(lists)
+}
+
+// defaultName names a connection saved without one, as the form suggests:
+// its database (or user) at its first host.
+func defaultName(cfg Config) string {
+	hosts, user, database := cfg.target()
+	what := database
+	if what == "" {
+		what = user
+	}
+	if what == "" {
+		what = "mongodb"
+	}
+	host, _, _ := strings.Cut(hosts, ",")
+	if host == "" {
+		host = "localhost"
+	}
+	return what + " @ " + host
 }
 
 // DeleteConnection removes a saved connection.

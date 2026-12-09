@@ -2,7 +2,11 @@
 // collection's pages, sorting and filters, editing (a cell, Add field, the
 // JSON view, removing a field), delete, the query editor behind </> and in
 // a ⌘T tab, the tab menu, ⌘R, ⌘P, switching databases, saved connections,
-// and Postgres, DynamoDB and MongoDB connected at once. Only the databases
+// Postgres, DynamoDB and MongoDB connected at once; then safety: look-alike
+// _ids, twins, Set to NULL, a pasted range, the JSON view of several,
+// changes made meanwhile, picked and select-all deletes while sorted and
+// filtered, Compare with the same collection on both sides, Columns, and
+// documents loaded on as the grid scrolls. Only the databases
 // spydb_test_e2e (seeded by run.mjs with mongoseed) and spydb_test_e2e_other.
 import { execFileSync } from 'node:child_process'
 import { check, MOD, sleep } from './cdp.mjs'
@@ -88,7 +92,7 @@ await click(formButton('Test'))
 check('Test: connection successful', await waitFor(`__t.mongoForm().querySelector('.banner-ok')?.innerText.includes('Connected to MongoDB')`, 15000), await evaluate(`__t.mongoForm().querySelector('.banner')?.innerText`))
 await click(formButton('Connect'))
 check('connected: the picker shows the database', await waitFor(`document.querySelector('.mongo-sidebar .db-picker-name')?.innerText === '${DB}'`, 15000), null)
-check('collections with about how many documents', await waitFor(`[...document.querySelectorAll('.mongo-sidebar .tree-item')].map((b) => b.innerText.replace(/\\s+/g, ' ').trim()).join(',') === 'orders ~120,people ~2'`),
+check('collections with about how many documents', await waitFor(`[...document.querySelectorAll('.mongo-sidebar .tree-item')].map((b) => b.innerText.replace(/\\s+/g, ' ').trim()).join(',') === 'alike ~6,bulk ~12,orders ~120,people ~2'`),
   await evaluate(`[...document.querySelectorAll('.mongo-sidebar .tree-item')].map((b) => b.innerText)`))
 
 // 3. A collection: a page of 50, columns, types, paging, sorting, filters.
@@ -266,7 +270,7 @@ await key('Enter')
 check('filter status = SHIPPED', await waitFor(`__t.rows('docs') > 0 && __t.status().startsWith('1 filter')`), await evaluate(`__t.status()`))
 await rightClick(`document.querySelector('.tab.active')`)
 const tabMenu = await evaluate(`[...document.querySelectorAll('.row-menu button')].map((b) => b.innerText.trim())`)
-check('tab menu: Close … Close All, Duplicate, Copy Name', tabMenu.join(',') === 'Close,Close Others,Close Tabs to Right,Close All,Duplicate,Copy Name', tabMenu)
+check('tab menu: Close … Close All, Duplicate, Compare, Copy Name', tabMenu.join(',') === 'Close,Close Others,Close Tabs to Right,Close All,Duplicate,Compare,Copy Name', tabMenu)
 await click(`[...document.querySelectorAll('.row-menu button')].find((b) => b.innerText.trim() === 'Duplicate')`)
 await evaluate(helpers)
 check('Duplicate: a second orders tab, same filter', await waitFor(`[...document.querySelectorAll('.tab')].filter((t) => t.innerText.includes('orders')).length === 2 && __t.status().startsWith('1 filter') && __t.rows('docs') > 0`), await evaluate(`__t.status()`))
@@ -338,15 +342,242 @@ await waitFor(`!!document.querySelector('.mongo-sidebar')`)
 await click(`document.querySelector('.mongo-sidebar .sidebar-footer .danger')`)
 check('disconnected: the form says so', await waitFor(`__t.mongoForm()?.querySelector('.banner-info')?.innerText.includes('Disconnected')`), null)
 check('Postgres and DynamoDB still connected', (await evaluate(`[...document.querySelectorAll('.rail-engine .rail-engine-dot')].length`)) === 2, null)
-await setInput('mongo-connection-name', 'E2E local')
-await click(formButton('Save'))
 const mongoGroup = `[...document.querySelectorAll('.conn-group')].find((g) => g.getAttribute('aria-label') === 'MongoDB connections')`
-check('saved, under MongoDB in the sidebar', await waitFor(`[...${mongoGroup}.querySelectorAll('.conn-name')].some((e) => e.innerText === 'E2E local')`), null)
+check('the connection was kept by itself on connect: one entry under MongoDB, named after its database',
+  await waitFor(`${mongoGroup}?.querySelectorAll('.conn-item').length === 1 && ${mongoGroup}.querySelector('.conn-name')?.innerText.startsWith('${DB} @ ')`),
+  await evaluate(`[...(${mongoGroup}?.querySelectorAll('.conn-name') ?? [])].map((e) => e.innerText)`))
+await setInput('mongo-connection-name', 'E2E local')
+await click(formButton('Save changes')) // the form holds the entry kept on connect
+check('saved under its new name, still one entry under MongoDB', await waitFor(`[...${mongoGroup}.querySelectorAll('.conn-name')].map((e) => e.innerText).join() === 'E2E local'`),
+  await evaluate(`[...${mongoGroup}.querySelectorAll('.conn-name')].map((e) => e.innerText)`))
 await click(`[...${mongoGroup}.querySelectorAll('.conn-item')].find((e) => e.innerText.includes('E2E local'))`)
 check('clicking it shows MongoDB’s form with it', await waitFor(`__t.mongoForm() && document.getElementById('mongo-connection-name')?.value === 'E2E local'`), await evaluate(`document.getElementById('mongo-connection-name')?.value`))
 await dblclick(`[...${mongoGroup}.querySelectorAll('.conn-item')].find((e) => e.innerText.includes('E2E local'))`)
 check('double-clicking it reconnects, tabs back', await waitFor(`document.querySelectorAll('.tab').length === 2 && !!document.querySelector('.mongo-sidebar')`, 15000), null)
 await shot(`${shots}/m4-final.png`)
+
+// 16. After the reconnect the shown tab read its documents again, so its edits save.
+await evaluate(helpers)
+check('reconnected: the shown tab (people) read again', await waitFor(`__t.rows('docs') === 1 && !__t.pane().querySelector('.grid-wrap.loading')`), await evaluate(`__t.rows('docs')`))
+const person = (await evaluate(`__t.ids('docs')`))[0]
+let pb = snapshot('people')
+await editCell(person, 'name', 'After reconnect')
+await save()
+check('…and an edit there saves (not refused as read over the old connection)', await waitFor(`__t.bar().includes('Saved 1 document to people')`), await evaluate(`[__t.bar(), __t.error()]`))
+check('…only that document changed', JSON.stringify(changedIds(pb, snapshot('people'))) === JSON.stringify([`{"_id":{"$oid":"${person}"}}`]), changedIds(pb, snapshot('people')))
+
+// 17. Look-alike _ids (1 and "1", an ObjectId and its hex as text) and two twins (10, 11), all with the same fields:
+// each edit, Set to NULL, paste, JSON view and delete changes exactly the documents meant.
+const dumpOf = (collection) => JSON.parse(execFileSync('go', ['run', './e2e/mongoseed', mongoUrl, 'dump', DB, collection], { cwd: root, encoding: 'utf8' }))
+const meddle = (collection, id, field, value) => execFileSync('go', ['run', './e2e/mongoseed', mongoUrl, 'set', DB, collection, id, field, value], { cwd: root, stdio: 'inherit' })
+const onlyChanged = (what, collection, before, keys) => {
+  const diff = changedIds(before, dumpOf(collection))
+  check(`${what}: of ${collection}, only ${keys.length ? keys.join(' ') : 'nothing'} changed`, JSON.stringify(diff) === JSON.stringify([...keys].sort()), diff)
+}
+const A = { int1: '{"_id":{"$numberInt":"1"}}', str1: '{"_id":"1"}', oid: '{"_id":{"$oid":"64f1c0ffee00000000000001"}}', hex: '{"_id":"64f1c0ffee00000000000001"}', t10: '{"_id":{"$numberInt":"10"}}', t11: '{"_id":{"$numberInt":"11"}}' }
+const rowAt = (i) => `__t.grid('docs').querySelectorAll('tbody tr')[${i}]`
+// The _ids shown, from the _id column wherever it is (a filter's field moves to the front).
+const idsShown = () => evaluate(`[...__t.grid('docs').querySelectorAll('tbody tr')].map((tr) => tr.children[__t.col('docs', '_id')]?.innerText)`)
+const cellAt = (i, name) => `${rowAt(i)}.children[__t.col('docs', '${name}')]`
+const numAt = (i) => `${rowAt(i)}.querySelector('td.grid-rownum')`
+const editAt = async (i, name, value) => { await dblclick(cellAt(i, name)); await key('a', MOD); await type(value); await key('Enter') }
+const saved = async (what) => {
+  await key('s', MOD)
+  check(`${what}: saved`, await waitFor(`!__t.pane().querySelector('.rows-pane td.cell-changed') && !__t.error()`), await evaluate(`[__t.bar(), __t.error()]`))
+}
+const discard = () => click(`[...__t.pane().querySelectorAll('.rows-pane .changes-bar .btn')].find((b) => b.innerText === 'Discard')`)
+const menuItem = (start) => `[...document.querySelectorAll('.row-menu button')].find((b) => b.innerText.trim().startsWith('${start}'))`
+const confirmDelete = async () => { await waitFor(`!document.querySelector('.delete-rows .btn-danger')?.disabled`); await click(`document.querySelector('.delete-rows .btn-danger')`) }
+const openCollection = async (name) => {
+  await click(`[...document.querySelectorAll('.mongo-sidebar .tree-item')].find((b) => b.innerText.includes('${name}'))`)
+  await waitFor(`document.querySelector('.tab.active .tab-title')?.innerText === '${name}'`)
+  await evaluate(helpers)
+}
+
+await openCollection('alike')
+check('alike: 6 documents; two show _id 1, two show the same hex', await waitFor(`__t.rows('docs') === 6`)
+  && JSON.stringify(await evaluate(`__t.ids('docs')`)) === JSON.stringify(['1', '1', '64f1c0ffee00000000000001', '64f1c0ffee00000000000001', '10', '11']), await evaluate(`__t.ids('docs')`))
+check('…and the _id column says it holds three types', (await evaluate(`__t.colType('docs', '_id')`)) === 'int / string / objectId', await evaluate(`__t.colType('docs', '_id')`))
+let ab = dumpOf('alike')
+await editAt(1, 'city', 'text one'); await saved('the text "1"')
+onlyChanged('an edit of _id "1" (text)', 'alike', ab, [A.str1])
+ab = dumpOf('alike')
+await editAt(0, 'city', 'int one'); await saved('the int 1')
+onlyChanged('an edit of _id 1 (int)', 'alike', ab, [A.int1])
+ab = dumpOf('alike')
+await editAt(3, 'city', 'hex text'); await saved('the hex as text')
+onlyChanged('an edit of the hex as text', 'alike', ab, [A.hex])
+ab = dumpOf('alike')
+await editAt(2, 'city', 'object id'); await saved('the ObjectId')
+onlyChanged('an edit of the ObjectId', 'alike', ab, [A.oid])
+ab = dumpOf('alike')
+await editAt(5, 'city', 'twin 11'); await saved('twin 11')
+onlyChanged('an edit of twin 11 (10 held the very same)', 'alike', ab, [A.t11])
+
+// Set to NULL from a cell's menu, on twin 10.
+ab = dumpOf('alike')
+await rightClick(cellAt(4, 'city'))
+await click(menuItem('Set to NULL'))
+await saved('Set to NULL')
+onlyChanged('Set to NULL on twin 10', 'alike', ab, [A.t10])
+check('…city is null there, and n is still a long', dumpOf('alike')[A.t10].includes('"city":null') && dumpOf('alike')[A.t10].includes('"n":{"$numberLong":"7"}'), dumpOf('alike')[A.t10])
+
+// A paste into a range of 3 cells: the int 1, the text "1" and the ObjectId; n stays a long.
+const paste = async (text) => { await evaluate(`(() => { const dt = new DataTransfer(); dt.setData('text/plain', ${JSON.stringify(text)}); document.activeElement.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true })) })()`); await sleep(300) }
+await p.drag(cellAt(0, 'n'), cellAt(2, 'n'))
+await paste('5')
+check('a paste of 5 fills the 3 cells of the range, unsaved', (await evaluate(`__t.grid('docs').querySelectorAll('td.cell-changed').length`)) === 3, await evaluate(`__t.bar()`))
+ab = dumpOf('alike')
+await saved('the paste')
+onlyChanged('a paste into 3 cells', 'alike', ab, [A.int1, A.str1, A.oid])
+check('…each n now a long 5', [A.int1, A.str1, A.oid].every((k) => dumpOf('alike')[k].includes('"n":{"$numberLong":"5"}')), [A.int1, A.str1, A.oid].map((k) => dumpOf('alike')[k]))
+
+// The JSON view of 2 documents (the hex text and twin 11): a change in each, a field added to one.
+await click(numAt(3)); await p.clickWith(numAt(5), MOD)
+await rightClick(numAt(5))
+await click(menuItem('View 2 documents as JSON'))
+await waitFor(`document.querySelector('.json-modal .cm-content')`)
+const twoDocs = JSON.parse(await evaluate(`document.querySelector('.json-modal .cm-content').cmTile.view.state.doc.toString()`))
+check('the JSON view shows the 2 picked, by their own _ids', twoDocs.length === 2 && twoDocs[0]._id === '64f1c0ffee00000000000001' && twoDocs[1]._id === 11, twoDocs)
+twoDocs[0].n = 333; twoDocs[1].n = 555; twoDocs[1].tag = 'json'
+await evaluate(`(() => { const v = document.querySelector('.json-modal .cm-content').cmTile.view; v.dispatch({ changes: { from: 0, to: v.state.doc.length, insert: ${JSON.stringify(JSON.stringify(twoDocs, null, 2))} } }) })()`)
+await sleep(500)
+await click(`[...document.querySelectorAll('.json-modal .btn-primary')].find((b) => b.innerText === 'Apply')`)
+check('3 unsaved changes in 2 documents', await waitFor(`__t.bar().includes('3 unsaved changes in 2 documents')`), await evaluate(`__t.bar()`))
+ab = dumpOf('alike')
+await saved('the JSON view of 2')
+onlyChanged('the JSON view of 2 documents', 'alike', ab, [A.hex, A.t11])
+check('…n stays a long in both', dumpOf('alike')[A.hex].includes('"n":{"$numberLong":"333"}') && dumpOf('alike')[A.t11].includes('"n":{"$numberLong":"555"}'), [dumpOf('alike')[A.hex], dumpOf('alike')[A.t11]])
+
+// Someone else changes a document between load and save: the save is refused, nothing written.
+await editAt(5, 'city', 'mine')
+meddle('alike', '{"$numberInt":"11"}', 'city', '"Agra"')
+ab = dumpOf('alike')
+await key('s', MOD)
+check('a save of a field someone changed meanwhile is refused, saying so', await waitFor(`__t.error().includes('city changed since you loaded it')`), await evaluate(`__t.error()`))
+onlyChanged('the refused save', 'alike', ab, [])
+await discard()
+// The same with a change of type only: the int 10's n made the int 7 where it was the long 7.
+await editAt(4, 'n', '8')
+meddle('alike', '{"$numberInt":"10"}', 'n', '{"$numberInt":"7"}')
+ab = dumpOf('alike')
+await key('s', MOD)
+check('…and when only the type changed (a long 7 made an int 7)', await waitFor(`__t.error().includes('its type or something inside it is different now')`), await evaluate(`__t.error()`))
+onlyChanged('the refused save (type only)', 'alike', ab, [])
+await discard()
+// A delete of a document changed meanwhile (a field added): refused.
+await click(`__t.pane().querySelector('.grid-pager [aria-label="Reload documents"]')`); await sleep(500)
+await waitFor(`!__t.pane().querySelector('.grid-wrap.loading')`)
+meddle('alike', '{"$numberInt":"10"}', 'extra', '"added"')
+ab = dumpOf('alike')
+await rightClick(numAt(4))
+await click(menuItem('Delete whole document'))
+await confirmDelete()
+check('a delete of a document changed meanwhile is refused, naming the change', await waitFor(`document.querySelector('.delete-rows')?.innerText.includes('extra was added since you loaded it')`), await evaluate(`document.querySelector('.delete-rows')?.innerText`))
+await key('Escape'); await waitFor(`!document.querySelector('.delete-rows')`)
+onlyChanged('the refused delete', 'alike', ab, [])
+// Deletes of the ObjectId, then of its hex as text: each only itself.
+await click(`__t.pane().querySelector('.grid-pager [aria-label="Reload documents"]')`); await sleep(500)
+await waitFor(`!__t.pane().querySelector('.grid-wrap.loading')`)
+ab = dumpOf('alike')
+await rightClick(numAt(2)); await click(menuItem('Delete whole document')); await confirmDelete()
+check('the ObjectId document deleted', await waitFor(`__t.bar().includes('Deleted 1 document from alike') && __t.rows('docs') === 5`), await evaluate(`__t.bar()`))
+onlyChanged('a delete of the ObjectId', 'alike', ab, [A.oid])
+ab = dumpOf('alike')
+await rightClick(numAt(2)); await click(menuItem('Delete whole document')); await confirmDelete()
+check('the hex text document deleted', await waitFor(`__t.rows('docs') === 4`), await evaluate(`__t.bar()`))
+onlyChanged('a delete of the hex as text', 'alike', ab, [A.hex])
+
+// 18. bulk: picked deletes while sorted and filtered; select all inside a filter, with the count typed.
+await openCollection('bulk')
+check('bulk: 12 documents', await waitFor(`__t.rows('docs') === 12`), await evaluate(`__t.rows('docs')`))
+const nHead = `[...__t.grid('docs').querySelectorAll('thead .grid-head')].find((b) => b.querySelector('.grid-col-name')?.innerText === 'n')`
+await click(nHead); await click(nHead)
+check('sorted by n ↓', await waitFor(`__t.ids('docs')[0] === '12' && __t.status().includes('sorted by n ↓')`), await evaluate(`__t.ids('docs')`))
+await pickField('grp')
+await click(`__t.pane().querySelector('.filter-bar .filter-value')`); await type('A'); await key('Enter')
+check('filter grp = A, sorted: 11, 9, 7, 5, 3, 1', await waitFor(`JSON.stringify([...__t.grid('docs').querySelectorAll('tbody tr')].map((tr) => tr.children[__t.col('docs', '_id')]?.innerText)) === '["11","9","7","5","3","1"]'`), await idsShown())
+let bb = dumpOf('bulk')
+await click(numAt(1)); await p.clickWith(numAt(4), MOD)
+await rightClick(numAt(4))
+await click(menuItem('Delete 2 whole documents'))
+await confirmDelete()
+check('2 picked deleted', await waitFor(`__t.bar().includes('Deleted 2 documents from bulk')`), await evaluate(`__t.bar()`))
+onlyChanged('2 picked while sorted and filtered (9 and 3)', 'bulk', bb, ['{"_id":{"$numberInt":"9"}}', '{"_id":{"$numberInt":"3"}}'])
+const filterValue = `__t.pane().querySelector('.filter-bar .filter-value')`
+await evaluate(`(() => { const input = ${filterValue}; Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, 'B'); input.dispatchEvent(new Event('input', { bubbles: true })) })()`)
+await click(filterValue); await key('Enter')
+check('filter grp = B: the 6 even ones', await waitFor(`JSON.stringify([...__t.grid('docs').querySelectorAll('tbody tr')].map((tr) => tr.children[__t.col('docs', '_id')]?.innerText)) === '["12","10","8","6","4","2"]'`), await idsShown())
+await click(numAt(0)); await key('a', MOD)
+await rightClick(numAt(0))
+await click(menuItem('Delete 6 whole documents'))
+await waitFor(`document.querySelector('.delete-rows .save-query-input')`)
+await click(`document.querySelector('.delete-rows .save-query-input')`); await type('5')
+check('deleting all 6 asks for the number typed; a wrong one keeps Delete off', await waitFor(`document.querySelector('.delete-rows .btn-danger')?.disabled === true`), await evaluate(`document.querySelector('.delete-rows')?.innerText`))
+await key('Backspace'); await type('6')
+bb = dumpOf('bulk')
+await confirmDelete()
+check('select all inside the filter: 6 deleted', await waitFor(`__t.bar().includes('Deleted 6 documents from bulk')`), await evaluate(`__t.bar()`))
+onlyChanged('select all inside grp = B', 'bulk', bb, ['2', '4', '6', '8', '10', '12'].map((n) => `{"_id":{"$numberInt":"${n}"}}`))
+check('…the A ones outside the filter remain: 1, 5, 7, 11', JSON.stringify(Object.keys(dumpOf('bulk')).sort()) === JSON.stringify(['1', '5', '7', '11'].map((n) => `{"_id":{"$numberInt":"${n}"}}`).sort()), Object.keys(dumpOf('bulk')))
+
+// 19. Compare: the same collection (orders) on both sides. A side left stale by the other side's
+// save or delete has its own save and delete refused; orders stays as the other side left it.
+await click(`[...document.querySelectorAll('.tab')].find((t) => t.querySelector('.tab-title')?.innerText === 'orders')`)
+await rightClick(`document.querySelector('.tab.active')`)
+check('a collection tab’s menu offers Compare', await evaluate(`!!${menuItem('Compare')}`), await evaluate(`[...document.querySelectorAll('.row-menu button')].map((b) => b.innerText.trim())`))
+await click(menuItem('Compare'))
+const cmpSide = (s) => `document.querySelector('.tab-panel:not([hidden]) .compare-pane[data-side="${s}"]')`
+const cmpGrid = (s) => `${cmpSide(s)}?.querySelector('.rows-pane:not([hidden]) .grid-wrap')`
+const cmpCol = (s, name) => `[...${cmpGrid(s)}.querySelectorAll('thead th')].findIndex((th) => th.querySelector('.grid-col-name')?.innerText === '${name}')`
+const cmpRow = (s, id) => `[...(${cmpGrid(s)}?.querySelectorAll('tbody tr') ?? [])].find((tr) => tr.children[${cmpCol(s, '_id')}]?.innerText === '${id}')`
+const cmpCell = (s, id, name) => `${cmpRow(s, id)}?.children[${cmpCol(s, name)}]`
+const cmpError = (s) => evaluate(`${cmpSide(s)}?.querySelector('.rows-pane .changes-error')?.innerText ?? ''`)
+check('Compare opens “orders ⇄ orders”, both sides loaded', await waitFor(`document.querySelector('.tab.active .tab-title')?.innerText === 'orders ⇄ orders' && ${cmpGrid('left')}?.querySelectorAll('tbody tr').length > 0 && ${cmpGrid('right')}?.querySelectorAll('tbody tr').length > 0`),
+  await evaluate(`document.querySelector('.tab.active .tab-title')?.innerText`))
+check('…both sides start with the tab’s filter (status = SHIPPED)', await evaluate(`[${cmpSide('left')}, ${cmpSide('right')}].every((side) => side.querySelector('.grid-status')?.innerText.startsWith('1 filter'))`), null)
+check('…each side’s picker lists the collections', await evaluate(`${cmpSide('right')}.querySelector('.compare-head .field-picker-btn')?.dataset.value === 'orders'`), null)
+let ob = dumpOf('orders')
+await dblclick(cmpCell('left', '8', 'total')); await key('a', MOD); await type('808'); await key('Enter'); await key('s', MOD)
+check('the left saves order 8', await waitFor(`!document.querySelector('.tab.active .tab-dirty') && ${cmpCell('left', '8', 'total')}?.innerText === '808'`), await cmpError('left'))
+onlyChanged('the left side’s save', 'orders', ob, ['{"_id":{"$numberInt":"8"}}'])
+ob = dumpOf('orders')
+await dblclick(cmpCell('right', '8', 'total')); await key('a', MOD); await type('999'); await key('Enter'); await key('s', MOD)
+check('the right (stale) saving order 8’s total is refused', await waitFor(`(${cmpSide('right')}.querySelector('.rows-pane .changes-error')?.innerText ?? '').includes('total changed since you loaded it')`), await cmpError('right'))
+onlyChanged('the right side’s refused save', 'orders', ob, [])
+await click(`[...${cmpSide('right')}.querySelectorAll('.rows-pane .changes-bar .btn')].find((b) => b.innerText === 'Discard')`)
+await rightClick(`${cmpRow('left', '14')}.querySelector('td.grid-rownum')`)
+await click(menuItem('Delete whole document')); await confirmDelete()
+check('the left deletes order 14', await waitFor(`!${cmpRow('left', '14')}`), null)
+ob = dumpOf('orders')
+await rightClick(`${cmpRow('right', '14')}.querySelector('td.grid-rownum')`)
+await click(menuItem('Delete whole document')); await confirmDelete()
+check('the right’s delete of order 14 (gone) is refused', await waitFor(`(document.querySelector('.delete-rows')?.innerText ?? '').includes('isn’t there any more')`), await evaluate(`document.querySelector('.delete-rows')?.innerText`))
+await key('Escape'); await waitFor(`!document.querySelector('.delete-rows')`)
+await dblclick(cmpCell('right', '14', 'status')); await key('a', MOD); await type('BACK'); await key('Enter'); await key('s', MOD)
+check('…and its edit of order 14 too', await waitFor(`(${cmpSide('right')}.querySelector('.rows-pane .changes-error')?.innerText ?? '').includes('isn’t there any more')`), await cmpError('right'))
+onlyChanged('the right side’s refused delete and edit', 'orders', ob, [])
+await click(`[...${cmpSide('right')}.querySelectorAll('.rows-pane .changes-bar .btn')].find((b) => b.innerText === 'Discard')`)
+await shot(`${shots}/m5-compare.png`)
+
+// 20. The orders tab: Columns hides a field; a scroll to the end loads the next page.
+await click(`[...document.querySelectorAll('.tab')].find((t) => t.querySelector('.tab-title')?.innerText === 'orders')`)
+await evaluate(helpers)
+await click(`[...__t.pane().querySelectorAll('.filter-bar .btn')].find((b) => b.innerText === 'Clear')`)
+check('orders, its filter cleared: the first 50', await waitFor(`!__t.pane().querySelector('.grid-wrap.loading') && __t.rows('docs') === 50`), await evaluate(`__t.rows('docs')`))
+await click(`__t.pane().querySelector('.columns-btn')`)
+await evaluate(`[...__t.pane().querySelectorAll('.columns-item')].find((li) => li.querySelector('.columns-name')?.innerText === 'address').querySelector('input').click()`)
+await key('Escape')
+check('Columns: address hidden, the button says so', await waitFor(`__t.col('docs', 'address') < 0 && __t.pane().querySelector('.columns-btn')?.innerText.includes('Columns')`), await evaluate(`__t.pane().querySelector('.columns-btn')?.innerText`))
+await click(`__t.pane().querySelector('.columns-btn')`); await click(`[...__t.pane().querySelectorAll('.columns-menu .link-btn')].find((b) => b.innerText === 'Show all')`); await key('Escape')
+check('Show all: address back', await waitFor(`__t.col('docs', 'address') > 0`), null)
+const ordersLeft = Object.keys(snapshot('orders')).length
+await evaluate(`__t.grid('docs').scrollTop = __t.grid('docs').scrollHeight`)
+check(`scrolled to the end: the next page loads under the first (${ordersLeft} in all)`, await waitFor(`__t.rows('docs') === ${ordersLeft}`), await evaluate(`__t.rows('docs')`))
+check('…each document once', await evaluate(`new Set(__t.ids('docs')).size === __t.rows('docs')`), null)
+await click(`__t.grid('docs').querySelector('tbody td[data-cell]')`); await key('f', MOD); await type('VIA-OTHER-TAB')
+check('⌘F finds a value among the documents loaded: “1 of 1”', await waitFor(`__t.pane().querySelector('.grid-find-count')?.innerText === '1 of 1'`), await evaluate(`__t.pane().querySelector('.grid-find-count')?.innerText`))
+await key('Escape')
 
 check('no page errors', p.errors.length === 0, p.errors)
 }

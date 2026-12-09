@@ -1,9 +1,9 @@
-import { Service as Mongo } from '../../bindings/github.com/anujkaushik1/SpyDB/mongodb'
+import { Service as Mongo, type Target } from '../../bindings/github.com/anujkaushik1/SpyDB/mongodb'
 import type { GridColumn, GridStore } from '../DataGrid'
-import { applyDocsJson, columnHint, docsJson, documentDeletes, documentEdits, toDoc, type Doc, type NewField } from './docGrid'
+import { applyDocsJson, columnHint, docMeta, docsJson, documentDeletes, documentEdits, toDoc, type Doc, type NewField } from './docGrid'
 
 type Options = {
-  collection: string
+  target: Target // where the documents came from (FindDocuments / RunQuery): saves and deletes go there only
   docs: Doc[] // the grid's rows, in order
   columns: GridColumn[]
   onSaved: (docs: Doc[]) => void // saved documents as they are now: put them in their rows
@@ -12,23 +12,27 @@ type Options = {
 }
 
 // The grid's GridStore for a MongoDB collection: edits save with
-// mongodb.Service.SaveDocuments (by _id, each changed field checked first),
-// deletes with DeleteDocuments, and the JSON view is the documents' own.
-export function mongoStore({ collection, docs, columns, onSaved, onDeleted, onNewFields }: Options): GridStore {
+// mongodb.Service.SaveDocuments (by _id, each changed field checked to be
+// exactly as loaded first), deletes with DeleteDocuments (the whole
+// document checked), both to the target the documents came from; the JSON
+// view is the documents' own. rowMeta keeps each document's fingerprints
+// from the moment its first edit began, or the delete was asked.
+export function mongoStore({ target, docs, columns, onSaved, onDeleted, onNewFields }: Options): GridStore {
   // The type each column's new values get: its one type (an added field's chosen one).
   const hints = Object.fromEntries(columns.map((c) => [c.name, columnHint(c)]))
   return {
-    where: collection,
+    where: target.collection,
     noun: ['document', 'documents'],
     keyNames: ['_id'],
+    rowMeta: (row) => (docs[row] ? docMeta(docs[row]) : undefined),
     save: async (edits) => {
-      const saved = ((await Mongo.SaveDocuments(collection, documentEdits(edits, hints))) ?? []).map(toDoc)
+      const saved = ((await Mongo.SaveDocuments(target, documentEdits(edits, hints))) ?? []).map(toDoc)
       onSaved(saved)
       return saved.length
     },
     delete: async (rows) => {
       const deletes = documentDeletes(rows)
-      const n = await Mongo.DeleteDocuments(collection, deletes)
+      const n = await Mongo.DeleteDocuments(target, deletes)
       onDeleted(deletes.map((d) => d.id))
       return n
     },

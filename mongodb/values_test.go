@@ -217,4 +217,22 @@ func TestFilterDocument(t *testing.T) {
 	if _, err := filterDocument([]Filter{{Field: "total", Operator: "gt", Value: "lots", Type: "number"}}); err == nil || !strings.Contains(err.Error(), "isn’t a number") {
 		t.Errorf("text in a number filter: %v", err)
 	}
+	// in / not in: a list separated by commas, each value typed like the field.
+	got, err = filterDocument([]Filter{
+		{Field: "total", Operator: "in", Value: "100, 200,300", Type: "number"},
+		{Field: "city", Operator: "not_in", Value: `Pune, "Delhi, NCR"`},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want = `{"v":{"$and":[{"total":{"$in":[{"$numberLong":"100"},{"$numberLong":"200"},{"$numberLong":"300"}]}},{"city":{"$nin":["Pune","Delhi, NCR"]}}]}}`
+	if s := asJSON(t, got); s != want {
+		t.Errorf("in lists: got  %s\nwant %s", s, want)
+	}
+	if _, err := filterDocument([]Filter{{Field: "total", Operator: "in", Value: "1, lots", Type: "number"}}); err == nil {
+		t.Error("text in a number list should be refused")
+	}
+	if _, err := filterDocument([]Filter{{Field: "total", Operator: "in", Value: " , "}}); err == nil {
+		t.Error("an empty list should be refused")
+	}
 }

@@ -6,7 +6,7 @@ import DataGrid from '../DataGrid'
 import { PlayIcon, Spinner } from '../icons'
 import { shortcut } from '../platform'
 import SqlCodeEditor, { type SqlCodeEditorHandle } from '../SqlCodeEditor'
-import { docColumns, docKeys, docRows, toDoc, type Doc, type NewField } from './docGrid'
+import { docColumns, docKeys, docRows, toDoc, withoutRepeats, type Doc, type NewField } from './docGrid'
 import { mongoStore, replaceDocs } from './mongoStore'
 import { commandAt, commandToRun, suggestions } from './shellText'
 
@@ -26,6 +26,7 @@ export type QueryParts = { editor: ReactNode; notice: ReactNode; results: ReactN
 
 type Props = {
   tabId: string // keeps this tab's open result apart from other tabs' in Go
+  database: string // the tab's database: db in a command is it, whatever the sidebar shows by then
   initialText: string
   active: boolean // the editor is showing: focus it
   leading: ReactNode // the </> toggle, at the start of the bar
@@ -40,10 +41,11 @@ type Props = {
 
 // MongoDB's query editor: one shell-like command at a time
 // (db.orders.find({…}).sort({…}), aggregate, countDocuments, insertOne,
-// updateMany, deleteMany… see mongodb/shell.go), run by Go on the open
+// updateMany, deleteMany… see mongodb/shell.go), run by Go on the tab's
 // database. Results show in the grid 50 at a time; a find()'s documents can
-// be edited there, as a collection tab's can.
-export default function MongoQueryEditor({ tabId, initialText, active, leading, layout = 'bar', collections, fields = [], onRan, onDirtyChange, onTextChange, children }: Props) {
+// be edited there, as a collection tab's can (and deleted, when the find
+// has no projection: a delete checks the whole document).
+export default function MongoQueryEditor({ tabId, database, initialText, active, leading, layout = 'bar', collections, fields = [], onRan, onDirtyChange, onTextChange, children }: Props) {
   const [text, setText] = useState(initialText)
   const [hasSelection, setHasSelection] = useState(false)
   const [outcome, setOutcome] = useState<Outcome>({ kind: 'idle' })
@@ -69,7 +71,7 @@ export default function MongoQueryEditor({ tabId, initialText, active, leading, 
     const seq = ++runSeq.current
     onDirtyChange?.(false)
     setOutcome({ kind: 'running' })
-    const call = Mongo.RunQuery(tabId, command)
+    const call = Mongo.RunQuery(tabId, database, command)
     running.current = call
     try {
       const result = await call
@@ -213,19 +215,20 @@ function QueryResults({ tabId, result, onDirtyChange }: { tabId: string; result:
   const columns = useMemo(() => docColumns(docs, added, editable), [docs, added, editable])
   const rows = useMemo(() => docRows(columns, docs), [columns, docs])
   const keys = useMemo(() => docKeys(docs), [docs])
+  const deletable = editable && result.deletable
   const store = useMemo(() => editable ? mongoStore({
-    collection: result.collection, docs, columns,
+    target: result.target, docs, columns,
     onSaved: (saved) => setDocs((current) => replaceDocs(current, saved)),
     onDeleted: (ids) => setDocs((current) => current.filter((d) => !ids.includes(d.id))),
     onNewFields: (fields) => setAdded((current) => [...current, ...fields]),
-  }) : undefined, [editable, result.collection, docs, columns])
+  }) : undefined, [editable, result.target, docs, columns])
 
   const loadMore = async () => {
     setLoading(true)
     setError(null)
     try {
       const page = await Mongo.FetchMore(tabId, result.runId)
-      setDocs((current) => [...current, ...(page.documents ?? []).map(toDoc)])
+      setDocs((current) => withoutRepeats([...current, ...(page.documents ?? []).map(toDoc)]))
       setMore(page.more)
     } catch (err) {
       setError(errorMessage(err))
@@ -244,7 +247,7 @@ function QueryResults({ tabId, result, onDirtyChange }: { tabId: string; result:
         store={store}
         rowKeys={keys}
         readOnlyReason={editable ? undefined : result.method === 'find' || result.method === 'findOne' ? 'documents without an _id' : `${result.method} results aren’t the collection’s own documents`}
-        canDelete={editable}
+        canDelete={deletable}
         onDirtyChange={onDirtyChange}
         wrapClass="grid-wrap"
       >
@@ -253,7 +256,7 @@ function QueryResults({ tabId, result, onDirtyChange }: { tabId: string; result:
       <div className="grid-footer">
         <span className="grid-status">
           {docs.length.toLocaleString()} document{docs.length === 1 ? '' : 's'}{more ? ' so far' : ''}
-          {editable ? ` · editable (${result.collection})` : ' · read-only'}
+          {editable ? ` · editable (${result.collection})${deletable ? '' : ', not deletable: a projection shows part of each document'}` : ' · read-only'}
           {error && <span className="page-error"> · {error}</span>}
         </span>
         <div className="grid-pager">

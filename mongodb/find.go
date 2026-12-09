@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/anujkaushik1/SpyDB/inlist"
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
 )
@@ -22,6 +23,7 @@ type Filter struct {
 
 // DocumentQuery is one page of a collection, sorted and filtered.
 type DocumentQuery struct {
+	Database   string   `json:"database"` // the tab's database; "" is the open one
 	Collection string   `json:"collection"`
 	Filters    []Filter `json:"filters"` // combined with AND
 	SortBy     string   `json:"sortBy"`  // "" keeps the collection's own (natural) order
@@ -32,6 +34,7 @@ type DocumentQuery struct {
 
 // DocumentPage is one page of documents.
 type DocumentPage struct {
+	Target     Target     `json:"target"` // where they came from: their edits and deletes go back there
 	Documents  []Document `json:"documents"`
 	HasMore    bool       `json:"hasMore"` // there's a next page
 	DurationMs int64      `json:"durationMs"`
@@ -43,7 +46,9 @@ const maxPageSize = 500
 // FindDocuments reads one page of a collection's documents that match every
 // filter. It reads one more than a page to know whether there's another.
 func (s *Service) FindDocuments(ctx context.Context, q DocumentQuery) (DocumentPage, error) {
-	coll, _, err := s.collection(q.Collection)
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	coll, target, err := s.readTarget(ctx, q.Database, q.Collection)
 	if err != nil {
 		return DocumentPage{}, err
 	}
@@ -65,15 +70,13 @@ func (s *Service) FindDocuments(ctx context.Context, q DocumentQuery) (DocumentP
 		}
 		opts.SetSort(sort)
 	}
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-	defer cancel()
 	began := time.Now()
 	cursor, err := coll.Find(ctx, filter, opts)
 	if err != nil {
 		return DocumentPage{}, err
 	}
 	defer cursor.Close(ctx)
-	page := DocumentPage{Documents: []Document{}}
+	page := DocumentPage{Target: target, Documents: []Document{}}
 	for cursor.Next(ctx) {
 		if len(page.Documents) == size {
 			page.HasMore = true
@@ -129,6 +132,26 @@ func filterCondition(f Filter) (bson.D, error) {
 		return bson.D{{Key: "$regex", Value: regexp.QuoteMeta(f.Value)}, {Key: "$options", Value: "i"}}, nil
 	case "starts":
 		return bson.D{{Key: "$regex", Value: "^" + regexp.QuoteMeta(f.Value)}}, nil
+	case "in", "not_in":
+		// A list separated by commas (inlist.Split, as Postgres's and
+		// ClickHouse's filters), each value typed like the field.
+		values := inlist.Split(f.Value)
+		if len(values) == 0 {
+			return nil, fmt.Errorf("List the values for %s, separated by commas.", f.Field)
+		}
+		list := make(bson.A, 0, len(values))
+		for _, text := range values {
+			v, err := filterValue(Filter{Field: f.Field, Value: text, Type: f.Type})
+			if err != nil {
+				return nil, err
+			}
+			list = append(list, v)
+		}
+		op := "$in"
+		if f.Operator == "not_in" {
+			op = "$nin"
+		}
+		return bson.D{{Key: op, Value: list}}, nil
 	}
 	op, ok := comparisons[f.Operator]
 	if !ok {

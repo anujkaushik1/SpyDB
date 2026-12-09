@@ -1,15 +1,43 @@
 import { isLosslessNumber, parse, stringify } from 'lossless-json'
 import type { Document, DocumentDelete, DocumentEdit, FieldChange, Shown, Value } from '../../bindings/github.com/anujkaushik1/SpyDB/mongodb'
-import type { CellValue, GridColumn, GridEdit, GridValues } from '../DataGrid'
+import type { CellValue, GridColumn, GridDelete, GridEdit } from '../DataGrid'
 
 // Turns MongoDB documents (from mongodb.Service) into the shared DataGrid's
 // columns and rows, the grid's edits into what Go saves, and documents into
 // the JSON view and back. Kept free of React so tests can load it.
 
-// A document as the grid holds it: fields never null.
-export type Doc = { id: string; fields: Record<string, Value | undefined>; order: string[] }
+// A document as the grid holds it: fields never null. hash is Go's
+// fingerprint of the whole document as read (each field has its own too).
+export type Doc = { id: string; fields: Record<string, Value | undefined>; order: string[]; hash: string }
 
-export const toDoc = (d: Document): Doc => ({ id: d.id, fields: d.fields ?? {}, order: d.order ?? Object.keys(d.fields ?? {}) })
+export const toDoc = (d: Document): Doc => ({ id: d.id, fields: d.fields ?? {}, order: d.order ?? Object.keys(d.fields ?? {}), hash: d.hash ?? '' })
+
+// What the grid keeps with a document's edits and deletes (GridStore.rowMeta):
+// the exact fingerprints of the document and of each field as loaded. Go
+// changes nothing unless the document still has exactly these.
+export type DocMeta = { hash: string; fields: Record<string, string> }
+
+export const docMeta = (doc: Doc): DocMeta => ({
+  hash: doc.hash,
+  fields: Object.fromEntries(Object.entries(doc.fields).flatMap(([name, v]) => (v?.hash ? [[name, v.hash]] : []))),
+})
+
+const metaOf = (meta: unknown): DocMeta => {
+  const m = meta as Partial<DocMeta> | undefined
+  return { hash: m?.hash ?? '', fields: m?.fields ?? {} }
+}
+
+// Each document once: a page read after deletes or inserts can hold one
+// already loaded (pages are read by skip), so later copies are dropped.
+export function withoutRepeats(docs: Doc[]): Doc[] {
+  const seen = new Set<string>()
+  return docs.filter((d) => {
+    if (d.id === '') return true
+    if (seen.has(d.id)) return false
+    seen.add(d.id)
+    return true
+  })
+}
 
 // A field added with "Add field", before any document has it: its name and
 // the type its values get (string, int, double, bool, date, objectId, json).
@@ -250,19 +278,24 @@ function isObject(value: unknown): value is Record<string, unknown> {
 
 // --- What Go saves ---------------------------------------------------------
 
-// A grid value as loaded, as Go compares it with the document now.
-const shownOf = (value: CellValue): Shown =>
-  value === undefined ? { has: false, null: false, text: '' } : value === null ? { has: true, null: true, text: '' } : { has: true, null: false, text: value }
+// A grid value as loaded, as Go compares it with the document now, with
+// the field's exact fingerprint (hash) when the document had it.
+const shownOf = (value: CellValue, hash = ''): Shown =>
+  value === undefined ? { has: false, null: false, text: '', hash: '' }
+  : value === null ? { has: true, null: true, text: '', hash }
+  : { has: true, null: false, text: value, hash }
 
 // The grid's edits as Go's DocumentEdits: each changed field's value as
-// loaded (Go checks it's still that) and its new value, with the type a new
-// field's values get (hints: column → type).
+// loaded, with its hash from when the edit began (Go checks it's still
+// exactly that), and its new value, with the type a new field's values
+// get (hints: column → type).
 export function documentEdits(edits: GridEdit[], hints: Record<string, string>): DocumentEdit[] {
   return edits.map((e) => {
+    const meta = metaOf(e.meta)
     const old: Record<string, Shown> = {}
     const changes: Record<string, FieldChange> = {}
     for (const [field, value] of Object.entries(e.values)) {
-      old[field] = shownOf(e.old[field])
+      old[field] = shownOf(e.old[field], meta.fields[field])
       const typed = e.types?.[field]
       changes[field] = {
         remove: value === undefined,
@@ -276,10 +309,16 @@ export function documentEdits(edits: GridEdit[], hints: Record<string, string>):
   })
 }
 
-// Rows to delete as Go's DocumentDeletes: every field as loaded.
-export function documentDeletes(rows: { key: GridValues; old: GridValues }[]): DocumentDelete[] {
-  return rows.map((r) => ({
-    id: String(r.key._id ?? ''),
-    old: Object.fromEntries(Object.entries(r.old).map(([field, value]) => [field, shownOf(value)])),
-  }))
+// Rows to delete as Go's DocumentDeletes: the whole document's hash as
+// loaded (Go deletes it only while it is still exactly that), and every
+// field as shown, to say which one changed when one did.
+export function documentDeletes(rows: GridDelete[]): DocumentDelete[] {
+  return rows.map((r) => {
+    const meta = metaOf(r.meta)
+    return {
+      id: String(r.key._id ?? ''),
+      hash: meta.hash,
+      old: Object.fromEntries(Object.entries(r.old).map(([field, value]) => [field, shownOf(value, meta.fields[field])])),
+    }
+  })
 }
