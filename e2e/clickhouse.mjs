@@ -10,6 +10,7 @@
 import { CAPTURE_COPIES, check, MOD, SHIFT, sleep } from './cdp.mjs'
 import { ch, changedKeys, snapshot } from './clickhouse-local.mjs'
 import { clickhouseKept } from './kept.mjs'
+import { appToast, editorText, importSqlFile, moreMenu, noToast, pick, sqlFiles } from './files.mjs'
 
 export default async function clickhouse(p, { shots }) {
 const { evaluate, click, clickWith, dblclick, rightClick, key, type, waitFor, shot } = p
@@ -90,6 +91,27 @@ check('the sidebar’s strip says ClickHouse and its version; the title bar the 
 check('the CH rail button shows connected; no New table or Import buttons (Postgres’s)', await evaluate(`[...document.querySelectorAll('.rail-engine')].find((b) => b.innerText.trim() === 'CH').querySelector('.rail-engine-dot') && !document.querySelector('.sidebar-header [aria-label="New table"]') && !document.querySelector('.sidebar-import-btn')`), null)
 check('the connection’s database is listed first, system is not listed', await evaluate(`(() => { const names = [...document.querySelectorAll('.tree-schema, .schema-name, .tree-group-name')].map((e) => e.innerText.trim()); return document.querySelector('.tree').innerText.indexOf('spydb_ui') >= 0 && !document.querySelector('.tree').innerText.includes('system') })()`), await evaluate(`document.querySelector('.tree')?.innerText.slice(0, 200)`))
 check('the sidebar shows about how many rows each table has', await waitFor(`${treeItem('spydb_ui_big')}?.querySelector('.tree-rows')?.innerText === '~250'`), await evaluate(`${treeItem('spydb_ui_big')}?.querySelector('.tree-rows')?.innerText`))
+
+// ----- The File actions: Copy connection string (ClickHouse's HTTP URL) and Import SQL file… -----
+await evaluate(CAPTURE_COPIES)
+const files = sqlFiles({ 'answer.sql': 'SELECT 41 + 1 AS answer' })
+const more = await moreMenu(p)
+check('the More menu: Copy connection string on; no password, so no “with password” item', more.some((i) => i.label === 'Copy connection string' && !i.disabled) && !more.some((i) => i.label === 'Copy connection string with password'), more)
+await pick(p, 'Copy connection string')
+const chString = `${chUrl.protocol}//default@${chUrl.hostname}:${chUrl.port || '8123'}/?database=spydb_ui`
+check(`Copy connection string copies exactly ${chString}`, await waitFor(`window.__copied === ${JSON.stringify(chString)} && (${appToast}) === 'Copied the connection string.'`), [await evaluate(`window.__copied`), await evaluate(appToast)])
+await importSqlFile(p, files.paths['answer.sql'])
+check('Import SQL file…: a ClickHouse query tab named after the file, with its text', await waitFor(`document.querySelector('.tab.active .tab-title')?.innerText === 'answer.sql' && document.querySelector('.tab-panel-query:not([hidden]) .cm-editor')`) && (await evaluate(editorText)) === 'SELECT 41 + 1 AS answer',
+  [await evaluate(`document.querySelector('.tab.active .tab-title')?.innerText`), await evaluate(editorText)])
+await click(`__t.pane().querySelector('.cm-content')`); await key('Enter', MOD)
+check('…and its SQL runs on ClickHouse: answer 42', await waitFor(`__t.grid()?.querySelectorAll('tbody tr').length === 1 && __t.row('42')`), await evaluate(`__t.grid()?.innerText.slice(0, 80)`))
+await noToast(p); await importSqlFile(p, files.paths['latin1.sql'])
+check('a file not in UTF-8 is refused', await waitFor(`(${appToast}) === 'latin1.sql is not UTF-8 text: save it as UTF-8, then import it again.'`), await evaluate(appToast))
+await noToast(p); await importSqlFile(p, files.paths['huge.sql'])
+check('a file over 20 MB is refused', await waitFor(`(${appToast}) === 'huge.sql is larger than 20 MB: open it in an editor instead.'`), await evaluate(appToast))
+await click(`document.querySelector('.tab.active .tab-close')`)
+check('the imported tab closes: no tabs open', await waitFor(`document.querySelectorAll('.tabbar .tab').length === 0`), await evaluate(`document.querySelectorAll('.tabbar .tab').length`))
+files.remove()
 
 // ----- Table details: engine, keys, columns and the CREATE statement -----
 await rightClick(treeItem('spydb_ui_test'))

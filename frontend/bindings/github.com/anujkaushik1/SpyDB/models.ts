@@ -78,6 +78,14 @@ export interface HistoryQuery {
 }
 
 /**
+ * SQLFile is a SQL file that Import SQL File… read: its name and its text.
+ */
+export interface SQLFile {
+    "name": string;
+    "text": string;
+}
+
+/**
  * SessionState is one connection's tabs, in their order, and the index of
  * the active one (-1: none).
  */

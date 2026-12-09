@@ -4,6 +4,7 @@
 // database.
 import { CAPTURE_COPIES, check, MOD, SHIFT, sleep } from './cdp.mjs'
 import { postgresKept } from './kept.mjs'
+import { appToast, editorText, importSqlFile, moreMenu, noToast, pick, sqlFiles, withBOM } from './files.mjs'
 
 export default async function postgres(p, { shots, pg, sql }) {
 const { evaluate, click, clickWith, dblclick, rightClick, key, type, waitFor, shot } = p
@@ -1285,6 +1286,47 @@ check('Compare: Show only n on the left draws just n there; the right draws all 
 await click(`document.querySelector('.tab.active .tab-close')`)
 await shot(`${shots}/columns.png`)
 
+// ===== The File actions: the rail's More menu (New window, Import SQL file…, Copy connection string) =====
+await evaluate(CAPTURE_COPIES)
+const files = sqlFiles({ 'answer.sql': withBOM('-- héllo ✓\nSELECT 41 + 1 AS answer') })
+const labels = (items) => items.map((i) => i.label)
+let more = await moreMenu(p)
+await shot(`${shots}/file-more-menu.png`)
+check('the rail’s More menu: New window, Import SQL file…, Copy connection string',
+  ['New window', 'Import SQL file…', 'Copy connection string'].every((l) => labels(more).includes(l)) && !more.find((i) => i.label === 'Copy connection string').disabled, more)
+check(`…and Copy connection string with password only when the connection has one (${pg.password ? 'it has' : 'it has none'})`,
+  labels(more).includes('Copy connection string with password') === !!pg.password, labels(more))
+await pick(p, 'Copy connection string')
+const pgString = `postgresql://${encodeURIComponent(pg.user)}@localhost:5432/${encodeURIComponent(pg.db)}?sslmode=prefer`
+check(`Copy connection string copies exactly ${pgString}`, await waitFor(`window.__copied === ${JSON.stringify(pgString)} && (${appToast}) === 'Copied the connection string.'`),
+  [await evaluate(`window.__copied`), await evaluate(appToast)])
+if (pg.password) {
+  await noToast(p); await moreMenu(p); await pick(p, 'Copy connection string with password')
+  const withPw = `postgresql://${encodeURIComponent(pg.user)}:${encodeURIComponent(pg.password)}@localhost:5432/${encodeURIComponent(pg.db)}?sslmode=prefer`
+  check('…with password: the password is in it, and the message says so', await waitFor(`window.__copied === ${JSON.stringify(withPw)} && (${appToast}).includes('The password is in it')`), await evaluate(appToast))
+}
+await noToast(p); await moreMenu(p); await pick(p, 'New window')
+check('New window in the server build (no windows): told so', await waitFor(`(${appToast}) === 'New windows are for the desktop app.'`), await evaluate(appToast))
+await noToast(p); await key('n', MOD | SHIFT)
+check(`${MOD === 4 ? '⇧⌘N' : 'Ctrl+Shift+N'} asks for a new window too`, await waitFor(`(${appToast}) === 'New windows are for the desktop app.'`), await evaluate(appToast))
+const tabsBefore = await evaluate(`document.querySelectorAll('.tabbar .tab').length`)
+await importSqlFile(p, files.paths['answer.sql'])
+check('Import SQL file…: a query tab named after the file', await waitFor(`document.querySelector('.tab.active .tab-title')?.innerText === 'answer.sql' && document.querySelector('.tab-panel-query:not([hidden]) .cm-editor')`), await evaluate(`document.querySelector('.tab.active .tab-title')?.innerText`))
+check('…with the file’s text, its byte order mark removed', (await evaluate(editorText)) === '-- héllo ✓\nSELECT 41 + 1 AS answer', await evaluate(editorText))
+await evaluate(helpers)
+await click(`__t.pane().querySelector('.cm-content')`); await key('Enter', MOD)
+check('…and its SQL runs: answer 42', await waitFor(`__t.grid()?.querySelectorAll('tbody tr').length === 1 && __t.row('42')`), await evaluate(`__t.grid()?.innerText.slice(0, 80)`))
+await noToast(p); await key('o', MOD); await p.setFiles('.sql-file-input', [files.paths['latin1.sql']])
+check(`${MOD === 4 ? '⌘O' : 'Ctrl+O'} picks a file too; one not in UTF-8 is refused, no tab opened`, await waitFor(`(${appToast}) === 'latin1.sql is not UTF-8 text: save it as UTF-8, then import it again.'`) && (await evaluate(`document.querySelectorAll('.tabbar .tab').length`)) === tabsBefore + 1,
+  [await evaluate(appToast), await evaluate(`document.querySelectorAll('.tabbar .tab').length`)])
+await noToast(p); await importSqlFile(p, files.paths['huge.sql'])
+check('a file over 20 MB is refused, no tab opened', await waitFor(`(${appToast}) === 'huge.sql is larger than 20 MB: open it in an editor instead.'`) && (await evaluate(`document.querySelectorAll('.tabbar .tab').length`)) === tabsBefore + 1,
+  [await evaluate(appToast), await evaluate(`document.querySelectorAll('.tabbar .tab').length`)])
+await shot(`${shots}/file-import.png`)
+await click(`document.querySelector('.tab.active .tab-close')`)
+check('the imported tab closes; the tabs are as before', await waitFor(`document.querySelectorAll('.tabbar .tab').length === ${tabsBefore}`), await evaluate(`document.querySelectorAll('.tabbar .tab').length`))
+files.remove()
+
 // ===== Theme…: the rail's last button; ↑ ↓ show a theme at once, Esc goes back, Enter keeps it (remembered) =====
 const themeVar = (name) => evaluate(`getComputedStyle(document.documentElement).getPropertyValue('${name}').trim()`)
 const themeId = () => evaluate(`document.documentElement.dataset.themeId ?? null`)
@@ -1332,6 +1374,21 @@ check('disconnected: the connection made at the start was kept, named after its 
 await evaluate(`[...${pgGroup}.querySelectorAll('.conn-item')].find((e) => e.innerText.includes('${pg.db} @ localhost')).querySelector('.conn-delete').click()`)
 await click(`[...${pgGroup}.querySelectorAll('.link-btn')].find((b) => b.innerText === 'Delete')`)
 check('deleted: gone from the sidebar', await waitFor(`!${pgGroup}.innerText.includes('${pg.db} @ localhost')`), null)
+
+// With nothing connected on screen: no connection string to copy, no tab to import into.
+more = await moreMenu(p)
+check('on the connect screen, Copy connection string is off: “Connect to a database first.”', more.some((i) => i.label === 'Copy connection string' && i.disabled && i.note === 'Connect to a database first.') && !labels(more).includes('Copy connection string with password'), more)
+await pick(p, 'Import SQL file…')
+check('…and Import SQL file… says the same', await waitFor(`(${appToast}) === 'Connect to a database first.'`), await evaluate(appToast))
+// The string copied above, pasted into the connect form's Import from URL: the same host, port, user and database.
+await setField('Host', 'elsewhere'); await setField('Port', '1'); await setField('User', 'nobody'); await setField('Database', 'nothing')
+await click(`document.querySelector('.import-url-btn')`)
+await waitFor(`document.querySelector('.import-url-input')`)
+await evaluate(`(() => { const input = document.querySelector('.import-url-input'); input.focus(); const dt = new DataTransfer(); dt.setData('text/plain', window.__copied); input.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true })) })()`)
+const formNow = () => evaluate(`Object.fromEntries(['Host', 'Port', 'User', 'Database'].map((l) => [l, [...document.querySelectorAll('input')].find((i) => i.closest('label, .field')?.innerText.trim().startsWith(l))?.value]))`)
+check('the copied string pasted into Import from URL fills the same host, port, user and database, nothing skipped',
+  await waitFor(`document.querySelector('.banner')?.innerText.includes('Imported from URL') && !document.querySelector('.banner')?.innerText.includes('Skipped')`) && JSON.stringify(await formNow()) === JSON.stringify({ Host: 'localhost', Port: '5432', User: pg.user, Database: pg.db }),
+  [await formNow(), await evaluate(`document.querySelector('.banner')?.innerText`)])
 
 check('no page errors', p.errors.length === 0, p.errors)
 

@@ -1,4 +1,5 @@
 import type { DBConfig } from '../bindings/github.com/anujkaushik1/SpyDB/postgres'
+import { SPYDB_SSLMODE } from './connectionString'
 
 // Query parameters that set connection fields (libpq allows these in the URL).
 const FIELD_PARAMS: Record<string, keyof DBConfig> = {
@@ -9,7 +10,8 @@ const FIELD_PARAMS: Record<string, keyof DBConfig> = {
   dbname: 'database',
 }
 
-export type ParsedUrl = { config: DBConfig; ignored: string[] }
+// sslmode: the URL's sslmode, or '' with none.
+export type ParsedUrl = { config: DBConfig; ignored: string[]; sslmode: string }
 
 // Decodes %xx escapes; a stray % (an unescaped password) is kept as typed.
 function decode(part: string) {
@@ -24,7 +26,9 @@ function decode(part: string) {
 // fields. Parsed by hand rather than with new URL(), because pasted URLs often
 // carry unescaped passwords: the last "@" ends the login, so a password may
 // contain "@", ":" or "/". Unknown parameters (pool_size, TrustServerCertificate,
-// sslmode, …) are listed in `ignored`. Throws with a readable message.
+// …) are listed in `ignored`, and so is an sslmode other than "prefer", the one
+// SpyDB connects with (Copy connection string writes it). Throws with a
+// readable message.
 export function parseConnectionUrl(text: string): ParsedUrl {
   const trimmed = text.trim()
   const scheme = /^(postgres|postgresql):\/\//i.exec(trimmed)
@@ -62,12 +66,16 @@ export function parseConnectionUrl(text: string): ParsedUrl {
   if (match[2]) config.port = Number(match[2])
 
   const ignored: string[] = []
+  let sslmode = ''
   for (const pair of query.split('&').filter(Boolean)) {
     const eq = pair.indexOf('=')
     const key = decode(eq >= 0 ? pair.slice(0, eq) : pair)
     const value = decode(eq >= 0 ? pair.slice(eq + 1) : '')
     const field = FIELD_PARAMS[key.toLowerCase()]
-    if (!field) ignored.push(key)
+    if (key.toLowerCase() === 'sslmode') {
+      sslmode = value
+      if (value.toLowerCase() !== SPYDB_SSLMODE) ignored.push(key)
+    } else if (!field) ignored.push(key)
     else if (field === 'port') config.port = Number(value)
     else config[field] = value
   }
@@ -76,5 +84,5 @@ export function parseConnectionUrl(text: string): ParsedUrl {
   if (!Number.isInteger(config.port) || config.port < 1 || config.port > 65535) {
     throw new Error('The URL’s port must be a number from 1 to 65535.')
   }
-  return { config, ignored }
+  return { config, ignored, sslmode }
 }

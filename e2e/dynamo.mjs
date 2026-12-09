@@ -5,6 +5,7 @@
 import { CAPTURE_COPIES, check, MOD, SHIFT, sleep } from './cdp.mjs'
 import { changedKeys, ddb, getItem, scanItems, snapshot } from './dynamo-local.mjs'
 import { dynamoKept } from './kept.mjs'
+import { appToast, editorText, importSqlFile, moreMenu, noToast, sqlFiles } from './files.mjs'
 
 export default async function dynamo(p, { shots, pg }) {
 const { evaluate, click, clickWith, dblclick, rightClick, key, type, waitFor, shot } = p
@@ -357,6 +358,27 @@ check('3 tabs now', (await evaluate(`document.querySelectorAll('.tab').length`))
 await rightClick(`[...document.querySelectorAll('.tab')].find((t) => t.innerText.includes('orders'))`)
 await click(`[...document.querySelectorAll('.row-menu button')].find((b) => b.innerText.trim() === 'Close Others')`)
 check('Close Others leaves orders only', await waitFor(`document.querySelectorAll('.tab').length === 1`), await evaluate(`document.querySelectorAll('.tab').length`))
+
+// 11b. The File actions: no connection string (DynamoDB signs in with a profile or keys); a SQL file opens in a PartiQL tab.
+{
+  const files = sqlFiles({ 'events.sql': 'SELECT * FROM "events"' })
+  const more = await moreMenu(p)
+  await shot(`${shots}/d-file-more-menu.png`)
+  const copyItems = more.filter((i) => i.label.startsWith('Copy connection string'))
+  check('the More menu: both copy items off, with the reason', copyItems.length === 2 && copyItems.every((i) => i.disabled) && copyItems.some((i) => i.note.includes('DynamoDB signs in with an AWS profile or keys')), more)
+  await key('Escape')
+  await importSqlFile(p, files.paths['events.sql'])
+  check('Import SQL file…: a PartiQL tab named after the file, with its text', await waitFor(`document.querySelector('.tab.active .tab-title')?.innerText === 'events.sql' && document.querySelector('.tab-panel-dynamo-query:not([hidden]) .cm-editor')`) && (await evaluate(editorText)) === 'SELECT * FROM "events"',
+    [await evaluate(`document.querySelector('.tab.active .tab-title')?.innerText`), await evaluate(editorText)])
+  await evaluate(helpers)
+  await click(`__t.pane().querySelector('.sql-pane .cm-content')`); await key('Enter', MOD)
+  check('…and it runs: 3 events', await waitFor(`__t.pane().querySelectorAll('.playground-results .grid-wrap tbody tr').length === 3`), null)
+  await noToast(p); await importSqlFile(p, files.paths['latin1.sql'])
+  check('a file not in UTF-8 is refused', await waitFor(`(${appToast}) === 'latin1.sql is not UTF-8 text: save it as UTF-8, then import it again.'`), await evaluate(appToast))
+  await click(`document.querySelector('.tab.active .tab-close')`)
+  check('the imported tab closes: orders only again', await waitFor(`document.querySelectorAll('.tab').length === 1`), await evaluate(`document.querySelectorAll('.tab').length`))
+  files.remove()
+}
 
 // 12. Engine switching keeps each one connected.
 await click(`[...document.querySelectorAll('.rail-engine')].find((b) => b.innerText.startsWith('Pg'))`)
