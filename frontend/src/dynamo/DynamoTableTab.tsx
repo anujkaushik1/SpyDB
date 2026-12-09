@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { Service as Dynamo, type Filter, type FindPlan, type TableDetails } from '../../bindings/github.com/anujkaushik1/SpyDB/dynamo'
 import Banner, { errorMessage, isCancelled } from '../Banner'
 import ConfirmDialog from '../ConfirmDialog'
-import DataGrid, { type Sort } from '../DataGrid'
+import DataGrid, { type GridMarks, type GridView, type Sort } from '../DataGrid'
 import FieldPicker, { type FieldOption } from '../FieldPicker'
 import { CodeIcon, KeyIcon, PlusIcon, RefreshIcon, SearchIcon, Spinner, XIcon } from '../icons'
 import { shortcut } from '../platform'
@@ -45,9 +45,11 @@ type Props = {
   table: string
   refreshSignal?: number // ⌘R / Ctrl+R: a change reloads from the first page, as ↻ does
   onDirtyChange?: (dirty: boolean) => void // unsaved edits in this tab
+  onView?: (view: GridView) => void // Compare: the items loaded
+  marks?: GridMarks // Compare: the differences to draw
 }
 
-export default function DynamoTableTab({ table, refreshSignal, onDirtyChange }: Props) {
+export default function DynamoTableTab({ table, refreshSignal, onDirtyChange, onView, marks }: Props) {
   const [sqlMode, setSqlMode] = useState(false)
   const [itemsDirty, setItemsDirty] = useState(false)
   const [resultsDirty, setResultsDirty] = useState(false)
@@ -304,6 +306,8 @@ export default function DynamoTableTab({ table, refreshSignal, onDirtyChange }: 
         )}
 
         <DataGrid
+          onView={onView}
+          marks={marks}
           columns={columns}
           rows={rows}
           firstRowNumber={1}

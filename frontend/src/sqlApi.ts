@@ -19,7 +19,7 @@ export type TableQueryLike = { schema: string; table: string; page: number; page
 export type TableExportLike = { schema: string; table: string; sortBy: string; sortDesc: boolean; filters: TableFilterLike[] | null }
 // A table tab's column. `editable` is ClickHouse's: false for a key column
 // or one the engine computes (MATERIALIZED, ALIAS); Postgres has no such thing.
-export type TableColumnLike = { name: string; type: string; category: string; primaryKey: boolean; editable?: boolean }
+export type TableColumnLike = { name: string; type: string; category: string; primaryKey: boolean; editable?: boolean; generated?: boolean; hasDefault?: boolean }
 export type TablePageLike = { columns: TableColumnLike[] | null; rows: Rows; target: GridTarget | null; readOnly: string; keys: Rows; hasMore: boolean; durationMs: number }
 // A query result's column. Postgres only names the type (the category is
 // worked out here, tableMeta.ts); ClickHouse sends the category too.
@@ -65,6 +65,8 @@ const clickhouseWriter: GridWriter = {
   save: (target, edits) => ClickHouse.SaveRows(target as ClickHouseTarget, edits),
   delete: (target, rows) => ClickHouse.DeleteRows(target as ClickHouseTarget, rows),
   checksEffects: false, // no foreign keys or triggers to warn about
+  // New rows: checked first, then the edits, then one INSERT (ClickHouse has no transactions; SaveChanges says what was written if one fails).
+  apply: (target, edits, inserts) => ClickHouse.SaveChanges(target as ClickHouseTarget, edits, inserts),
   deleteNote: 'This can’t be undone. Each row is checked just before its own delete (ClickHouse has no transactions): if one fails, the rows before it stay deleted.',
 }
 

@@ -39,6 +39,8 @@ type ConnectionInfo struct {
 	User          string `json:"user"`     // as ClickHouse names it (currentUser())
 	Database      string `json:"database"` // the connection's database (currentDatabase())
 	ServerVersion string `json:"serverVersion"`
+	Secure        bool   `json:"secure"`      // HTTPS
+	HasPassword   bool   `json:"hasPassword"` // the connection was made with a password (Copy connection string with password)
 }
 
 // Service holds the open connection between Connect and Disconnect.
@@ -96,6 +98,7 @@ func hello(c *client, cfg Config) (ConnectionInfo, error) {
 	return ConnectionInfo{
 		Host: strings.TrimSpace(cfg.Host), Port: cfg.Port,
 		User: text(rows[0][1]), Database: text(rows[0][2]), ServerVersion: text(rows[0][0]),
+		Secure: cfg.Secure, HasPassword: cfg.Password != "",
 	}, nil
 }
 
@@ -196,6 +199,18 @@ func (s *Service) ActiveConnection() *ConnectionInfo {
 	}
 	info := *s.info
 	return &info
+}
+
+// ConnectionPassword is the password of the open connection ("" if it has
+// none), for Copy connection string with password. The frontend asks for it
+// only for that copy. Never log it.
+func (s *Service) ConnectionPassword() (string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.client == nil {
+		return "", errors.New("Not connected.")
+	}
+	return s.cfg.Password, nil
 }
 
 // ServiceShutdown is called by Wails when the app quits.

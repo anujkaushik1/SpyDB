@@ -3,6 +3,8 @@
 // the table spydb_ui_test, which run.mjs makes (and drops) in the test
 // database.
 import { CAPTURE_COPIES, check, MOD, SHIFT, sleep } from './cdp.mjs'
+import { postgresKept } from './kept.mjs'
+import { appToast, editorText, importSqlFile, moreMenu, noToast, pick, sqlFiles, withBOM } from './files.mjs'
 
 export default async function postgres(p, { shots, pg, sql }) {
 const { evaluate, click, clickWith, dblclick, rightClick, key, type, waitFor, shot } = p
@@ -1155,6 +1157,40 @@ if (await evaluate(`!!document.querySelector('.delete-rows')`)) { await key('Esc
 await click(`document.querySelector('.tab.active .tab-close')`)
 await waitFor(`![...document.querySelectorAll('.tabbar .tab-title')].some((t) => t.innerText.includes('⇄'))`)
 
+// ===== Compare, Show differences: among the rows loaded on both sides, rows with no match on the other side are marked,
+// and in matched rows (by key) the cells that differ. Checked against what Postgres holds. =====
+for (let i = 0; i < 8; i++) {
+  const open = `[...document.querySelectorAll('.tabbar .tab')].find((t) => t.querySelector('.tab-title')?.innerText === 'spydb_ui_test')`
+  if (!(await evaluate(`!!${open}`))) break
+  await click(`${open}.querySelector('.tab-close')`); await sleep(250)
+}
+await openTable('spydb_ui_test')
+await rightClick(`document.querySelector('.tab.active')`)
+await click(`[...document.querySelectorAll('.row-menu button')].find((b) => b.innerText.trim() === 'Compare')`)
+await waitFor(`document.querySelector('.tab.active .tab-title')?.innerText === 'spydb_ui_test ⇄ spydb_ui_test'`)
+await cmpLoaded('left'); await cmpLoaded('right')
+const diffBar = () => evaluate(`document.querySelector('.tab-panel:not([hidden]) .compare-diff-summary')?.innerText ?? ''`)
+const diffToggle = `document.querySelector('.tab-panel:not([hidden]) .compare-diff-toggle')`
+const marked = (s, cls) => evaluate(`[...${cmpGrid(s)}.querySelectorAll('tbody.grid-rows tr.${cls}')].map((tr) => tr.querySelector('td[data-col="0"]').innerText).sort((a, b) => a - b).join(',')`)
+const diffCells = (s) => evaluate(`[...${cmpGrid(s)}.querySelectorAll('td.cell-diff')].map((td) => td.closest('tr').querySelector('td[data-col="0"]').innerText + ':' + [...${cmpGrid(s)}.querySelectorAll('thead th')][[...td.parentElement.children].indexOf(td)].querySelector('.grid-col-name').innerText).sort().join(',')`)
+const nRows = Number(sql('select count(*) from spydb_ui_test'))
+await click(diffToggle)
+check('Show differences on the same table: nothing differs, every row the same', await waitFor(`/^0 differ · 0 only on the left · 0 only on the right · ${nRows} the same/.test(document.querySelector('.tab-panel:not([hidden]) .compare-diff-summary')?.innerText ?? '')`) && (await diffBar()).includes('matched by id'), await diffBar())
+check('…and no row or cell marked', (await marked('left', 'diff-changed')) === '' && (await marked('left', 'diff-only')) === '' && (await diffCells('left')) === '', null)
+const [d1, d2] = sql(`select string_agg(id::text, ',' order by id) from (select id from spydb_ui_test order by id limit 2) q`).split(',')
+sql(`update spydb_ui_test set name = 'changed behind' where id = ${d1}`)
+await click(`${cmpSide('right')}.querySelector('[aria-label="Reload rows"]')`); await cmpLoaded('right')
+check(`a name changed in Postgres, the right side read again: row ${d1} differs, in name only, marked on both sides`, await waitFor(`/^1 differs · 0 only on the left · 0 only on the right/.test(document.querySelector('.tab-panel:not([hidden]) .compare-diff-summary')?.innerText ?? '')`) && (await marked('left', 'diff-changed')) === d1 && (await marked('right', 'diff-changed')) === d1 && (await diffCells('left')) === `${d1}:name` && (await diffCells('right')) === `${d1}:name`, [await diffBar(), await diffCells('left'), await diffCells('right')])
+await cmpFilter('right', 0, 'id', 'eq', d2); await click(cmpButton('right', 'Apply')); await cmpLoaded('right')
+check(`the right filtered to id ${d2}: every other loaded left row is only on the left`, await waitFor(`/0 differ · ${nRows - 1} only on the left · 0 only on the right · 1 the same/.test(document.querySelector('.tab-panel:not([hidden]) .compare-diff-summary')?.innerText ?? '')`) && (await marked('left', 'diff-only')).split(',').length === nRows - 1 && !(await marked('left', 'diff-only')).split(',').includes(d2), await diffBar())
+await click(cmpButton('right', 'Clear')); await cmpLoaded('right')
+await cmpPick('right', 'spydb_ui_big')
+check('another table on the right (spydb_ui_big): matched by id, the columns both have compared', await waitFor(`/matched by id/.test(document.querySelector('.tab-panel:not([hidden]) .compare-diff-summary')?.innerText ?? '') && ${cmpGrid('right')}?.querySelectorAll('tbody.grid-rows tr').length === 100`), await diffBar())
+await click(diffToggle)
+check('Hide differences: no marks, no summary', await waitFor(`!document.querySelector('.tab-panel:not([hidden]) .compare-diff-summary') && !${cmpGrid('left')}.querySelector('tr.diff-only, tr.diff-changed, td.cell-diff')`), await diffBar())
+sql(`update spydb_ui_test set name = 'name ${d1}' where id = ${d1}`)
+await click(`document.querySelector('.tab.active .tab-close')`)
+
 // ===== Columns: draw only the columns picked (the Columns button, a header's right-click menu). The rows keep every value,
 // so saves and deletes still find their rows with the key hidden; find, copy and the arrows see only what is drawn. =====
 // A fresh tab: the old ones keep the filters and sorts of earlier checks.
@@ -1250,6 +1286,47 @@ check('Compare: Show only n on the left draws just n there; the right draws all 
 await click(`document.querySelector('.tab.active .tab-close')`)
 await shot(`${shots}/columns.png`)
 
+// ===== The File actions: the rail's More menu (New window, Import SQL file…, Copy connection string) =====
+await evaluate(CAPTURE_COPIES)
+const files = sqlFiles({ 'answer.sql': withBOM('-- héllo ✓\nSELECT 41 + 1 AS answer') })
+const labels = (items) => items.map((i) => i.label)
+let more = await moreMenu(p)
+await shot(`${shots}/file-more-menu.png`)
+check('the rail’s More menu: New window, Import SQL file…, Copy connection string',
+  ['New window', 'Import SQL file…', 'Copy connection string'].every((l) => labels(more).includes(l)) && !more.find((i) => i.label === 'Copy connection string').disabled, more)
+check(`…and Copy connection string with password only when the connection has one (${pg.password ? 'it has' : 'it has none'})`,
+  labels(more).includes('Copy connection string with password') === !!pg.password, labels(more))
+await pick(p, 'Copy connection string')
+const pgString = `postgresql://${encodeURIComponent(pg.user)}@localhost:5432/${encodeURIComponent(pg.db)}?sslmode=prefer`
+check(`Copy connection string copies exactly ${pgString}`, await waitFor(`window.__copied === ${JSON.stringify(pgString)} && (${appToast}) === 'Copied the connection string.'`),
+  [await evaluate(`window.__copied`), await evaluate(appToast)])
+if (pg.password) {
+  await noToast(p); await moreMenu(p); await pick(p, 'Copy connection string with password')
+  const withPw = `postgresql://${encodeURIComponent(pg.user)}:${encodeURIComponent(pg.password)}@localhost:5432/${encodeURIComponent(pg.db)}?sslmode=prefer`
+  check('…with password: the password is in it, and the message says so', await waitFor(`window.__copied === ${JSON.stringify(withPw)} && (${appToast}).includes('The password is in it')`), await evaluate(appToast))
+}
+await noToast(p); await moreMenu(p); await pick(p, 'New window')
+check('New window in the server build (no windows): told so', await waitFor(`(${appToast}) === 'New windows are for the desktop app.'`), await evaluate(appToast))
+await noToast(p); await key('n', MOD | SHIFT)
+check(`${MOD === 4 ? '⇧⌘N' : 'Ctrl+Shift+N'} asks for a new window too`, await waitFor(`(${appToast}) === 'New windows are for the desktop app.'`), await evaluate(appToast))
+const tabsBefore = await evaluate(`document.querySelectorAll('.tabbar .tab').length`)
+await importSqlFile(p, files.paths['answer.sql'])
+check('Import SQL file…: a query tab named after the file', await waitFor(`document.querySelector('.tab.active .tab-title')?.innerText === 'answer.sql' && document.querySelector('.tab-panel-query:not([hidden]) .cm-editor')`), await evaluate(`document.querySelector('.tab.active .tab-title')?.innerText`))
+check('…with the file’s text, its byte order mark removed', (await evaluate(editorText)) === '-- héllo ✓\nSELECT 41 + 1 AS answer', await evaluate(editorText))
+await evaluate(helpers)
+await click(`__t.pane().querySelector('.cm-content')`); await key('Enter', MOD)
+check('…and its SQL runs: answer 42', await waitFor(`__t.grid()?.querySelectorAll('tbody tr').length === 1 && __t.row('42')`), await evaluate(`__t.grid()?.innerText.slice(0, 80)`))
+await noToast(p); await key('o', MOD); await p.setFiles('.sql-file-input', [files.paths['latin1.sql']])
+check(`${MOD === 4 ? '⌘O' : 'Ctrl+O'} picks a file too; one not in UTF-8 is refused, no tab opened`, await waitFor(`(${appToast}) === 'latin1.sql is not UTF-8 text: save it as UTF-8, then import it again.'`) && (await evaluate(`document.querySelectorAll('.tabbar .tab').length`)) === tabsBefore + 1,
+  [await evaluate(appToast), await evaluate(`document.querySelectorAll('.tabbar .tab').length`)])
+await noToast(p); await importSqlFile(p, files.paths['huge.sql'])
+check('a file over 20 MB is refused, no tab opened', await waitFor(`(${appToast}) === 'huge.sql is larger than 20 MB: open it in an editor instead.'`) && (await evaluate(`document.querySelectorAll('.tabbar .tab').length`)) === tabsBefore + 1,
+  [await evaluate(appToast), await evaluate(`document.querySelectorAll('.tabbar .tab').length`)])
+await shot(`${shots}/file-import.png`)
+await click(`document.querySelector('.tab.active .tab-close')`)
+check('the imported tab closes; the tabs are as before', await waitFor(`document.querySelectorAll('.tabbar .tab').length === ${tabsBefore}`), await evaluate(`document.querySelectorAll('.tabbar .tab').length`))
+files.remove()
+
 // ===== Theme…: the rail's last button; ↑ ↓ show a theme at once, Esc goes back, Enter keeps it (remembered) =====
 const themeVar = (name) => evaluate(`getComputedStyle(document.documentElement).getPropertyValue('${name}').trim()`)
 const themeId = () => evaluate(`document.documentElement.dataset.themeId ?? null`)
@@ -1298,6 +1375,21 @@ await evaluate(`[...${pgGroup}.querySelectorAll('.conn-item')].find((e) => e.inn
 await click(`[...${pgGroup}.querySelectorAll('.link-btn')].find((b) => b.innerText === 'Delete')`)
 check('deleted: gone from the sidebar', await waitFor(`!${pgGroup}.innerText.includes('${pg.db} @ localhost')`), null)
 
+// With nothing connected on screen: no connection string to copy, no tab to import into.
+more = await moreMenu(p)
+check('on the connect screen, Copy connection string is off: “Connect to a database first.”', more.some((i) => i.label === 'Copy connection string' && i.disabled && i.note === 'Connect to a database first.') && !labels(more).includes('Copy connection string with password'), more)
+await pick(p, 'Import SQL file…')
+check('…and Import SQL file… says the same', await waitFor(`(${appToast}) === 'Connect to a database first.'`), await evaluate(appToast))
+// The string copied above, pasted into the connect form's Import from URL: the same host, port, user and database.
+await setField('Host', 'elsewhere'); await setField('Port', '1'); await setField('User', 'nobody'); await setField('Database', 'nothing')
+await click(`document.querySelector('.import-url-btn')`)
+await waitFor(`document.querySelector('.import-url-input')`)
+await evaluate(`(() => { const input = document.querySelector('.import-url-input'); input.focus(); const dt = new DataTransfer(); dt.setData('text/plain', window.__copied); input.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true })) })()`)
+const formNow = () => evaluate(`Object.fromEntries(['Host', 'Port', 'User', 'Database'].map((l) => [l, [...document.querySelectorAll('input')].find((i) => i.closest('label, .field')?.innerText.trim().startsWith(l))?.value]))`)
+check('the copied string pasted into Import from URL fills the same host, port, user and database, nothing skipped',
+  await waitFor(`document.querySelector('.banner')?.innerText.includes('Imported from URL') && !document.querySelector('.banner')?.innerText.includes('Skipped')`) && JSON.stringify(await formNow()) === JSON.stringify({ Host: 'localhost', Port: '5432', User: pg.user, Database: pg.db }),
+  [await formNow(), await evaluate(`document.querySelector('.banner')?.innerText`)])
+
 check('no page errors', p.errors.length === 0, p.errors)
 
 // The theme kept comes back at the next start from SpyDB's settings file, even with the web view's storage empty.
@@ -1309,4 +1401,7 @@ check('typing “nord”, Enter: Nord, the first match, not the row Dracula was 
 await sleep(500) // the file is written
 await evaluate(`localStorage.clear(); setTimeout(() => location.reload(), 50)`); await sleep(2500)
 check('after a reload with the web view’s storage cleared, the page starts with Nord: kept on disk', await waitFor(`document.documentElement.dataset.themeId === 'nord' && document.documentElement.dataset.theme === 'dark'`, 20000), await evaluate(`document.documentElement.dataset.themeId`))
+
+// The query history and the tabs kept for the next start (kept.mjs), on the page started again above.
+await postgresKept(p, { shots, pg, sql })
 }

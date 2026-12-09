@@ -3,7 +3,7 @@ import { Service as Mongo, type DocumentPage, type Filter, type Target } from '.
 import Banner, { errorMessage, isCancelled } from '../Banner'
 import ColumnsPicker from '../ColumnsPicker'
 import { cleanHidden, shownCount } from '../columnsView'
-import DataGrid, { type Sort } from '../DataGrid'
+import DataGrid, { type GridMarks, type GridView, type Sort } from '../DataGrid'
 import ExportMenu, { type ExportChoice } from '../ExportMenu'
 import FieldPicker from '../FieldPicker'
 import { LIST_OPERATORS, linesAsList } from '../filterList'
@@ -54,6 +54,8 @@ type Props = {
   onFiltersChange?: (filters: Filter[]) => void // the applied filters, for Duplicate and Compare
   onCollectionsChange: () => void // a command may have made or emptied collections: the sidebar reloads
   refreshSignal?: number // ⌘R / Ctrl+R: a change reloads the documents, as ↻ does
+  onView?: (view: GridView) => void // Compare: the documents loaded
+  marks?: GridMarks // Compare: the differences to draw
 }
 
 // One MongoDB collection: its documents a page at a time (FindDocuments),
@@ -62,7 +64,7 @@ type Props = {
 // edit them, saved by _id and checked against exactly what was loaded.
 // </> swaps the filter bar for the query editor; the documents stay below
 // until a command returns documents of its own.
-export default function MongoCollectionTab({ database, collection, tabId, conn, shown, collections, preset, onDirtyChange, onFiltersChange, onCollectionsChange, refreshSignal }: Props) {
+export default function MongoCollectionTab({ database, collection, tabId, conn, shown, collections, preset, onDirtyChange, onFiltersChange, onCollectionsChange, refreshSignal, onView, marks }: Props) {
   const [queryMode, setQueryMode] = useState(false)
   const [rowsDirty, setRowsDirty] = useState(false)
   const [resultsDirty, setResultsDirty] = useState(false)
@@ -112,6 +114,8 @@ export default function MongoCollectionTab({ database, collection, tabId, conn, 
           notice={queryMode ? parts.notice : null}
           results={parts.results}
           showResults={queryMode && parts.results !== null}
+          onView={onView}
+          marks={marks}
           onDirtyChange={setRowsDirty}
         />
       )}
@@ -134,9 +138,11 @@ type ViewProps = {
   results: ReactNode
   showResults: boolean // results take the documents' place (both stay mounted, so edits survive)
   onDirtyChange: (dirty: boolean) => void
+  onView?: (view: GridView) => void
+  marks?: GridMarks
 }
 
-function DocumentsView({ database, collection, conn, shown, preset, onFiltersChange, onFields, toggle, reloadSignal, top, notice, results, showResults, onDirtyChange }: ViewProps) {
+function DocumentsView({ database, collection, conn, shown, preset, onFiltersChange, onFields, toggle, reloadSignal, top, notice, results, showResults, onDirtyChange, onView, marks }: ViewProps) {
   const [page, setPage] = useState(0)
   const [sort, setSort] = useState<Sort>(null)
   const nextKey = useRef(1)
@@ -401,6 +407,8 @@ function DocumentsView({ database, collection, conn, shown, preset, onFiltersCha
         </div>
       )}
       <DataGrid
+        onView={onView}
+        marks={marks}
         columns={columns}
         rows={rows}
         firstRowNumber={first}

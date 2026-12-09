@@ -132,6 +132,11 @@ export function RunQuery(tab: string, database: string, text: string): $Cancella
 
 /**
  * SaveConnection adds c to Saved, or updates the saved connection with c.ID.
+ * The connect form calls it on every connect that works, as Postgres's and
+ * ClickHouse's do, so nothing has to be saved by hand: with no ID, a saved
+ * connection to the same servers, user and database is updated rather than
+ * doubled, keeping its name unless c brings one; with no name, a new one is
+ * named after its database and first host ("shop @ cluster0.ab12.mongodb.net").
  */
 export function SaveConnection(c: $models.SavedConnection): $CancellablePromise<$models.SavedConnection> {
     return $Call.ByID(1376559061, c);
@@ -139,7 +144,7 @@ export function SaveConnection(c: $models.SavedConnection): $CancellablePromise<
 
 /**
  * SaveDocuments saves edited fields of documents of the target collection:
- * each changed field gets its new value with $set (keeping its type, see
+ * each changed field gets its new value with $set (it keeps its type, see
  * newValue) or goes with $unset. Nothing else of a document is written.
  * 
  * A document is found by its _id and changed only while each changed

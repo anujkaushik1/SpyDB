@@ -1,9 +1,10 @@
-import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react'
+import { Fragment, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react'
 import { useDismiss } from './useDismiss'
 
-export type MenuItem = { label: string; onClick: () => void; disabled?: boolean } | 'separator'
+// shortcut: its keys, at the right ("⇧⌘N"). note: a short line under it (why it is off).
+export type MenuItem = { label: string; onClick: () => void; disabled?: boolean; shortcut?: string; note?: string } | 'separator'
 
-// A right-click menu (tabs, the sidebars' tables), kept on screen; ↑ / ↓ move, Enter picks, Esc closes.
+// A right-click menu (tabs, the sidebars' tables) or the rail's More menu, kept on screen; ↑ / ↓ move, Enter picks, Esc closes.
 export default function ContextMenu({ x, y, items, onClose }: { x: number; y: number; items: MenuItem[]; onClose: () => void }) {
   const root = useRef<HTMLDivElement>(null)
   const [position, setPosition] = useState({ left: x, top: y })
@@ -40,9 +41,13 @@ export default function ContextMenu({ x, y, items, onClose }: { x: number; y: nu
          onContextMenu={(e) => e.preventDefault()} onClick={(e) => e.stopPropagation()}>
       {shown.map((item, i) => item === 'separator'
         ? <div key={i} className="row-menu-sep" role="separator" />
-        : <button key={item.label} type="button" role="menuitem" className="row-menu-item" onClick={item.onClick} disabled={item.disabled}>
-            {item.label}
-          </button>)}
+        : <Fragment key={item.label}>
+            <button type="button" role="menuitem" className="row-menu-item" onClick={item.onClick} disabled={item.disabled} title={item.note}>
+              {item.label}
+              {item.shortcut && <kbd>{item.shortcut}</kbd>}
+            </button>
+            {item.note && <p className="row-menu-note">{item.note}</p>}
+          </Fragment>)}
     </div>
   )
 }

@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import type { AWSIdentity, Connection, TableSummary } from '../../bindings/github.com/anujkaushik1/SpyDB/dynamo'
 import { PowerIcon, RefreshIcon, SearchIcon, Spinner, TableIcon } from '../icons'
 import { isMac } from '../platform'
@@ -8,6 +8,7 @@ import ContextMenu from '../ContextMenu'
 import { copyText } from '../clipboard'
 
 type Props = {
+  content?: ReactNode // another view (History) in place of the tables list
   connection: Connection
   identity: AWSIdentity // who signed in, for the footer
   tables: TableSummary[] | null // null until the first load
@@ -40,7 +41,8 @@ export default function DynamoSidebar(props: Props) {
   const who = identity.arn.split('/').pop() || identity.arn
 
   return (
-    <aside className="sidebar dynamo-sidebar" aria-label="DynamoDB tables" style={{ flexBasis: width }}>
+    <aside className="sidebar dynamo-sidebar" aria-label={props.content ? 'History' : 'DynamoDB tables'} style={{ flexBasis: width }}>
+      {props.content ?? (<>
       <div className="sidebar-header">
         <span className="sidebar-title">
           Tables
@@ -100,6 +102,7 @@ export default function DynamoSidebar(props: Props) {
           </ul>
         )}
       </div>
+      </>)}
 
       <div className="sidebar-footer">
         <div className="sidebar-footer-info">

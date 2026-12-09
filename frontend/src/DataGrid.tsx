@@ -27,8 +27,18 @@ export type GridColumn = {
   category: string // number, bool, time, json, text or other (for colouring)
   primaryKey: boolean
   source: string // the table column an edit saves to; '' = read-only
-  generated?: boolean // Postgres alone sets it (GENERATED ALWAYS): a new row gives it no value
+  generated?: boolean // the database alone sets it (GENERATED ALWAYS, MATERIALIZED, ALIAS): a new row gives it no value
+  hasDefault?: boolean // the database fills it when a new row leaves it out (a DEFAULT, serial, identity)
+  insertSource?: string // the column a new row's value goes to, when not `source` (a ClickHouse key: no edits, but new rows need it)
 }
+
+// Compare's differences on this side (compare.ts diffSides): rows with no
+// match on the other side ('only') or with a cell that differs ('changed'),
+// and the cells that differ ("row-column").
+export type GridMarks = { rows: Map<number, 'only' | 'changed'>; cells: Set<string> }
+// What the grid has loaded, for Compare: its column names, the columns that
+// find a row, and the rows' values as loaded.
+export type GridView = { columns: string[]; keyNames: string[]; rows: CellValue[][] }
 
 export type Sort = { column: string; desc: boolean } | null
 
@@ -135,6 +145,8 @@ type Props = {
   // the rows, so a save or a delete checks the whole row as before.
   hiddenColumns?: string[]
   onHideColumns?: (hidden: string[]) => void // a header's right-click menu: Hide, Show only this, Show all
+  onView?: (view: GridView) => void // Compare: the rows loaded, each time they change
+  marks?: GridMarks // Compare: the differences to draw
 }
 
 // A foreign key (DBService.ForeignKeys), its column lists never null.
@@ -396,6 +408,9 @@ export default function DataGrid(props: Props) {
   }
 
   const keyNames = store?.keyNames ?? target?.key ?? []
+  // Compare: tell it the rows loaded, each time they change.
+  const viewKey = `${columns.map((c) => c.name).join('\u0000')}|${keyNames.join('\u0000')}`
+  useEffect(() => { props.onView?.({ columns: columns.map((c) => c.name), keyNames, rows }) }, [rows, viewKey])
   const canEdit = (target !== null || !!store) && keyNames.length > 0 && rowKeys.length === rows.length
   const isEditable = (col: number) => canEdit && columns[col]?.source !== ''
   const isJson = (col: number) => columns[col]?.category === 'json'
@@ -719,13 +734,15 @@ export default function DataGrid(props: Props) {
     setNewCell(made.length > 0 ? { id: made[0].id, col: order[0] } : null)
     requestAnimationFrame(() => { wrap.current?.scrollTo({ top: 0 }); wrap.current?.focus({ preventScroll: true }) })
   }
-  const newSettable = (col: number) => !!columns[col]?.source && !columns[col]?.generated
+  // The column a new row's cell writes to: its own insertSource, else the edit source.
+  const newField = (col: number) => columns[col]?.insertSource ?? columns[col]?.source ?? ''
+  const newSettable = (col: number) => !!newField(col) && !columns[col]?.generated
   const setNewValue = (id: number, col: number, value: CellValue) =>
-    setAddedRows(addedRef.current.map((r) => (r.id === id ? withNewValue(r, columns[col].source, value) : r)))
+    setAddedRows(addedRef.current.map((r) => (r.id === id ? withNewValue(r, newField(col), value) : r)))
   const startNewEdit = (row: NewRow, col: number) => {
     if (saving || !newSettable(col)) return
     setNewCell({ id: row.id, col })
-    setNewEditing({ id: row.id, col, initial: row.values[columns[col].source] ?? '' })
+    setNewEditing({ id: row.id, col, initial: row.values[newField(col)] ?? '' })
   }
   const finishNewEdit = (result: { value: CellValue } | null, move?: 'down' | 'right' | 'left', saveAfter?: boolean) => {
     if (!newEditing) return
@@ -1163,9 +1180,10 @@ export default function DataGrid(props: Props) {
                         onContextMenu={(e) => { e.preventDefault(); setNewMenu({ x: e.clientX, y: e.clientY, id: nr.id, col: null }) }}>+</td>
                     {order.map((j) => {
                       const c = columns[j]
-                      const isDefault = !c.source || !(c.source in nr.values) || nr.values[c.source] === undefined
-                      const text = c.source ? newCellText(nr, c.source) : ''
-                      const isNull = !isDefault && nr.values[c.source] === null
+                      const field = newField(j)
+                      const isDefault = !field || !(field in nr.values) || nr.values[field] === undefined
+                      const text = field ? newCellText(nr, field) : 'DEFAULT' // a column no new row writes: the database fills it
+                      const isNull = !isDefault && nr.values[field] === null
                       const picked = newCell?.id === nr.id && newCell.col === j
                       return (
                         <td key={j} data-new-cell={`${k}-${j}`}
@@ -1188,7 +1206,7 @@ export default function DataGrid(props: Props) {
             )}
             <tbody className="grid-rows">
               {rows.map((row, i) => (
-                <tr key={i} className={rowSelection.has(i) ? 'row-selected' : undefined}
+                <tr key={i} className={[rowSelection.has(i) && 'row-selected', props.marks?.rows.get(i) === 'only' && 'diff-only', props.marks?.rows.get(i) === 'changed' && 'diff-changed'].filter(Boolean).join(' ') || undefined}
                     onMouseDown={(e) => {
                       // No text selection on Shift-click, except inside the cell editor.
                       if (e.shiftKey && !(e.target as HTMLElement).closest('.cell-editor')) e.preventDefault()
@@ -1213,6 +1231,7 @@ export default function DataGrid(props: Props) {
                       isChanged(i, j) && 'cell-changed',
                       isSelected && 'cell-selected',
                       inRange(i, j) && !isSelected && 'cell-in-range',
+                      props.marks?.cells.has(`${i}-${j}`) && 'cell-diff',
                       isEditing && 'cell-editing',
                       columnKeys[j].length > 0 && 'cell-fk',
                       found.size > 0 && found.has(`${i}-${j}`) && 'cell-found',
@@ -1294,8 +1313,8 @@ export default function DataGrid(props: Props) {
         const col = newMenu.col
         const run = (action: () => void) => () => { setNewMenu(null); action() }
         const cellItems: MenuItem[] = col !== null && newSettable(col) ? [
-          { label: 'Set to DEFAULT', onClick: run(() => setNewValue(nr.id, col, undefined)), disabled: !(columns[col].source in nr.values) },
-          { label: 'Set to NULL', onClick: run(() => setNewValue(nr.id, col, null)), disabled: nr.values[columns[col].source] === null },
+          { label: 'Set to DEFAULT', onClick: run(() => setNewValue(nr.id, col, undefined)), disabled: !(newField(col) in nr.values) },
+          { label: 'Set to NULL', onClick: run(() => setNewValue(nr.id, col, null)), disabled: nr.values[newField(col)] === null },
           'separator',
         ] : []
         return (

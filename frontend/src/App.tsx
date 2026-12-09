@@ -1,7 +1,7 @@
 import { Events } from '@wailsio/runtime'
-import { ThemeService } from '../bindings/github.com/anujkaushik1/SpyDB'
-import { useCallback, useEffect, useRef, useState } from 'react'
-import { DBService, type ConnectionInfo, type ConnectionLists, type SavedConnection, type SavedQuery, type SchemaInfo, type TableFilter, type TableInfo } from '../bindings/github.com/anujkaushik1/SpyDB/postgres'
+import { FileService, ThemeService } from '../bindings/github.com/anujkaushik1/SpyDB'
+import { useCallback, useEffect, useRef, useState, type ChangeEvent } from 'react'
+import { DBService, type ConnectionInfo, type ConnectionLists, type SavedConnection, type SavedQuery, type SchemaInfo, type TableInfo } from '../bindings/github.com/anujkaushik1/SpyDB/postgres'
 import { Service as Dynamo, type AWSIdentity, type AWSProfile, type Connection as DynamoConnection, type SavedKeys, type TableSummary } from '../bindings/github.com/anujkaushik1/SpyDB/dynamo'
 import { Service as ClickHouse, type ConnectionInfo as ClickHouseConnection, type ConnectionLists as ClickHouseLists, type SavedConnection as ClickHouseSaved } from '../bindings/github.com/anujkaushik1/SpyDB/clickhouse'
 import { Service as Mongo, type CollectionInfo, type ConnectionInfo as MongoConnectionInfo, type ConnectionLists as MongoConnectionLists, type Filter as MongoFilter, type SavedConnection as MongoSavedConnection } from '../bindings/github.com/anujkaushik1/SpyDB/mongodb'
@@ -9,6 +9,10 @@ import { errorMessage } from './Banner'
 import ClickHouseConnectionForm, { type ClickHouseFormRequest } from './ClickHouseConnectionForm'
 import { DEFAULT_CONFIG as CLICKHOUSE_DEFAULTS } from './clickhouseForm'
 import ConfirmDialog from './ConfirmDialog'
+import ContextMenu, { type MenuItem } from './ContextMenu'
+import { copyText } from './clipboard'
+import { connectionString, copyState, NO_PASSWORD, NOT_CONNECTED, type CopyTarget } from './connectionString'
+import { fileShortcut, isRepeat, readSqlFile, shortcutLabel, sqlFileTab, type FileAction, type ShownEngine, type SqlFile } from './fileActions'
 import ConnectionForm, { type FormRequest } from './ConnectionForm'
 import ConnectionsSidebar, { ENGINES, type Engine } from './ConnectionsSidebar'
 import DynamoSidebar from './dynamo/DynamoSidebar'
@@ -37,13 +41,22 @@ import CompareTab from './CompareTab'
 import { compareTitle, withSide, type Side } from './compare'
 import TableDetails, { type DetailsTarget } from './TableDetails'
 import { targetKey } from './connectionSearch'
-import { CodeIcon, PaletteIcon, TableIcon } from './icons'
-import { isWindows } from './platform'
+import { CodeIcon, MoreIcon, PaletteIcon, TableIcon } from './icons'
+import { isMac, isWindows } from './platform'
 import { upsertQuery } from './savedQueries'
 import { activeAfterClose, tabsToClose, type CloseCommand } from './tabActions'
 import { apiFor, clickhouseApi, type SqlEngine } from './sqlApi'
 import { completionSchema, type CompletionSchema } from './sqlCompletion'
 import { SqlSchemaContext } from './sqlSchema'
+// The query history and the tabs kept for the next start.
+import { HistoryService, type HistoryEntry } from '../bindings/github.com/anujkaushik1/SpyDB'
+import HistoryPanel from './HistoryPanel'
+import { HistoryContext } from './historyContext'
+import { connectionKey, connectionLabel, dynamoTarget, type ConnectionTarget, type RunRecord } from './history'
+import type { StoredTable, TabState } from './session'
+import { postgresApi } from './sqlApi'
+import { useKeptTabs } from './useKeptTabs'
+import { ClockIcon, XIcon } from './icons'
 
 function App() {
   // The open connection, or null when disconnected.
@@ -141,8 +154,10 @@ function App() {
   const [dirtyTabs, setDirtyTabs] = useState<Set<string>>(new Set())
   // Numbers for query tabs: Query 1, Query 2, … (not reused after closing).
   const queryNumber = useRef(0)
-  // Each tab's latest filters (table tabs) or SQL (query tabs), for Duplicate.
-  const tabState = useRef<Record<string, { filters?: TableFilter[]; mongoFilters?: MongoFilter[]; sql?: string }>>({})
+  // Each tab's latest filters, sort and hidden columns (table tabs), its
+  // MongoDB filters (collection tabs) or SQL (query tabs), for Duplicate and
+  // the tabs kept for the next start.
+  const tabState = useRef<Record<string, TabState & { mongoFilters?: MongoFilter[] }>>({})
   // Tabs waiting to close until the user confirms losing their unsaved edits.
   const [closing, setClosing] = useState<{ ids: string[]; from?: string } | null>(null)
   const duplicateSeq = useRef(0)
@@ -157,10 +172,23 @@ function App() {
   const [formRequest, setFormRequest] = useState<FormRequest | null>(null)
   // The left rail picks the sidebar's view. Saved queries are shared by every
   // connection (queries.json, see queries.go).
-  const [sidebarView, setSidebarView] = useState<'tables' | 'queries'>('tables')
+  const [sidebarView, setSidebarView] = useState<'tables' | 'queries' | 'history'>('tables')
   const [savedQueries, setSavedQueries] = useState<SavedQuery[] | null>(null)
   const [queriesLoading, setQueriesLoading] = useState(false)
   const [queriesError, setQueriesError] = useState<string | null>(null)
+  // The File actions (see below): the rail's More menu, a short message after
+  // one, and the page's own file input for a SQL file where Go has no dialog.
+  const [moreMenu, setMoreMenu] = useState<{ x: number; y: number } | null>(null)
+  const [notice, setNotice] = useState<{ text: string; error: boolean } | null>(null)
+  const desktop = useRef<boolean | null>(null) // FileService.Desktop(): null until it answers
+  const sqlInput = useRef<HTMLInputElement>(null)
+  const openSqlFileRef = useRef<(file: SqlFile) => void>(() => {})
+  const fileActionRef = useRef<(action: FileAction) => void>(() => {})
+  const lastFileAction = useRef<{ action: FileAction; at: number } | null>(null)
+  const dialogOpen = useRef(false) // the Open dialog for a SQL file is on screen
+  useEffect(() => {
+    FileService.Desktop().then((yes) => { desktop.current = yes }, () => { desktop.current = false })
+  }, [])
 
   const loadSavedQueries = useCallback(async () => {
     setQueriesLoading(true)
@@ -778,6 +806,72 @@ function App() {
     : engine === 'mongo' ? (mongoCollections ?? []).filter((c) => c.kind !== 'view').map((c) => mongoTableInfo(mongo?.database ?? '', c.name, c.count))
     : ((engine === 'clickhouse' ? chSchemas : schemas) ?? []).flatMap((s) => s.tables ?? [])
 
+  // ===== Query history and the tabs kept for the next start (history.ts, session.ts, useKeptTabs.ts) =====
+  const kept = useKeptTabs({ tabs, setTabs, activeTabs, setActiveTabs, tabState, queryNumber, seq: duplicateSeq, presetSeq })
+  const [historyVersion, setHistoryVersion] = useState(0) // a run was kept: the History panel reads again
+  // The connections as the history and the kept tabs know them: no password.
+  const sqlTarget = (engine: SqlEngine, c: { host: string; port: number; user: string; database: string }): ConnectionTarget =>
+    ({ engine, host: c.host, port: c.port, user: c.user, database: c.database })
+  const dynamoOf = (d: { connection: DynamoConnection; identity: AWSIdentity }) => dynamoTarget(d.connection.profile, d.connection.region, d.identity.account)
+  const shownTarget = shownPostgres ? sqlTarget('postgres', shownPostgres) : shownClickHouse ? sqlTarget('clickhouse', shownClickHouse) : shownDynamo ? dynamoOf(shownDynamo) : null
+  // A connection made (any way: the form, a saved connection, a URL, a
+  // switch): its kept tabs come back when none of its tabs are open here.
+  useEffect(() => {
+    if (!connection) return
+    const target = sqlTarget('postgres', connection)
+    kept.connected({
+      workspace: targetKey(connection), key: connectionKey(target), label: connectionLabel(target), engine: 'postgres',
+      tables: async () => ((await DBService.ListTables()) ?? []).flatMap((s) => s.tables ?? []),
+      probe: postgresTableThere,
+      config: { host: connection.host, port: connection.port, user: connection.user, password: '', database: connection.database },
+    })
+  }, [connection])
+  useEffect(() => {
+    if (!clickhouse) return
+    const target = sqlTarget('clickhouse', clickhouse)
+    kept.connected({
+      workspace: `clickhouse|${targetKey(clickhouse)}`, key: connectionKey(target), label: connectionLabel(target), engine: 'clickhouse',
+      tables: async () => ((await clickhouseApi.ListTables()) ?? []).flatMap((s) => s.tables ?? []),
+    })
+  }, [clickhouse])
+  useEffect(() => {
+    if (!dynamo) return
+    const target = dynamoOf(dynamo)
+    kept.connected({
+      workspace: `dynamo|${dynamo.connection.profile}|${dynamo.connection.region}`, key: connectionKey(target), label: connectionLabel(target), engine: 'dynamo',
+      tables: async () => ((await Dynamo.ListTableSummaries()) ?? []).map((t) => dynamoTableInfo(t.name, t.itemCount)),
+    })
+  }, [dynamo])
+  // Each tab records its runs under its own connection, shown or not.
+  const recorders = useRef(new Map<string, (run: RunRecord) => void>())
+  const recorderFor = (ws: string) => {
+    let record = recorders.current.get(ws)
+    if (!record) {
+      record = (run) => {
+        const c = kept.connectionOf(ws)
+        if (!c) return
+        HistoryService.AddHistory({ id: '', key: c.key, label: c.label, engine: c.engine, at: 0, cut: false, ...run })
+          .then(() => setHistoryVersion((v) => v + 1), () => { /* not kept: the run itself is not changed */ })
+      }
+      recorders.current.set(ws, record)
+    }
+    return record
+  }
+  // An entry of the History panel: a new query tab with its SQL (a PartiQL tab in DynamoDB).
+  const openFromHistory = (entry: HistoryEntry) => {
+    if (!workspace || (!sqlEngine && !shownDynamo)) return
+    queryNumber.current += 1
+    const id = `query-${queryNumber.current}`
+    if (sqlEngine) openTab({ id, workspace, kind: 'query', engine: sqlEngine, title: `Query ${queryNumber.current}`, initialSql: entry.sql })
+    else openTab({ id, workspace, kind: 'dynamo-query', title: `PartiQL ${queryNumber.current}`, initialStatement: entry.sql })
+  }
+  const historyPanel = shownTarget && sidebarView === 'history' && (
+    <HistoryPanel connectionKey={connectionKey(shownTarget)} connectionLabel={connectionLabel(shownTarget)}
+                  version={historyVersion} onOpen={openFromHistory} />
+  )
+  const leftOut = (workspace && kept.leftOut[workspace]) || []
+  // ===== end of the query history and kept tabs =====
+
   const active = workspaceTabs.find((t) => t.id === activeTab)
   // For ⌘T, whose key handler outlives this render: which collection a new MongoDB query starts on.
   queryCollection.current = active?.kind === 'mongo-collection' ? active.collection : mongoCollections?.[0]?.name ?? 'collection'
@@ -795,6 +889,111 @@ function App() {
     setRefreshes((current) => ({ ...current, [active.id]: (current[active.id] ?? 0) + 1 }))
   }
   useEffect(() => Events.On('spydb:refresh-tab', () => refreshActive.current()), [])
+
+  // ----- The File actions: the rail's More menu, the macOS File menu
+  // (fileActionEvent in Go) and ⌘⇧N / ⌘O (Ctrl+Shift+N / Ctrl+O). Each one
+  // works on the database on screen (fileActions.ts, connectionString.ts).
+  const shownEngine: ShownEngine = shownPostgres ? 'postgres' : shownClickHouse ? 'clickhouse' : shownDynamo ? 'dynamo' : null
+  const copyTarget: CopyTarget = shownPostgres ? { engine: 'postgres', info: shownPostgres }
+    : shownClickHouse ? { engine: 'clickhouse', info: shownClickHouse }
+    : shownDynamo ? { engine: 'dynamo' } : null
+  const say = (text: string, error = false) => setNotice({ text, error })
+  // A SQL file picked: a new query tab (PartiQL in DynamoDB) named after it, with its text.
+  const openSqlFile = (file: SqlFile) => {
+    queryNumber.current += 1
+    const tab = sqlFileTab(shownEngine, workspace, `query-${queryNumber.current}`, file)
+    if ('error' in tab) say(tab.error, true)
+    else openTab(tab)
+  }
+  openSqlFileRef.current = openSqlFile
+  const importSqlFile = async () => {
+    if (!shownEngine || !workspace) return say(NOT_CONNECTED, true)
+    // The server build has no native dialog: the page's own file input picks the file (onSqlFilePicked).
+    if (desktop.current === false) return sqlInput.current?.click()
+    if (dialogOpen.current) return // a second ⌘O while the dialog is open
+    dialogOpen.current = true
+    try {
+      const file = await FileService.OpenSQLFile()
+      if (file) openSqlFileRef.current(file) // the screen as it is after the dialog
+    } catch (err) {
+      say(errorMessage(err), true)
+    } finally {
+      dialogOpen.current = false
+      // The macOS menu's copy of the same ⌘O can come when the dialog closes: it is not a new press.
+      lastFileAction.current = { action: 'import-sql', at: Date.now() }
+    }
+  }
+  const onSqlFilePicked = async (e: ChangeEvent<HTMLInputElement>) => {
+    const input = e.currentTarget
+    const picked = input.files?.[0]
+    input.value = '' // so that the same file picked again is a new pick
+    if (!picked) return
+    try {
+      openSqlFileRef.current(await readSqlFile(picked))
+    } catch (err) {
+      say(errorMessage(err), true)
+    }
+  }
+  const copyConnection = async (withPassword: boolean) => {
+    const state = copyState(copyTarget)
+    if (state.off || !copyTarget || copyTarget.engine === 'dynamo') return say(state.off ?? NOT_CONNECTED, true)
+    if (withPassword && !state.password) return say(NO_PASSWORD, true)
+    try {
+      // The password is not in the page's state: Go gives it for this copy only.
+      const password = !withPassword ? '' : copyTarget.engine === 'postgres' ? await DBService.ConnectionPassword() : await ClickHouse.ConnectionPassword()
+      await copyText(connectionString(copyTarget, password))
+      say(withPassword ? 'Copied the connection string. The password is in it.' : 'Copied the connection string.')
+    } catch (err) {
+      say(`Couldn’t copy: ${errorMessage(err)}`, true)
+    }
+  }
+  const newWindow = async () => {
+    try {
+      await FileService.NewWindow()
+      say('Opening a new window…')
+    } catch (err) {
+      say(errorMessage(err), true)
+    }
+  }
+  fileActionRef.current = (action: FileAction) => {
+    const now = Date.now()
+    if (isRepeat(lastFileAction.current, action, now)) return // the key and the macOS menu, for one press
+    lastFileAction.current = { action, at: now }
+    setMoreMenu(null)
+    if (action === 'new-window') newWindow()
+    else if (action === 'import-sql') importSqlFile()
+    else if (action === 'copy-connection') copyConnection(false)
+    else if (action === 'copy-connection-password') copyConnection(true)
+  }
+  useEffect(() => Events.On('spydb:file-action', (ev) => {
+    if (typeof ev.data === 'string' && FILE_ACTIONS.includes(ev.data as FileAction)) fileActionRef.current(ev.data as FileAction)
+  }), [])
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const action = fileShortcut(e)
+      if (!action || e.defaultPrevented) return // an editor used the key itself (Ctrl+O in CodeMirror on macOS)
+      e.preventDefault()
+      fileActionRef.current(action)
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [])
+  useEffect(() => {
+    if (!notice) return
+    const timer = setTimeout(() => setNotice(null), 3000)
+    return () => clearTimeout(timer)
+  }, [notice])
+  const copy = copyState(copyTarget)
+  // DynamoDB shows both copy items off; a connection without a password, only the first.
+  const showPasswordItem = copy.password || copyTarget?.engine === 'dynamo'
+  const moreItems: MenuItem[] = [
+    { label: 'New window', shortcut: shortcutLabel('N', true, isMac), onClick: () => fileActionRef.current('new-window') },
+    { label: 'Import SQL file…', shortcut: shortcutLabel('O', false, isMac), onClick: () => fileActionRef.current('import-sql') },
+    'separator',
+    { label: 'Copy connection string', onClick: () => fileActionRef.current('copy-connection'), disabled: !!copy.off, note: showPasswordItem ? undefined : copy.off ?? undefined },
+    ...(showPasswordItem ? [{ label: 'Copy connection string with password', onClick: () => fileActionRef.current('copy-connection-password'), disabled: !!copy.off, note: copy.off ?? undefined }] : []),
+  ]
+
   const activeTable = active?.kind === 'table' ? active.table.qualifiedName : null
   const activeDynamoTable = active?.kind === 'dynamo-table' ? active.table : null
   const activeCollection = active?.kind === 'mongo-collection' ? active.collection : null
@@ -842,19 +1041,30 @@ function App() {
                 {connectedTo[id] && <span className="rail-engine-dot" aria-label="connected" />}
               </button>
             ))}
-            {sqlEngine && <span className="rail-sep" aria-hidden="true" />}
-            {sqlEngine && (
+            {(sqlEngine || shownDynamo) && <span className="rail-sep" aria-hidden="true" />}
+            {(sqlEngine || shownDynamo) && (
               <>
-                <button type="button" className={sidebarView === 'tables' ? 'rail-btn active' : 'rail-btn'}
-                        onClick={() => setSidebarView('tables')} aria-pressed={sidebarView === 'tables'} title="Tables & views">
+                <button type="button" className={sidebarView === 'tables' || (shownDynamo && sidebarView === 'queries') ? 'rail-btn active' : 'rail-btn'}
+                        onClick={() => setSidebarView('tables')} aria-pressed={sidebarView === 'tables'} title={shownDynamo ? 'Tables' : 'Tables & views'}>
                   <TableIcon />
                 </button>
-                <button type="button" className={sidebarView === 'queries' ? 'rail-btn active' : 'rail-btn'}
-                        onClick={() => setSidebarView('queries')} aria-pressed={sidebarView === 'queries'} title="Saved queries">
-                  <CodeIcon />
+                {sqlEngine && (
+                  <button type="button" className={sidebarView === 'queries' ? 'rail-btn active' : 'rail-btn'}
+                          onClick={() => setSidebarView('queries')} aria-pressed={sidebarView === 'queries'} title="Saved queries">
+                    <CodeIcon />
+                  </button>
+                )}
+                <button type="button" className={sidebarView === 'history' ? 'rail-btn rail-history active' : 'rail-btn rail-history'}
+                        onClick={() => setSidebarView('history')} aria-pressed={sidebarView === 'history'} aria-label="History" title="History: the queries you ran">
+                  <ClockIcon />
                 </button>
               </>
             )}
+            <button type="button" className="rail-btn rail-more" aria-label="More" aria-haspopup="menu" aria-expanded={!!moreMenu}
+                    title="More: new window, import a SQL file, copy the connection string"
+                    onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); setMoreMenu({ x: r.right + 6, y: r.bottom }) }}>
+              <MoreIcon />
+            </button>
             <button type="button" className="rail-btn rail-theme" onClick={() => setThemePickerOpen(true)}
                     aria-label="Theme" title={`Theme: ${themeById(theme).name}`}>
               <PaletteIcon />
@@ -892,7 +1102,8 @@ function App() {
                 onRename={renameSavedQuery}
                 onDelete={deleteSavedQuery}
               />
-            ) : undefined}
+            ) : historyPanel || undefined}
+            contentLabel={sidebarView === 'history' ? 'History' : undefined}
             databasePicker={<DatabasePicker connection={shownPostgres} lists={DBService} onSwitchDatabase={switchDatabase} onSwitchConnection={switchConnection} />}
             schemas={schemas}
             loading={schemasLoading}
@@ -923,7 +1134,8 @@ function App() {
                 onRename={renameSavedQuery}
                 onDelete={deleteSavedQuery}
               />
-            ) : undefined}
+            ) : historyPanel || undefined}
+            contentLabel={sidebarView === 'history' ? 'History' : undefined}
             databasePicker={<DatabasePicker connection={shownClickHouse} lists={ClickHouse} onSwitchDatabase={switchChDatabase} onSwitchConnection={switchChConnection} />}
             schemas={chSchemas}
             loading={chSchemasLoading}
@@ -948,7 +1160,7 @@ function App() {
                         onDisconnect={disconnectMongo} disconnecting={disconnecting} />
         )}
         {shownDynamo && (
-          <DynamoSidebar connection={shownDynamo.connection} identity={shownDynamo.identity}
+          <DynamoSidebar content={historyPanel || undefined} connection={shownDynamo.connection} identity={shownDynamo.identity}
                          tables={dynamoTables} loading={dynamoTablesLoading} error={dynamoTablesError}
                          onRefresh={loadDynamoTables} onOpenPalette={() => setPaletteOpen(true)}
                          activeTable={activeDynamoTable} onOpenTable={openDynamoTable} onTableDetails={(table) => setDetails({ engine: 'dynamo', table })}
@@ -986,6 +1198,14 @@ function App() {
               <DynamoSignIn onConnect={(connection, identity) => { setDynamo({ connection, identity }); setDynamoPick(null) }} pick={dynamoPick}
                             onProfiles={(list, error) => { setDynamoProfiles(list); setDynamoProfilesError(error) }}
                             onSavedKeys={setDynamoKeys} onProfileChange={setDynamoProfile} />
+            </div>
+          )}
+          {workspace && leftOut.length > 0 && (
+            <div className="session-note" role="status">
+              <span>
+                SpyDB left out the {leftOut.length === 1 ? 'tab of 1 table that no longer exists' : `tabs of ${leftOut.length} tables that no longer exist`}: {leftOut.join(', ')}
+              </span>
+              <button type="button" className="sidebar-icon-btn" aria-label="Dismiss" title="Dismiss" onClick={() => kept.dismissLeftOut(workspace)}><XIcon /></button>
             </div>
           )}
           {shownDynamo && workspaceTabs.length === 0 && (
@@ -1037,7 +1257,8 @@ function App() {
                 {tab.kind === 'table' && (
                   <TableTab api={apiFor(tab.engine)} table={tab.table} tabId={tab.id} preset={tab.preset} onSchemaChange={onSchemaChange}
                             onDirtyChange={(dirty) => setTabDirty(tab.id, dirty)} onFollow={followKey}
-                            onFiltersChange={(filters) => { tabState.current[tab.id] = { ...tabState.current[tab.id], filters } }}
+                            onFiltersChange={(filters) => { tabState.current[tab.id] = { ...tabState.current[tab.id], filters }; kept.schedule() }}
+                            onViewChange={(view) => { tabState.current[tab.id] = { ...tabState.current[tab.id], ...view }; kept.schedule() }}
                             refreshSignal={refreshes[tab.id]} />
                 )}
                 {tab.kind === 'query' && (
@@ -1045,7 +1266,7 @@ function App() {
                             database={(ch ? clickhouse?.database : connection?.database) ?? ''} active={shown} onSchemaChange={onSchemaChange}
                             onDirtyChange={(dirty) => setTabDirty(tab.id, dirty)}
                             onSaveQuery={(sql, name) => saveQueryFromTab(tab.id, sql, name)}
-                            onSqlChange={(sql) => { tabState.current[tab.id] = { ...tabState.current[tab.id], sql } }} />
+                            onSqlChange={(sql) => { tabState.current[tab.id] = { ...tabState.current[tab.id], sql }; kept.schedule() }} />
                 )}
                 {tab.kind === 'connections' && (
                   <ServerConnectionsPanel config={tab.config} temporary={false} />
@@ -1075,11 +1296,12 @@ function App() {
                 {tab.kind === 'dynamo-query' && (
                   <DynamoQueryTab initialStatement={tab.initialStatement ?? ''} active={shown}
                                   onDirtyChange={(dirty) => setTabDirty(tab.id, dirty)}
-                                  onStatementChange={(sql) => { tabState.current[tab.id] = { ...tabState.current[tab.id], sql } }} />
+                                  onStatementChange={(sql) => { tabState.current[tab.id] = { ...tabState.current[tab.id], sql }; kept.schedule() }} />
                 )}
               </div>
             )
-            return ch ? <SqlSchemaContext.Provider key={tab.id} value={chCompletion}>{panel}</SqlSchemaContext.Provider> : panel
+            const recorded = <HistoryContext.Provider key={tab.id} value={recorderFor(tab.workspace)}>{panel}</HistoryContext.Provider>
+            return ch ? <SqlSchemaContext.Provider key={tab.id} value={chCompletion}>{recorded}</SqlSchemaContext.Provider> : recorded
           })}
         </main>
         </SqlSchemaContext.Provider>
@@ -1130,6 +1352,10 @@ function App() {
         />
       )}
       {details && <TableDetails target={details} onClose={() => setDetails(null)} />}
+      {moreMenu && <ContextMenu x={moreMenu.x} y={moreMenu.y} items={moreItems} onClose={() => setMoreMenu(null)} />}
+      <input ref={sqlInput} type="file" accept=".sql,.txt,text/plain" className="sql-file-input" hidden
+             aria-label="SQL file to import" onChange={onSqlFilePicked} />
+      {notice && <div className={notice.error ? 'copy-toast app-toast error' : 'copy-toast app-toast'} role="status">{notice.text}</div>}
       {themePickerOpen && (
         <ThemePicker currentId={theme} onPreview={applyTheme}
                      onPick={(t) => { keepTheme(t.id); setThemePickerOpen(false) }}
@@ -1177,7 +1403,18 @@ const mongoTableInfo = (database: string, name: string, count?: number | null): 
 const dynamoTableInfo = (name: string, items?: number | null): TableInfo =>
   ({ schema: '', name, kind: 'table', qualifiedName: name, estimatedRows: items ?? null } as TableInfo)
 
+// A Postgres table that the sidebar's list doesn't have (a partition, opened
+// from a foreign key): it is there if a page of one row reads.
+const postgresTableThere = (t: StoredTable): Promise<TableInfo | null> => {
+  const quote = (name: string) => (/^[a-z_][a-z0-9_]*$/.test(name) ? name : `"${name.replace(/"/g, '""')}"`)
+  return postgresApi.TableData({ schema: t.schema, table: t.name, page: 0, pageSize: 1, sortBy: '', sortDesc: false, filters: [] })
+    .then(() => ({ schema: t.schema, name: t.name, kind: 'table', qualifiedName: `${quote(t.schema)}.${quote(t.name)}`, estimatedRows: null } as TableInfo), () => null)
+}
+
 const THEME_KEY = 'spydb-theme'
+
+// The actions that the macOS File menu sends (fileActionEvent in Go).
+const FILE_ACTIONS: FileAction[] = ['new-window', 'import-sql', 'copy-connection', 'copy-connection-password']
 
 // The remembered theme's id, else SpyDB Dark (older copies kept "dark" or "light", which are ids still).
 function readTheme(): string {

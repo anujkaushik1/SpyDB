@@ -94,3 +94,56 @@ test('unsaved edits on either side make the tab unsaved', () => {
   assert.equal(anyDirty({ left: false, right: true }), true)
   assert.equal(anyDirty({ left: true, right: true }), true)
 })
+
+import { diffSides, differencesText, matchColumns, type SideView } from '../src/compare'
+
+const side = (columns: string[], keyNames: string[], rows: (string | null)[][]): SideView => ({ columns, keyNames, rows })
+
+test('differences: rows matched by key; changed cells marked on both sides; rows only on one side', () => {
+  const left = side(['id', 'name', 'n'], ['id'], [['1', 'a', '10'], ['2', 'b', '20'], ['3', 'c', null]])
+  const right = side(['id', 'name', 'n'], ['id'], [['2', 'b', '21'], ['1', 'a', '10'], ['4', 'd', '40']])
+  const d = diffSides(left, right)
+  assert.deepEqual(d.matchBy, ['id'])
+  assert.equal(d.byKey, true)
+  assert.deepEqual([d.changed, d.onlyLeft, d.onlyRight, d.same], [1, 1, 1, 1])
+  assert.deepEqual([...d.left.rows], [[1, 'changed'], [2, 'only']])
+  assert.deepEqual([...d.right.rows], [[0, 'changed'], [2, 'only']])
+  assert.deepEqual([...d.left.cells], ['1-2'])
+  assert.deepEqual([...d.right.cells], ['0-2'])
+})
+
+test('differences: NULL and an empty text differ; a column only one side has is not compared', () => {
+  const left = side(['id', 'x', 'extra'], ['id'], [['1', null, 'only left']])
+  const right = side(['x', 'id'], ['id'], [['', '1']])
+  const d = diffSides(left, right)
+  assert.equal(d.changed, 1)
+  assert.deepEqual([...d.left.cells], ['0-1'])
+  assert.deepEqual([...d.right.cells], ['0-0'])
+})
+
+test('differences: tables without a common key match identical rows, repeats one for one', () => {
+  const left = side(['a', 'b'], ['ctid', 'md5'], [['1', 'x'], ['1', 'x'], ['2', 'y']])
+  const right = side(['a', 'b'], ['ctid', 'md5'], [['1', 'x'], ['3', 'z']])
+  const m = matchColumns(left, right)
+  assert.deepEqual(m, { names: ['a', 'b'], byKey: false })
+  const d = diffSides(left, right)
+  assert.deepEqual([d.same, d.onlyLeft, d.onlyRight, d.changed], [1, 2, 1, 0])
+})
+
+test('differences: the right’s key when the left’s isn’t on the right', () => {
+  const left = side(['code', 'id', 'v'], ['code'], [['A', '1', 'x']])
+  const right = side(['id', 'v'], ['id'], [['1', 'y']])
+  assert.deepEqual(matchColumns(left, right), { names: ['id'], byKey: true })
+  assert.equal(diffSides(left, right).changed, 1)
+})
+
+test('differences: no column in common', () => {
+  const d = diffSides(side(['a'], ['a'], [['1']]), side(['b'], ['b'], [['1']]))
+  assert.deepEqual(d.matchBy, [])
+  assert.equal(differencesText(d, { left: 1, right: 1 }), 'The two sides have no column in common to compare by.')
+})
+
+test('the summary names the counts and how rows were matched', () => {
+  const d = diffSides(side(['id', 'v'], ['id'], [['1', 'a'], ['2', 'b']]), side(['id', 'v'], ['id'], [['1', 'A']]))
+  assert.equal(differencesText(d, { left: 2, right: 1 }), '1 differs · 1 only on the left · 0 only on the right · 0 the same (the 2 + 1 rows loaded, matched by id)')
+})
