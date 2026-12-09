@@ -83,8 +83,18 @@ export async function open(debugPort, appUrl, { width = 1280, height = 860 } = {
     await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: b.x, y: b.y, button: 'left', buttons: 1, clickCount: 1 })
     await sleep(250)
   }
+  // setFiles(selector, paths): files picked in a file input, as a person picks them in the file dialog
+  // (the input gets its change event).
+  const setFiles = async (selector, files) => {
+    const doc = await send('DOM.getDocument', { depth: 0 })
+    const found = await send('DOM.querySelector', { nodeId: doc.result.root.nodeId, selector })
+    if (!found.result?.nodeId) throw new Error('not found: ' + selector)
+    const set = await send('DOM.setFileInputFiles', { nodeId: found.result.nodeId, files })
+    if (set.error) throw new Error(`${selector}: ${set.error.message}`)
+    await sleep(250)
+  }
   // clickWith(js, SHIFT) / clickWith(js, MOD): a click holding a modifier, as for selecting several rows.
-  return { send, evaluate, click: (js) => mouse(js), clickWith: (js, modifiers) => mouse(js, { modifiers }), drag, dblclick: (js) => mouse(js, { count: 2 }), rightClick: (js) => mouse(js, { button: 'right' }), key, type, waitFor, shot, errors, close: () => ws.close() }
+  return { send, evaluate, click: (js) => mouse(js), clickWith: (js, modifiers) => mouse(js, { modifiers }), drag, dblclick: (js) => mouse(js, { count: 2 }), rightClick: (js) => mouse(js, { button: 'right' }), key, type, waitFor, shot, setFiles, errors, close: () => ws.close() }
 }
 
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms))

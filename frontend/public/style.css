@@ -2388,8 +2388,9 @@ body.resizing * { cursor: col-resize !important; user-select: none !important; -
     box-shadow: 0 0 0 2px var(--surface-sunken);
 }
 .rail-sep { width: 24px; height: 1px; margin: 4px 0; background: var(--border); }
-/* Dark / light, at the bottom. */
-.rail-theme { margin-top: auto; margin-bottom: 12px; }
+/* More (⋯) and the theme, at the bottom. */
+.rail-more { margin-top: auto; }
+.rail-theme { margin-bottom: 12px; }
 
 /* ----- Saved queries list ----------------------------------------------------- */
 .sq-list { margin: 0; padding: 0; list-style: none; }

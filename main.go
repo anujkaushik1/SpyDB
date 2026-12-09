@@ -39,6 +39,7 @@ func main() {
 			application.NewService(&clickhouse.Service{}),
 			application.NewService(zoom),
 			application.NewService(&ThemeService{}),
+			application.NewService(&FileService{}),
 			application.NewService(&updater.Service{}),
 		},
 		Assets: application.AssetOptions{
@@ -53,7 +54,7 @@ func main() {
 		Server: application.ServerOptions{WriteTimeout: 30 * time.Minute},
 	})
 
-	setMenu(app) // macOS: ⌘R reloads the open tab's rows, not the window (menu_darwin.go)
+	setMenu(app) // macOS: ⌘R reloads the open tab's rows, not the window; the File items (menu_darwin.go)
 
 	zoom.window = app.Window.NewWithOptions(windowOptions(runtime.GOOS))
 

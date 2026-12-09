@@ -92,6 +92,16 @@ export interface ConnectionInfo {
      */
     "database": string;
     "serverVersion": string;
+
+    /**
+     * HTTPS
+     */
+    "secure": boolean;
+
+    /**
+     * the connection was made with a password (Copy connection string with password)
+     */
+    "hasPassword": boolean;
 }
 
 /**

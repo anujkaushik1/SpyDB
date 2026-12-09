@@ -89,6 +89,10 @@ SpyDB has no server and no account. It talks only to the databases you connect t
 - **Scroll on** and the next rows load by themselves (↓ on the last row does it too); a filter's column moves to the front; a read that takes long has a Cancel button beside Apply.
 - **Find** in the rows with ⌘F / Ctrl+F: it matches cell text and column names, Enter goes to the next match, and the grid scrolls there, sideways too.
 - **Tabs** can be dragged into another order, and the bar scrolls to the tab you open or pick.
+- **File actions:** the More button (⋯) above the palette button has them, and so does the File menu on a Mac.
+  - **New window** (⇧⌘N / Ctrl+Shift+N) opens another SpyDB, with connections of its own.
+  - **Import SQL file…** (⌘O / Ctrl+O) opens a `.sql` file (UTF-8, up to 20 MB) in a new query tab, named after the file. In DynamoDB, it opens a PartiQL tab.
+  - **Copy connection string** copies the URL of the connection on screen: `postgresql://user@host:5432/db?sslmode=prefer` for Postgres (paste it in Import from URL to get the same connection), `http://user@host:8123/?database=db` for ClickHouse. When the connection has a password, a second item copies the URL with the password in it. DynamoDB signs in with a profile or keys, so it has no connection string.
 
 ## Benchmarks vs Beekeeper Studio
 

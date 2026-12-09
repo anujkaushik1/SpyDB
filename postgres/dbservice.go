@@ -48,6 +48,7 @@ type ConnectionInfo struct {
 	User          string `json:"user"`
 	Database      string `json:"database"`
 	ServerVersion string `json:"serverVersion"`
+	HasPassword   bool   `json:"hasPassword"` // the connection was made with a password (Copy connection string with password)
 }
 
 // ServerConnections is the list of client connections on the server.
@@ -220,6 +221,7 @@ func openConnection(cfg DBConfig) (*openedConnection, error) {
 		pool.Close()
 		return nil, err
 	}
+	info.HasPassword = cfg.Password != ""
 	return &openedConnection{pool: pool, editor: editor, info: info}, nil
 }
 
@@ -253,6 +255,18 @@ func (s *DBService) ActiveConnection() *ConnectionInfo {
 	}
 	info := *s.info
 	return &info
+}
+
+// ConnectionPassword is the password of the open connection ("" if it has
+// none), for Copy connection string with password. The frontend asks for it
+// only for that copy. Never log it.
+func (s *DBService) ConnectionPassword() (string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.pool == nil {
+		return "", errors.New("Not connected.")
+	}
+	return s.cfg.Password, nil
 }
 
 // ActiveConnections lists the server's client connections. When connected it

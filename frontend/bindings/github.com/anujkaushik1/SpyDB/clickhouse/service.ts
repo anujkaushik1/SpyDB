@@ -33,6 +33,15 @@ export function Connect(cfg: $models.Config): $CancellablePromise<$models.Connec
 }
 
 /**
+ * ConnectionPassword is the password of the open connection ("" if it has
+ * none), for Copy connection string with password. The frontend asks for it
+ * only for that copy. Never log it.
+ */
+export function ConnectionPassword(): $CancellablePromise<string> {
+    return $Call.ByID(4079109537);
+}
+
+/**
  * DeleteConnection removes a saved connection.
  */
 export function DeleteConnection(id: string): $CancellablePromise<void> {

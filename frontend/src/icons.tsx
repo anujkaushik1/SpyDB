@@ -263,6 +263,12 @@ export const PaletteIcon = () => (
     <circle cx="7.5" cy="11" r="1"/><circle cx="11" cy="7" r="1"/><circle cx="16" cy="8.5" r="1"/>
   </Icon>
 )
+// ⋯: the rail's More menu (New window, Import SQL file…, Copy connection string).
+export const MoreIcon = () => (
+  <Icon>
+    <circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/>
+  </Icon>
+)
 export const SunIcon = () => (
   <Icon>
     <circle cx="12" cy="12" r="4"/>

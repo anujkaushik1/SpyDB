@@ -54,6 +54,11 @@ export interface ConnectionInfo {
     "user": string;
     "database": string;
     "serverVersion": string;
+
+    /**
+     * the connection was made with a password (Copy connection string with password)
+     */
+    "hasPassword": boolean;
 }
 
 /**

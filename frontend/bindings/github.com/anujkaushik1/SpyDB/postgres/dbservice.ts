@@ -65,6 +65,15 @@ export function Connect(cfg: $models.DBConfig): $CancellablePromise<$models.Conn
 }
 
 /**
+ * ConnectionPassword is the password of the open connection ("" if it has
+ * none), for Copy connection string with password. The frontend asks for it
+ * only for that copy. Never log it.
+ */
+export function ConnectionPassword(): $CancellablePromise<string> {
+    return $Call.ByID(125855498);
+}
+
+/**
  * CreateTable makes the table, in one transaction: all of it or nothing.
  */
 export function CreateTable(t: $models.NewTable): $CancellablePromise<void> {
