@@ -27,8 +27,10 @@ const env = process.env
 const shots = env.E2E_SHOTS ? resolve(env.E2E_SHOTS) : join(work, 'shots')
 mkdirSync(shots, { recursive: true })
 const pg = { user: env.E2E_PG_USER ?? env.USER ?? 'postgres', db: env.E2E_PG_DB ?? 'postgres', password: env.E2E_PG_PASSWORD ?? '' }
+// psql on Windows ends its lines with \r\n: made \n, else each line but the
+// last keeps a \r, and a row stops being last when rows are added after it.
 const sql = (q) => execFileSync(env.E2E_PSQL ?? 'psql', ['-h', 'localhost', '-U', pg.user, '-d', pg.db, '-v', 'ON_ERROR_STOP=1', '-Atc', q],
-  { encoding: 'utf8', env: { ...env, PGPASSWORD: pg.password } }).trim()
+  { encoding: 'utf8', env: { ...env, PGPASSWORD: pg.password } }).replace(/\r\n/g, '\n').trim()
 
 // What each test needs ready before the app opens, and puts back after.
 const suites = {
