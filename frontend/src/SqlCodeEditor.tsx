@@ -26,6 +26,7 @@ type Props = {
   // does not call onChange: the owner knows the text already.
   value?: string
   wrap?: boolean // long lines wrap (a narrow pane), instead of a scroll to the side
+  readOnly?: boolean // to read and copy only (set when it mounts)
   placeholderText: string
   schema?: CompletionSchema // tables and columns to autocomplete
   completions?: (context: CompletionContext) => CompletionResult | null // instead of SQL's
@@ -171,6 +172,7 @@ export default forwardRef<SqlCodeEditorHandle, Props>(function SqlCodeEditor(pro
           keymap.of([...closeBracketsKeymap, ...defaultKeymap, ...searchKeymap, ...historyKeymap, ...completionKeymap, indentWithTab]),
           EditorView.contentAttributes.of({ 'aria-label': props.label ?? 'SQL query', spellcheck: 'false', autocorrect: 'off', autocapitalize: 'off' }),
           props.wrap ? EditorView.lineWrapping : [],
+          props.readOnly ? [EditorState.readOnly.of(true), EditorView.editable.of(false)] : [],
           // The owner's text can change while the user is in the editor (it waits then): it goes in on blur.
           EditorView.domEventHandlers({ blur: (_event, editor) => { followOwner(editor, latest.current.value) } }),
           EditorView.updateListener.of((update) => {

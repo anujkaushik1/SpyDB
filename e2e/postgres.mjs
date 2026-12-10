@@ -1263,6 +1263,123 @@ check('Hide differences: no marks, no summary', await waitFor(`!document.querySe
 sql(`update spydb_ui_test set name = 'name ${d1}' where id = ${d1}`)
 await click(`document.querySelector('.tab.active .tab-close')`)
 
+// ===== Triggers (Postgres): a table's triggers, their function's code; enable, disable, edit, make, delete. Every change
+// shows its SQL first, runs in one transaction, and is refused (nothing changed) when what was loaded changed since. =====
+{
+const trigState = () => sql(`select coalesce(string_agg(t.tgname || ':' || t.tgenabled::text || ':' || pg_get_triggerdef(t.oid, true), ' | ' order by t.tgname), '') from pg_trigger t where t.tgrelid = 'spydb_ui_trig'::regclass and not t.tgisinternal`)
+  + ' # ' + sql(`select string_agg(p.proname || ':' || md5(pg_get_functiondef(p.oid)), ' | ' order by p.proname) from pg_proc p where p.proname like 'spydb_ui_trig%'`)
+  + ' # ' + sql(`select string_agg(id || ':' || status || ':' || n, ' | ' order by id) from spydb_ui_trig`)
+const dlg = `document.querySelector('.triggers-dialog')`
+const items = () => evaluate(`[...${dlg}.querySelectorAll('.trg-item:not(.trg-new) .trg-item-name')].map((e) => e.innerText)`)
+const pick = (name) => click(`[...${dlg}.querySelectorAll('.trg-item')].find((b) => b.querySelector('.trg-item-name')?.innerText === '${name}')`)
+const editorOf = (label) => `[...${dlg}.querySelectorAll('.trg-code')].find((c) => c.querySelector('.trg-code-label').innerText.toLowerCase().startsWith('${label}')).querySelector('.cm-content')`
+const setCode = (label, text) => evaluate(`(() => { const v = ${editorOf(label)}.cmTile.view; v.dispatch({ changes: { from: 0, to: v.state.doc.length, insert: ${JSON.stringify(text)} } }) })()`)
+const codeOf = (label) => evaluate(`${editorOf(label)}.cmTile.view.state.doc.toString()`)
+const confirmBox = `${dlg}.querySelector('.trg-confirm')`
+const confirmRun = async () => { await waitFor(`!!${confirmBox}?.querySelector('.trg-confirm-sql')`, 10000); await click(`[...${confirmBox}.querySelectorAll('.trg-confirm-actions button')].at(-1)`) }
+
+await openTable('spydb_ui_test')
+check('a table whose only triggers are its foreign key’s: the Triggers button, with no count', await waitFor(`!!__t.pane().querySelector('.table-triggers') && !__t.pane().querySelector('.table-triggers .sidebar-count')`), await evaluate(`__t.pane().querySelector('.table-triggers')?.innerText`))
+await openTable('spydb_ui_trig')
+check('a table with 2 triggers: the Triggers button says 2', await waitFor(`__t.pane().querySelector('.table-triggers .sidebar-count')?.innerText === '2'`), await evaluate(`__t.pane().querySelector('.table-triggers')?.innerText`))
+await click(`__t.pane().querySelector('.table-triggers')`)
+check('the Triggers panel lists both, A to Z', await waitFor(`${dlg}?.querySelectorAll('.trg-item:not(.trg-new)').length === 2`) && JSON.stringify(await items()) === '["inserted","status_changed"]', await items())
+await pick('status_changed')
+check('status_changed: when it fires, only when, what it runs, and the other trigger with the same function',
+  await waitFor(`(() => { const f = ${dlg}.querySelector('.trg-facts')?.innerText ?? ''; return f.includes('AFTER UPDATE OF status, for each row') && f.includes('(old.status IS DISTINCT FROM new.status)') && f.includes('spydb_ui_trig_notify()') && f.includes('inserted on public.spydb_ui_trig') })()`),
+  await evaluate(`${dlg}.querySelector('.trg-facts')?.innerText`))
+check('…its function’s code, as Postgres keeps it', (await codeOf('function')).includes("PERFORM pg_notify('spydb_status', NEW.id::text)") && (await codeOf('trigger')).startsWith('CREATE TRIGGER status_changed AFTER UPDATE OF status ON spydb_ui_trig'),
+  [await codeOf('function'), await codeOf('trigger')])
+await shot(`${shots}/p-triggers.png`)
+
+// Disable, then enable: the SQL first, then Postgres says so.
+let before = trigState()
+await click(`[...${dlg}.querySelectorAll('.trg-head-actions button')].find((b) => b.innerText.startsWith('Disable'))`)
+check('Disable…: the exact SQL to run, before it runs', await waitFor(`${confirmBox}?.querySelector('.trg-confirm-sql')?.innerText === 'ALTER TABLE "public"."spydb_ui_trig" DISABLE TRIGGER "status_changed";'`, 10000),
+  await evaluate(`${confirmBox}?.innerText`))
+check('…nothing runs until it is confirmed', trigState() === before, trigState())
+await confirmRun()
+check('…confirmed: Postgres has it disabled, and the panel says so', await waitFor(`!${confirmBox} && [...${dlg}.querySelectorAll('.trg-item')].find((b) => b.innerText.includes('status_changed'))?.innerText.includes('disabled')`) && sql(`select tgenabled::text from pg_trigger where tgname = 'status_changed'`) === 'D',
+  sql(`select tgenabled::text from pg_trigger where tgname = 'status_changed'`))
+sql(`update spydb_ui_trig set status = 'X' where id = 1`)
+check('…and a status change no longer runs it', sql(`select count(*) from spydb_ui_trig_log`) === '0', sql(`select count(*) from spydb_ui_trig_log`))
+await click(`[...${dlg}.querySelectorAll('.trg-head-actions button')].find((b) => b.innerText.startsWith('Enable'))`)
+await confirmRun()
+check('Enable: enabled again in Postgres', await waitFor(`!${confirmBox}`) && sql(`select tgenabled::text from pg_trigger where tgname = 'status_changed'`) === 'O', sql(`select tgenabled::text from pg_trigger where tgname = 'status_changed'`))
+
+// Edit the function: the warning names the other trigger; the new code runs from the next change.
+await setCode('function', (await codeOf('function')).replace("'status '", "'status v2 '"))
+await click(`[...${dlg}.querySelectorAll('.trg-code')].find((c) => c.querySelector('.trg-code-label').innerText.toLowerCase().startsWith('function')).querySelector('.btn')`)
+check('Save function…: the SQL, and a warning that another trigger runs it too', await waitFor(`${confirmBox}?.querySelector('.trg-confirm-sql')?.innerText.startsWith('CREATE OR REPLACE FUNCTION public.spydb_ui_trig_notify()') && ${confirmBox}.querySelector('.trg-warnings')?.innerText.includes('inserted on public.spydb_ui_trig')`, 10000),
+  await evaluate(`${confirmBox}?.innerText`))
+await confirmRun()
+await waitFor(`!${confirmBox}`)
+sql(`update spydb_ui_trig set status = 'Y' where id = 2`)
+check('…saved: a status change now runs the new code', sql(`select string_agg(what, ',') from spydb_ui_trig_log`) === 'status v2 2', sql(`select string_agg(what, ',') from spydb_ui_trig_log`))
+
+// Edit the trigger itself: one more column.
+await setCode('trigger', (await codeOf('trigger')).replace('AFTER UPDATE OF status ON', 'AFTER UPDATE OF status, n ON'))
+await click(`[...${dlg}.querySelectorAll('.trg-code')].find((c) => c.querySelector('.trg-code-label').innerText.toLowerCase().startsWith('trigger')).querySelector('.btn')`)
+check('Save trigger…: a DROP and the new CREATE TRIGGER, in one transaction', await waitFor(`/^DROP TRIGGER "status_changed" ON "public"."spydb_ui_trig";\\n\\nCREATE TRIGGER status_changed AFTER UPDATE OF status, n ON/.test(${confirmBox}?.querySelector('.trg-confirm-sql')?.innerText ?? '')`, 10000),
+  await evaluate(`${confirmBox}?.innerText`))
+await confirmRun()
+check('…saved: Postgres has the new trigger', await waitFor(`!${confirmBox}`) && sql(`select pg_get_triggerdef(oid, true) from pg_trigger where tgname = 'status_changed'`).includes('AFTER UPDATE OF status, n ON'), sql(`select pg_get_triggerdef(oid, true) from pg_trigger where tgname = 'status_changed'`))
+
+// Refused, nothing changed: two statements in one box; a trigger someone changed since it was loaded.
+before = trigState()
+await setCode('trigger', `CREATE TRIGGER status_changed AFTER UPDATE ON spydb_ui_trig FOR EACH ROW EXECUTE FUNCTION spydb_ui_trig_notify(); DROP TABLE spydb_ui_trig_log`)
+await click(`[...${dlg}.querySelectorAll('.trg-code')].find((c) => c.querySelector('.trg-code-label').innerText.toLowerCase().startsWith('trigger')).querySelector('.btn')`)
+await confirmRun()
+check('two statements in one box: refused, it says so, and nothing changed (the log table is still there)', await waitFor(`/Only one statement can run here/.test(${confirmBox}?.querySelector('.trg-confirm-error')?.innerText ?? '')`, 10000) && trigState() === before && sql(`select to_regclass('spydb_ui_trig_log') is not null`) === 't',
+  [await evaluate(`${confirmBox}?.innerText`), trigState()])
+await click(`[...${confirmBox}.querySelectorAll('.trg-confirm-actions button')][0]`)
+await click(`[...${dlg}.querySelectorAll('.trg-code')].find((c) => c.querySelector('.trg-code-label').innerText.toLowerCase().startsWith('trigger')).querySelector('.link-btn')`)
+sql(`drop trigger inserted on spydb_ui_trig; create trigger inserted after insert or delete on spydb_ui_trig for each row execute function spydb_ui_trig_notify()`)
+before = trigState()
+await pick('inserted')
+await click(`[...${dlg}.querySelectorAll('.trg-head-actions button')].find((b) => b.innerText.startsWith('Delete'))`)
+await confirmRun()
+check('a trigger changed since it was loaded: Delete is refused, nothing changed', await waitFor(`/isn.t there any more|changed since you loaded it/.test(${confirmBox}?.querySelector('.trg-confirm-error')?.innerText ?? '')`, 10000) && trigState() === before,
+  [await evaluate(`${confirmBox}?.innerText`), trigState()])
+await click(`[...${confirmBox}.querySelectorAll('.trg-confirm-actions button')][0]`)
+await click(`${dlg}.querySelector('.details-head .sidebar-icon-btn')`)
+await click(`__t.pane().querySelector('.table-triggers')`)
+await waitFor(`${dlg}?.querySelectorAll('.trg-item:not(.trg-new)').length === 2`)
+
+// A new trigger, from the template: its function and the trigger; a second time, refused (the function exists).
+await click(`${dlg}.querySelector('.trg-new')`)
+check('New trigger: a function and a trigger to start from', await waitFor(`(${editorOf('function')})?.innerText.includes('CREATE FUNCTION public.spydb_ui_trig_after_update() RETURNS trigger')`) && (await codeOf('trigger')).includes('AFTER UPDATE ON public.spydb_ui_trig'),
+  await codeOf('trigger'))
+await click(`[...${dlg}.querySelectorAll('.trg-actions button')].find((b) => b.innerText.startsWith('Create trigger'))`)
+check('Create trigger…: the function first, then the trigger', await waitFor(`/^CREATE FUNCTION public\\.spydb_ui_trig_after_update\\(\\)[\\s\\S]*;\\n\\nCREATE TRIGGER spydb_ui_trig_after_update\\n/.test(${confirmBox}?.querySelector('.trg-confirm-sql')?.innerText ?? '')`, 10000),
+  await evaluate(`${confirmBox}?.innerText`))
+await confirmRun()
+check('…made: 3 triggers, the new one picked, and the button says 3', await waitFor(`!${confirmBox} && ${dlg}.querySelectorAll('.trg-item:not(.trg-new)').length === 3 && ${dlg}.querySelector('.trg-name')?.innerText === 'spydb_ui_trig_after_update'`) && sql(`select count(*) from pg_trigger where tgrelid = 'spydb_ui_trig'::regclass and not tgisinternal`) === '3',
+  await items())
+before = trigState()
+await click(`${dlg}.querySelector('.trg-new')`)
+await click(`[...${dlg}.querySelectorAll('.trg-actions button')].find((b) => b.innerText.startsWith('Create trigger'))`)
+await confirmRun()
+check('the same new trigger again: refused (the function exists), nothing changed', await waitFor(`/exists already|already exists/.test(${confirmBox}?.querySelector('.trg-confirm-error')?.innerText ?? '')`, 10000) && trigState() === before,
+  [await evaluate(`${confirmBox}?.innerText`), trigState()])
+await click(`[...${confirmBox}.querySelectorAll('.trg-confirm-actions button')][0]`)
+await pick('spydb_ui_trig_after_update')
+await click(`[...${dlg}.querySelectorAll('.trg-head-actions button')].find((b) => b.innerText.startsWith('Delete'))`)
+check('Delete…: DROP TRIGGER, and a note that its function stays', await waitFor(`${confirmBox}?.querySelector('.trg-confirm-sql')?.innerText === 'DROP TRIGGER "spydb_ui_trig_after_update" ON "public"."spydb_ui_trig";' && ${confirmBox}.querySelector('.trg-warnings')?.innerText.includes('function stays')`, 10000),
+  await evaluate(`${confirmBox}?.innerText`))
+await confirmRun()
+check('…deleted in Postgres; its function stays', await waitFor(`!${confirmBox} && ${dlg}.querySelectorAll('.trg-item:not(.trg-new)').length === 2`) && sql(`select count(*) from pg_trigger where tgname = 'spydb_ui_trig_after_update'`) === '0' && sql(`select count(*) from pg_proc where proname = 'spydb_ui_trig_after_update'`) === '1',
+  await items())
+await key('Escape')
+check('Esc closes the panel; the button says 2', await waitFor(`!${dlg} && __t.pane().querySelector('.table-triggers .sidebar-count')?.innerText === '2'`), await evaluate(`__t.pane().querySelector('.table-triggers')?.innerText`))
+// Table details lists them too.
+await rightClick(`[...document.querySelectorAll('.tree-item')].find((b) => b.innerText.includes('spydb_ui_trig') && !b.innerText.includes('log'))`)
+await click(`[...document.querySelectorAll('.row-menu button')].find((b) => b.innerText.trim() === 'Table details…')`)
+check('Table details: a Triggers section with both', await waitFor(`(() => { const s = [...document.querySelectorAll('.details-section')].find((x) => x.getAttribute('aria-label') === 'Triggers'); return s && s.innerText.includes('status_changed') && s.innerText.includes('inserted') && s.innerText.includes('AFTER UPDATE OF status, n, for each row') })()`),
+  await evaluate(`[...document.querySelectorAll('.details-section')].map((x) => x.innerText).join(' | ')`))
+await key('Escape')
+}
+
 // ===== Columns: draw only the columns picked (the Columns button, a header's right-click menu). The rows keep every value,
 // so saves and deletes still find their rows with the key hidden; find, copy and the arrows see only what is drawn. =====
 // A fresh tab: the old ones keep the filters and sorts of earlier checks.

@@ -32,6 +32,19 @@ export function ActiveConnections(cfg: $models.DBConfig): $CancellablePromise<$m
 }
 
 /**
+ * ChangeTrigger runs a change (PlanTriggerChange's statements) in one
+ * transaction on a pool connection, never on the editor's, with the editor
+ * session's role and search_path. Before it changes anything it checks that
+ * the trigger and its function are as they were loaded; after, that the
+ * change did exactly what it says (one trigger replaced on this table, the
+ * same function replaced, one new function made…). Any check that fails
+ * rolls everything back. It returns the table's triggers afterwards.
+ */
+export function ChangeTrigger(c: $models.TriggerChange): $CancellablePromise<$models.Trigger[] | null> {
+    return $Call.ByID(136028289, c);
+}
+
+/**
  * ChooseExportFile shows the Save dialog, starting in Downloads with
  * suggestedName. format is "csv" or "xlsx". It returns "" if the user cancels.
  */
@@ -245,6 +258,15 @@ export function ListTables(): $CancellablePromise<$models.SchemaInfo[] | null> {
 }
 
 /**
+ * PlanTriggerChange checks a change and says what it would run, with its
+ * warnings (another trigger that runs the same function, the lock). It
+ * changes nothing.
+ */
+export function PlanTriggerChange(c: $models.TriggerChange): $CancellablePromise<$models.TriggerPlan> {
+    return $Call.ByID(660797488, c);
+}
+
+/**
  * PlanValueSearch lists every table with a column that can hold the value,
  * from the catalog alone: nothing is searched yet.
  */
@@ -390,6 +412,15 @@ export function SwitchDatabase(database: string): $CancellablePromise<$models.Co
  */
 export function TableData(q: $models.TableQuery): $CancellablePromise<$models.TablePage> {
     return $Call.ByID(4100510109, q);
+}
+
+/**
+ * TableTriggers lists a table's triggers, A to Z, each with its function's
+ * code (one catalog query on the pool: nothing in the table is read, and
+ * nothing runs).
+ */
+export function TableTriggers(schema: string, table: string): $CancellablePromise<$models.Trigger[] | null> {
+    return $Call.ByID(3277590552, schema, table);
 }
 
 /**

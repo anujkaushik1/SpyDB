@@ -1077,6 +1077,151 @@ export interface TableSearch {
 }
 
 /**
+ * Trigger is one trigger of a table (or view): when it fires, what it
+ * runs, and the code of the function it runs. Postgres's own triggers (a
+ * foreign key's checks) are left out; a constraint trigger is in.
+ */
+export interface Trigger {
+    /**
+     * the trigger, as loaded: a change is checked against it
+     */
+    "oid": number;
+    "name": string;
+
+    /**
+     * BEFORE, AFTER or INSTEAD OF
+     */
+    "timing": string;
+
+    /**
+     * INSERT, UPDATE, DELETE, TRUNCATE
+     */
+    "events": string[] | null;
+
+    /**
+     * UPDATE OF these columns only; empty for any column
+     */
+    "columns": string[] | null;
+
+    /**
+     * ROW or STATEMENT
+     */
+    "forEach": string;
+
+    /**
+     * the WHEN condition, "" if none
+     */
+    "when": string;
+
+    /**
+     * enabled, disabled, replica (fires only for replication) or always
+     */
+    "enabled": string;
+
+    /**
+     * a CONSTRAINT TRIGGER (can be deferred)
+     */
+    "constraint": boolean;
+    "functionOid": number;
+
+    /**
+     * schema-qualified, with its arguments' types: "public.notify_status()"
+     */
+    "function": string;
+
+    /**
+     * the trigger's arguments to the function, as in its CREATE TRIGGER; "" if none
+     */
+    "arguments": string;
+
+    /**
+     * plpgsql, sql, c…
+     */
+    "language": string;
+
+    /**
+     * the function's CREATE OR REPLACE FUNCTION, as Postgres prints it
+     */
+    "code": string;
+
+    /**
+     * the trigger's CREATE TRIGGER statement
+     */
+    "definition": string;
+
+    /**
+     * COMMENT ON TRIGGER, "" if none
+     */
+    "comment": string;
+
+    /**
+     * the other triggers that run the same function: "audit on public.payments"
+     */
+    "usedBy": string[] | null;
+
+    /**
+     * a partition's copy of its partitioned table's trigger: that table ("public.orders"), else ""
+     */
+    "inherited": string;
+}
+
+/**
+ * TriggerChange is one change to a table's triggers, as the Triggers panel
+ * asks for it. Every action but create names the trigger as it was loaded
+ * (OID and CREATE TRIGGER text), and edit-function the function's code as
+ * loaded: if either changed since, nothing is changed.
+ */
+export interface TriggerChange {
+    "schema": string;
+    "table": string;
+
+    /**
+     * enable, disable, drop, edit-trigger, edit-function, create
+     */
+    "action": string;
+    "trigger": number;
+
+    /**
+     * the trigger's name, as loaded
+     */
+    "name": string;
+
+    /**
+     * its CREATE TRIGGER, as loaded
+     */
+    "definition": string;
+
+    /**
+     * its function's OID, as loaded
+     */
+    "function": number;
+
+    /**
+     * its function's code, as loaded (edit-function)
+     */
+    "code": string;
+
+    /**
+     * edit-trigger, create: the CREATE TRIGGER to run; edit-function: the CREATE OR REPLACE FUNCTION
+     */
+    "sql": string;
+
+    /**
+     * create: a CREATE FUNCTION to run first, or ""
+     */
+    "functionSql": string;
+}
+
+/**
+ * TriggerPlan is what a change runs, shown before it runs: its statements,
+ * in order, in one transaction, and what to know first.
+ */
+export interface TriggerPlan {
+    "statements": string[] | null;
+    "warnings": string[] | null;
+}
+
+/**
  * ValueSearch is what to find, and the limits of the search.
  */
 export interface ValueSearch {

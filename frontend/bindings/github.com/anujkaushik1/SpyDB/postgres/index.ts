@@ -54,5 +54,8 @@ export type {
     TableQuery,
     TableRead,
     TableSearch,
+    Trigger,
+    TriggerChange,
+    TriggerPlan,
     ValueSearch
 } from "./models.js";

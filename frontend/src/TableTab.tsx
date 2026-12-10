@@ -1,12 +1,13 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import type { TableFilter, TableInfo } from '../bindings/github.com/anujkaushik1/SpyDB/postgres'
+import { DBService, type TableFilter, type TableInfo, type Trigger } from '../bindings/github.com/anujkaushik1/SpyDB/postgres'
 import Banner, { errorDetail, errorMessage, isCancelled } from './Banner'
 import DataGrid, { type GridColumn, type GridForeignKey, type GridMarks, type GridView, type Sort } from './DataGrid'
 import ExportMenu, { type ExportChoice } from './ExportMenu'
 import ImportDialog from './ImportDialog'
 import SqlEditor from './SqlEditor'
 import FieldPicker from './FieldPicker'
-import { ChevronIcon, ChevronLeftIcon, CodeIcon, PlusIcon, RefreshIcon, SearchIcon, Spinner, UploadIcon, XIcon } from './icons'
+import { BoltIcon, ChevronIcon, ChevronLeftIcon, CodeIcon, PlusIcon, RefreshIcon, SearchIcon, Spinner, UploadIcon, XIcon } from './icons'
+import TriggersDialog from './TriggersDialog'
 import { shortcut } from './platform'
 import type { SqlApi, TablePageLike } from './sqlApi'
 import { LIST_OPERATORS, linesAsList } from './filterList'
@@ -146,6 +147,17 @@ function TableView({ api, table, preset, onFollow, onFiltersChange, onViewChange
   const [applied, setApplied] = useState<TableFilter[]>(preset?.filters ?? [])
   // The columns not drawn (Columns, or a header's right-click menu): only drawn, never read less.
   const [hiddenColumns, setHiddenColumns] = useState<string[]>(preset?.hidden ?? [])
+  // Postgres: the table's triggers (their count on the Triggers button), read
+  // when the tab opens; the Triggers panel shows and changes them.
+  const canTrigger = api.engine === 'postgres' && table.kind !== 'materialized view'
+  const [triggers, setTriggers] = useState<Trigger[] | null>(null)
+  const [triggersOpen, setTriggersOpen] = useState(false)
+  useEffect(() => {
+    if (!canTrigger) return
+    let live = true
+    DBService.TableTriggers(table.schema, table.name).then((list) => { if (live) setTriggers(list ?? []) }, () => { if (live) setTriggers(null) })
+    return () => { live = false }
+  }, [canTrigger, table.schema, table.name, reloadSignal])
   useEffect(() => onFiltersChange?.(applied), [applied])
   useEffect(() => onViewChange?.({ sort, hidden: hiddenColumns }), [sort, hiddenColumns])
   const [foreignKeys, setForeignKeys] = useState<GridForeignKey[]>([])
@@ -396,6 +408,12 @@ function TableView({ api, table, preset, onFollow, onFiltersChange, onViewChange
                 <button type="button" className="btn btn-secondary btn-sm" onClick={clearFilters}>Clear</button>
               )}
               {columns.length > 0 && <ColumnsPicker columns={columns} hidden={hiddenColumns} onChange={setHiddenColumns} />}
+              {canTrigger && (
+                <button type="button" className="btn btn-secondary btn-sm table-triggers" onClick={() => setTriggersOpen(true)}
+                        title="Triggers: what runs when rows of this table change (see, edit, make)">
+                  <BoltIcon /> Triggers{triggers && triggers.length > 0 && <span className="sidebar-count">{triggers.length}</span>}
+                </button>
+              )}
             </>
           )}
         </div>
@@ -498,6 +516,9 @@ function TableView({ api, table, preset, onFollow, onFiltersChange, onViewChange
         <ImportDialog mode="existing" schema={table.schema} table={table.name} schemas={[table.schema]}
                       onClose={() => setImportOpen(false)}
                       onImported={() => { setReloadToken((t) => t + 1); onImported() }} />
+      )}
+      {triggersOpen && (
+        <TriggersDialog schema={table.schema} table={table.name} onChanged={setTriggers} onClose={() => setTriggersOpen(false)} />
       )}
     </div>
   )

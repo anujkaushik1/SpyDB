@@ -340,3 +340,10 @@ export const ExplainIcon = () => (
     <path d="M6.5 9v4.5a2 2 0 0 0 2 2H14"/>
   </Icon>
 )
+
+// Triggers: what runs when rows change.
+export const BoltIcon = () => (
+  <Icon>
+    <path d="M13 2 4.5 13.5H11L10 22l8.5-11.5H12L13 2z"/>
+  </Icon>
+)

@@ -1,11 +1,12 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { Service as ClickHouse, type TableDescription as ClickHouseTable } from '../bindings/github.com/anujkaushik1/SpyDB/clickhouse'
 import { Service as Dynamo, type TableDetails as DynamoTable } from '../bindings/github.com/anujkaushik1/SpyDB/dynamo'
-import { DBService, type TableDescription, type TableInfo } from '../bindings/github.com/anujkaushik1/SpyDB/postgres'
+import { DBService, type TableDescription, type TableInfo, type Trigger } from '../bindings/github.com/anujkaushik1/SpyDB/postgres'
 import { errorMessage } from './Banner'
 import { columnDefault, columnKeys } from './clickhouseDetails'
 import { formatSize } from './dynamo/itemGrid'
 import TableDetailsDialog, { type DetailsSection, type Fact } from './TableDetailsDialog'
+import { firesWhen, level, stateLabel } from './triggers'
 
 // ClickHouse's TableInfo has every field of Postgres's (and the engine), so
 // its tables arrive as the same type.
@@ -21,11 +22,13 @@ export type DetailsTarget =
 // statement.
 export default function TableDetails({ target, onClose }: { target: DetailsTarget; onClose: () => void }) {
   const [pg, setPg] = useState<TableDescription | null>(null)
+  const [pgTriggers, setPgTriggers] = useState<Trigger[] | null>(null)
   const [dy, setDy] = useState<DynamoTable | null>(null)
   const [ch, setCh] = useState<ClickHouseTable | null>(null)
   const [error, setError] = useState<string | null>(null)
   useEffect(() => {
-    setPg(null); setDy(null); setCh(null); setError(null)
+    setPg(null); setDy(null); setCh(null); setError(null); setPgTriggers(null)
+    if (target.engine === 'postgres') DBService.TableTriggers(target.table.schema, target.table.name).then((t) => setPgTriggers(t ?? []), () => setPgTriggers(null))
     const call = target.engine === 'postgres'
       ? DBService.DescribeTable(target.table.schema, target.table.name).then(setPg)
       : target.engine === 'clickhouse'
@@ -79,6 +82,8 @@ export default function TableDetails({ target, onClose }: { target: DetailsTarge
           rows: (pg.indexes ?? []).map((ix) => [<code key="n" title={ix.definition}>{ix.name}{ix.primary ? ' (primary key)' : ''}</code>, (ix.columns ?? []).join(', '), yes(ix.unique), ix.method, formatSize(ix.sizeBytes)]) },
         { title: 'Foreign keys', columns: ['Name', 'Columns', 'Points to'], empty: 'No foreign keys.',
           rows: (pg.foreignKeys ?? []).map((fk) => [<code key="n">{fk.name}</code>, (fk.columns ?? []).join(', '), `${fk.refQualifiedName} (${(fk.refColumns ?? []).join(', ')})`]) },
+        ...(pgTriggers ? [{ title: 'Triggers', columns: ['Name', 'Fires', 'Runs', 'State'], empty: 'No triggers. Open the table and click Triggers to make one.',
+          rows: pgTriggers.map((t) => [<code key="n">{t.name}</code>, `${firesWhen(t)}, ${level(t)}${t.when ? ` when ${t.when}` : ''}`, <code key="f">{t.function}</code>, stateLabel(t) || 'enabled']) }] : []),
       ]
     }
   } else {
