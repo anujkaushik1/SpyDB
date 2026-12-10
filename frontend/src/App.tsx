@@ -25,6 +25,7 @@ import MongoConnectForm, { type MongoFormRequest } from './mongo/MongoConnectFor
 import MongoQueryTab from './mongo/MongoQueryTab'
 import MongoSidebar from './mongo/MongoSidebar'
 import { mongoWorkspace } from './mongo/mongoConnection'
+import { collectionTabId, otherDatabases, paletteGroups, paletteNote, type DatabaseCollectionsLike } from './mongo/collectionPalette'
 import { collectionRef } from './mongo/shellText'
 import ImportDialog from './ImportDialog'
 import CreateTableDialog from './CreateTableDialog'
@@ -138,6 +139,10 @@ function App() {
   const [mongoCollections, setMongoCollections] = useState<CollectionInfo[] | null>(null)
   const [mongoCollectionsLoading, setMongoCollectionsLoading] = useState(false)
   const [mongoCollectionsError, setMongoCollectionsError] = useState<string | null>(null)
+  // ⌘P for MongoDB: every database's collections, read each time the palette
+  // opens (kept for the connection, so a second ⌘P shows them at once).
+  const [mongoAll, setMongoAll] = useState<{ conn: number; list: DatabaseCollectionsLike[] } | null>(null)
+  const [mongoAllState, setMongoAllState] = useState<{ loading: boolean; error: string | null }>({ loading: false, error: null })
   // MongoDB's connect screen: its saved + recent connections, and what its form should load.
   const [mongoLists, setMongoLists] = useState<MongoConnectionLists | null>(null)
   const [mongoListsError, setMongoListsError] = useState<string | null>(null)
@@ -304,6 +309,24 @@ function App() {
   useEffect(() => {
     if (onConnectScreen) loadMongoLists()
   }, [onConnectScreen, loadMongoLists])
+
+  // Every database's collections, for ⌘P and the sidebar filter on MongoDB:
+  // read when either asks (Go reads 4 databases at a time, each with its own
+  // time limit; no documents are read), one call at a time. A list of an
+  // earlier connection isn't shown (mongoAll.conn).
+  const mongoAllCall = useRef<Promise<unknown> | null>(null)
+  const mongoConn = mongo?.conn
+  const loadAllCollections = useCallback(() => {
+    if (mongoConn === undefined || mongoAllCall.current) return
+    setMongoAllState({ loading: true, error: null })
+    const call = Mongo.ListAllCollections().then((list) => {
+      setMongoAll({ conn: mongoConn, list: list ?? [] })
+      setMongoAllState({ loading: false, error: null })
+    }, (err) => setMongoAllState({ loading: false, error: errorMessage(err) }))
+      .finally(() => { if (mongoAllCall.current === call) mongoAllCall.current = null })
+    mongoAllCall.current = call
+  }, [mongoConn])
+  useEffect(() => { if (paletteOpen && engine === 'mongo') loadAllCollections() }, [paletteOpen, engine, loadAllCollections])
 
   const loadMongoCollections = useCallback(async () => {
     setMongoCollectionsLoading(true)
@@ -630,8 +653,13 @@ function App() {
     queryNumber.current += 1
     openTab({ id: `query-${queryNumber.current}`, workspace, kind: 'query', engine: sqlEngine, title: `Query ${queryNumber.current}` })
   }
-  const openMongoCollection = (name: string) => {
-    if (workspace && shownMongo) openTab({ id: `${workspace}|collection:${name}`, workspace, kind: 'mongo-collection', title: name, database: shownMongo.database, collection: name })
+  // A collection of the sidebar's database, or (from ⌘P) of another one: it
+  // opens in this window, reading from its own database; its title names
+  // that database when it isn't the sidebar's.
+  const openMongoCollection = (name: string, database = shownMongo?.database ?? '') => {
+    if (!workspace || !shownMongo || !database) return
+    const title = database === shownMongo.database ? name : `${database}.${name}`
+    openTab({ id: collectionTabId(workspace, database, name), workspace, kind: 'mongo-collection', title, database, collection: name })
   }
   // A new MongoDB query tab starts with a find() on the open collection, if any.
   const queryCollection = useRef('collection') // set below, once the active tab is known
@@ -998,7 +1026,8 @@ function App() {
 
   const activeTable = active?.kind === 'table' ? active.table.qualifiedName : null
   const activeDynamoTable = active?.kind === 'dynamo-table' ? active.table : null
-  const activeCollection = active?.kind === 'mongo-collection' ? active.collection : null
+  // The sidebar marks the open collection only when it is of the sidebar's database.
+  const activeCollection = active?.kind === 'mongo-collection' && active.database === shownMongo?.database ? active.collection : null
   const collectionNames = (mongoCollections ?? []).map((c) => c.name)
 
   // ----- Find a value in every table (FindValueDialog.tsx) -----
@@ -1199,7 +1228,10 @@ function App() {
         {shownMongo && (
           <MongoSidebar connection={shownMongo} collections={mongoCollections} loading={mongoCollectionsLoading}
                         error={mongoCollectionsError} onRefresh={loadMongoCollections}
-                        activeCollection={activeCollection} onOpenCollection={openMongoCollection}
+                        activeCollection={activeCollection} onOpenCollection={(name, database) => openMongoCollection(name, database)}
+                        others={otherDatabases(shownMongo.database, mongoAll?.conn === shownMongo.conn ? mongoAll.list : null)}
+                        othersNote={paletteNote(mongoAll?.conn === shownMongo.conn ? mongoAll.list : null, mongoAllState.loading, mongoAllState.error)}
+                        onWantOthers={loadAllCollections}
                         onOpenPalette={() => setPaletteOpen(true)}
                         onSwitchDatabase={switchMongoDatabase} onSwitchConnection={switchMongoConnection}
                         onDisconnect={disconnectMongo} disconnecting={disconnecting} />
@@ -1426,9 +1458,12 @@ function App() {
       )}
       {shownMongo && paletteOpen && (
         <TablePalette
-          // Collections have no schemas: one nameless group, shown without a prefix.
-          schemas={[{ name: '', tables: (mongoCollections ?? []).map((c) => ({ schema: '', name: c.name, kind: c.kind === 'view' ? 'view' : 'table', qualifiedName: c.name, estimatedRows: c.count })) }]}
-          onOpen={(table) => { openMongoCollection(table.name); setPaletteOpen(false) }}
+          // Every database's collections, "database.collection"; the sidebar's database first.
+          schemas={paletteGroups(shownMongo.database, mongoCollections, mongoAll?.conn === shownMongo.conn ? mongoAll.list : null)}
+          firstSchema={shownMongo.database}
+          noun="collection"
+          note={paletteNote(mongoAll?.conn === shownMongo.conn ? mongoAll.list : null, mongoAllState.loading, mongoAllState.error)}
+          onOpen={(table) => { openMongoCollection(table.name, table.schema); setPaletteOpen(false) }}
           onClose={() => setPaletteOpen(false)}
         />
       )}

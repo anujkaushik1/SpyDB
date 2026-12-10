@@ -259,6 +259,54 @@ func (s *Service) ListCollections(ctx context.Context) ([]CollectionInfo, error)
 	return out, nil
 }
 
+// DatabaseCollections is one database's collections and views, for ⌘P,
+// which finds a collection in any database.
+type DatabaseCollections struct {
+	Database    string           `json:"database"`
+	Collections []CollectionInfo `json:"collections"` // A to Z; names and kinds only (no counts)
+	Error       string           `json:"error"`       // why this database couldn't be listed, or ""
+}
+
+// ListAllCollections lists the collections and views of every database this
+// user may use (ListDatabases), a few databases at a time, each with a time
+// limit of its own: a database that refuses or is slow is named in its
+// Error, and the others are still listed. No documents are read or counted.
+func (s *Service) ListAllCollections(ctx context.Context) ([]DatabaseCollections, error) {
+	client, _, err := s.connected()
+	if err != nil {
+		return nil, err
+	}
+	names, err := s.ListDatabases(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]DatabaseCollections, len(names))
+	var wg sync.WaitGroup
+	slots := make(chan struct{}, 4)
+	for i, name := range names {
+		out[i].Database = name
+		wg.Go(func() {
+			slots <- struct{}{}
+			defer func() { <-slots }()
+			dctx, dcancel := context.WithTimeout(ctx, 10*time.Second)
+			defer dcancel()
+			specs, err := client.Database(name).ListCollectionSpecifications(dctx, bson.D{}, options.ListCollections().SetAuthorizedCollections(true))
+			if err != nil {
+				out[i].Error = err.Error()
+				return
+			}
+			list := make([]CollectionInfo, len(specs))
+			for j, spec := range specs {
+				list[j] = CollectionInfo{Name: spec.Name, Kind: spec.Type}
+			}
+			slices.SortFunc(list, func(a, b CollectionInfo) int { return strings.Compare(a.Name, b.Name) })
+			out[i].Collections = list
+		})
+	}
+	wg.Wait()
+	return out, ctx.Err()
+}
+
 // Disconnect closes the connection.
 func (s *Service) Disconnect() {
 	s.mu.Lock()

@@ -306,6 +306,75 @@ check('an ObjectId document deletes', await waitFor(`__t.bar().includes('Deleted
 peopleDiff = changedIds(peopleMid, snapshot('people'))
 check('only that ObjectId document went', peopleDiff.length === 1 && peopleDiff[0].includes(people[1]) && Object.keys(snapshot('people')).length === 1, peopleDiff)
 
+// 12b. ⌘P finds a collection in any database, as "database.collection", and opens it here; the other
+// database's orders is a tab of its own, and an edit there changes that database only.
+{
+const OTHER = 'spydb_test_e2e_other'
+const otherDump = (collection) => JSON.parse(execFileSync('go', ['run', './e2e/mongoseed', mongoUrl, 'dump', OTHER, collection], { cwd: root, encoding: 'utf8' }))
+const items = () => evaluate(`[...document.querySelectorAll('.palette-item .palette-name')].map((i) => i.innerText)`)
+const tabsBefore = await evaluate(`document.querySelectorAll('.tab').length`)
+await key('p', MOD)
+check('⌘P lists every database’s collections, as database.collection', await waitFor(`[...document.querySelectorAll('.palette-item .palette-name')].map((i) => i.innerText).includes('${OTHER}.only_other')`, 15000), await items())
+{ const list = await items()
+  check('…this database’s collections first; system.* not offered', list.indexOf(`${DB}.orders`) >= 0 && list.indexOf(`${DB}.orders`) < list.indexOf(`${OTHER}.orders`) && !list.some((n) => /\.system\./.test(n)), list) }
+await type('only_ot')
+await key('Enter')
+check('…Enter opens it here: a tab named after its database, with its one document', await waitFor(`document.querySelector('.tab.active .tab-title')?.innerText === '${OTHER}.only_other' && __t.rows('docs') === 1`, 15000),
+  await evaluate(`[document.querySelector('.tab.active .tab-title')?.innerText, __t.rows('docs')]`))
+check('…the sidebar stays on this database, and doesn’t mark the other’s collection', (await evaluate(`document.querySelector('.mongo-sidebar .db-picker-name')?.innerText`)) === DB && !(await evaluate(`!!document.querySelector('.mongo-sidebar .tree-item.active')`)),
+  await evaluate(`[document.querySelector('.mongo-sidebar .db-picker-name')?.innerText, document.querySelector('.mongo-sidebar .tree-item.active')?.innerText]`))
+await key('p', MOD)
+await type(`${OTHER}.orders`)
+await key('Enter')
+check('the other database’s orders: a tab of its own, with its own one document (OTHER), not this database’s 120',
+  await waitFor(`document.querySelector('.tab.active .tab-title')?.innerText === '${OTHER}.orders' && __t.rows('docs') === 1 && __t.pane().querySelector('.rows-pane .grid-wrap tbody')?.innerText.includes('OTHER')`, 15000),
+  await evaluate(`[document.querySelector('.tab.active .tab-title')?.innerText, __t.rows('docs')]`))
+check('…its tab says its database', (await evaluate(`document.querySelector('.tab.active')?.getAttribute('title')`)) === `${OTHER}.orders`, await evaluate(`document.querySelector('.tab.active')?.getAttribute('title')`))
+const thisBefore = snapshot('orders'), otherBefore = otherDump('orders')
+await evaluate(helpers)
+await editCell('1', 'status', 'EDITED HERE')
+await save()
+check('an edit there saves', await waitFor(`__t.bar().includes('Saved 1 document to orders')`), await evaluate(`[__t.bar(), __t.error()]`))
+{ const after = otherDump('orders')
+  check(`…to ${OTHER}.orders only: its document 1 changed`, JSON.stringify(changedIds(otherBefore, after)) === JSON.stringify([idOf(1)]) && after[idOf(1)].includes('"status":"EDITED HERE"'), changedIds(otherBefore, after)) }
+check(`…and ${DB}.orders not at all`, changedIds(thisBefore, snapshot('orders')).length === 0, changedIds(thisBefore, snapshot('orders')))
+// (The orders tab left open earlier is a duplicate, a tab of its own: ⌘P opens orders' own tab, which then closes again.)
+const nTabs = await evaluate(`document.querySelectorAll('.tab').length`)
+await key('p', MOD)
+await type('orders')
+await key('Enter')
+check(`⌘P "orders": this database’s comes first (its many documents), not the other’s one`,
+  await waitFor(`document.querySelector('.tab.active .tab-title')?.innerText === 'orders' && __t.rows('docs') > 1`, 15000), await evaluate(`[document.querySelector('.tab.active .tab-title')?.innerText, __t.rows('docs')]`))
+if ((await evaluate(`document.querySelectorAll('.tab').length`)) === nTabs + 1) {
+  await click(`document.querySelector('.tab.active .tab-close')`)
+  await waitFor(`document.querySelectorAll('.tab').length === ${nTabs}`)
+}
+// The sidebar's filter finds collections of the other databases too, under "In other databases".
+const sideFilter = `document.querySelector('.mongo-sidebar .sidebar-search input')`
+await click(sideFilter)
+await type('only_ot')
+check('the sidebar filter: nothing in this database, and "In other databases" has the other’s only_other',
+  await waitFor(`(() => { const sb = document.querySelector('.mongo-sidebar'); return sb.querySelector('.tree-section')?.innerText.toLowerCase() === 'in other databases' && [...sb.querySelectorAll('.tree-elsewhere .tree-item')].map((b) => b.innerText.trim()).join('|') === '${OTHER}.only_other' && /No collections in ${DB} match/.test(sb.innerText) })()`, 15000),
+  await evaluate(`document.querySelector('.mongo-sidebar .tree')?.innerText`))
+await key('Enter')
+check('…Enter goes to its tab, the one ⌘P opened (no second tab)', await waitFor(`document.querySelector('.tab.active .tab-title')?.innerText === '${OTHER}.only_other'`) && (await evaluate(`[...document.querySelectorAll('.tabbar .tab .tab-title')].filter((t) => t.innerText === '${OTHER}.only_other').length`)) === 1,
+  await evaluate(`[...document.querySelectorAll('.tabbar .tab .tab-title')].map((t) => t.innerText)`))
+await click(sideFilter); await key('Escape'); await type('ord') // Esc empties it (⌘A doesn't select in a plain input here)
+check('"ord": this database’s orders first, then the other’s, as database.orders', await waitFor(`(() => { const sb = document.querySelector('.mongo-sidebar'); const here = [...sb.querySelectorAll('.tree-items:not(.tree-elsewhere) .tree-item')].map((b) => b.innerText.split('~')[0].trim()); const there = [...sb.querySelectorAll('.tree-elsewhere .tree-item')].map((b) => b.innerText.trim()); return here.join('|') === 'orders' && there.join('|') === '${OTHER}.orders' })()`),
+  await evaluate(`document.querySelector('.mongo-sidebar .tree')?.innerText`))
+await key('ArrowDown'); await key('Enter')
+check('…↓ to the other’s and Enter: its tab', await waitFor(`document.querySelector('.tab.active .tab-title')?.innerText === '${OTHER}.orders'`), await evaluate(`document.querySelector('.tab.active .tab-title')?.innerText`))
+await click(sideFilter); await key('Escape')
+check('Esc empties the filter: this database’s collections only, no other section', await waitFor(`!document.querySelector('.mongo-sidebar .tree-section') && document.querySelector('.mongo-sidebar .sidebar-search input').value === ''`), null)
+for (const title of [`${OTHER}.orders`, `${OTHER}.only_other`]) {
+  const tab = `[...document.querySelectorAll('.tabbar .tab')].find((t) => t.querySelector('.tab-title')?.innerText === '${title}')`
+  await click(`${tab}.querySelector('.tab-close')`)
+  await waitFor(`!${tab}`)
+  await sleep(250)
+}
+check('both tabs close again', await waitFor(`document.querySelectorAll('.tab').length === ${tabsBefore}`), await evaluate(`document.querySelectorAll('.tab').length`))
+}
+
 // 13. Another database on the server: its own (no) tabs; back again.
 await click(`document.querySelector('.mongo-sidebar .db-picker-button')`)
 check('the picker lists this server’s databases', await waitFor(`[...document.querySelectorAll('.db-menu-item')].some((b) => b.innerText.trim() === '${DB}')`), null)

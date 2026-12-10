@@ -11,6 +11,7 @@ export type {
     Config,
     ConnectionInfo,
     ConnectionLists,
+    DatabaseCollections,
     Document,
     DocumentDelete,
     DocumentEdit,

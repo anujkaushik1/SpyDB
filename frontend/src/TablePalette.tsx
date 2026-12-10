@@ -2,41 +2,28 @@ import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
 import type { SchemaInfo, TableInfo } from '../bindings/github.com/anujkaushik1/SpyDB/postgres'
 import { SearchIcon, XIcon } from './icons'
 import { compactCount, Highlight, KindIcon, kindClass } from './tableMeta'
+import { rank } from './tableRank'
 
 const MAX_RESULTS = 50
-
-// Best matches first: exact name, then name prefix, then anywhere in the name,
-// then anywhere in "schema.name" (so "public.emp" also works).
-function rank(tables: TableInfo[], query: string) {
-  if (!query) return tables
-  const scored: { table: TableInfo; score: number }[] = []
-  for (const table of tables) {
-    const name = table.name.toLowerCase()
-    const score = name === query ? 0
-      : name.startsWith(query) ? 1
-      : name.includes(query) ? 2
-      : `${table.schema}.${name}`.toLowerCase().includes(query) ? 3
-      : -1
-    if (score >= 0) scored.push({ table, score })
-  }
-  return scored.sort((a, b) => a.score - b.score || a.table.name.localeCompare(b.table.name)).map((s) => s.table)
-}
 
 type Props = {
   schemas: SchemaInfo[]
   onOpen: (table: TableInfo) => void
   onClose: () => void
+  firstSchema?: string // among equal matches, this schema's first (MongoDB: the sidebar's database)
+  note?: string // a line above the keys: what is still loading, or couldn't be listed
+  noun?: string // what the list holds: "table" (the default) or "collection"
 }
 
 // ⌘P / Ctrl+P: type part of a table name, pick with ↑ ↓, open with Enter.
-export default function TablePalette({ schemas, onOpen, onClose }: Props) {
+export default function TablePalette({ schemas, onOpen, onClose, firstSchema, note, noun = 'table' }: Props) {
   const [query, setQuery] = useState('')
   const [index, setIndex] = useState(0)
   const input = useRef<HTMLInputElement>(null)
   const list = useRef<HTMLUListElement>(null)
 
   const q = query.trim().toLowerCase()
-  const matches = rank(schemas.flatMap((s) => s.tables ?? []), q).slice(0, MAX_RESULTS)
+  const matches = rank(schemas.flatMap((s) => s.tables ?? []), q, firstSchema).slice(0, MAX_RESULTS)
 
   useEffect(() => { input.current?.focus() }, [])
   useEffect(() => setIndex(0), [q])
@@ -62,7 +49,7 @@ export default function TablePalette({ schemas, onOpen, onClose }: Props) {
 
   return (
     <div className="palette-backdrop" onMouseDown={onClose}>
-      <div className="palette" role="dialog" aria-label="Go to table" onMouseDown={(e) => e.stopPropagation()}>
+      <div className="palette" role="dialog" aria-label={`Go to ${noun}`} onMouseDown={(e) => e.stopPropagation()}>
         <div className="palette-search">
           <SearchIcon />
           <input
@@ -70,8 +57,8 @@ export default function TablePalette({ schemas, onOpen, onClose }: Props) {
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={onKeyDown}
-            placeholder="Go to table…"
-            aria-label="Table name"
+            placeholder={`Go to ${noun}…`}
+            aria-label={`${noun[0].toUpperCase()}${noun.slice(1)} name`}
             aria-controls="palette-results"
             spellCheck={false}
             autoCapitalize="off"
@@ -104,8 +91,9 @@ export default function TablePalette({ schemas, onOpen, onClose }: Props) {
               {t.estimatedRows != null && <span className="tree-rows">~{compactCount(t.estimatedRows)}</span>}
             </li>
           ))}
-          {matches.length === 0 && <li className="palette-empty">No tables match “{query.trim()}”</li>}
+          {matches.length === 0 && <li className="palette-empty">{query.trim() ? `No ${noun}s match “${query.trim()}”` : `No ${noun}s`}</li>}
         </ul>
+        {note && <p className="palette-note" role="status">{note}</p>}
 
         <div className="palette-footer">
           <span><kbd>↑</kbd> <kbd>↓</kbd> move</span>

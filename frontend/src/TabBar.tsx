@@ -192,7 +192,8 @@ export default function TabBar({ tabs, activeId, onSelect, onClose, onDuplicate,
             onKeyDown={onKeyDown}
             onAuxClick={onAuxClick}
             onContextMenu={onContextMenu}
-            title={tab.kind === 'table' ? tableTooltip(tab.table) : tab.kind === 'compare' ? compareTooltip(tab.left, tab.right) : tab.title}
+            title={tab.kind === 'table' ? tableTooltip(tab.table) : tab.kind === 'compare' ? compareTooltip(tab.left, tab.right)
+              : tab.kind === 'mongo-collection' ? `${tab.database}.${tab.collection}` : tab.title}
           >
             <span className="tab-icon">
               {(tab.kind === 'query' || tab.kind === 'dynamo-query') && <CodeIcon />}

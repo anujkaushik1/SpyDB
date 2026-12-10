@@ -111,6 +111,24 @@ export interface ConnectionLists {
 }
 
 /**
+ * DatabaseCollections is one database's collections and views, for ⌘P,
+ * which finds a collection in any database.
+ */
+export interface DatabaseCollections {
+    "database": string;
+
+    /**
+     * A to Z; names and kinds only (no counts)
+     */
+    "collections": CollectionInfo[] | null;
+
+    /**
+     * why this database couldn't be listed, or ""
+     */
+    "error": string;
+}
+
+/**
  * Document is one document as the grid shows it.
  */
 export interface Document {

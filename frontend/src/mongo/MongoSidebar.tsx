@@ -6,6 +6,7 @@ import { isMac } from '../platform'
 import { SidebarResizer, useSidebarWidth } from '../resize'
 import { compactCount, Highlight } from '../tableMeta'
 import { useDismiss } from '../useDismiss'
+import { elsewhereMatches, type CollectionLike } from './collectionPalette'
 import { mongoLabel, mongoTarget } from './mongoConnection'
 
 type Props = {
@@ -15,7 +16,10 @@ type Props = {
   error: string | null
   onRefresh: () => void
   activeCollection: string | null // the collection in the active tab
-  onOpenCollection: (name: string) => void
+  onOpenCollection: (name: string, database?: string) => void // database: another than the sidebar's
+  others: { database: string; collections: CollectionLike[] }[] // the other databases' collections, once listed
+  othersNote: string // what of them is still loading, or couldn't be listed
+  onWantOthers: () => void // the filter got focus: list the other databases (again)
   onOpenPalette: () => void // Ctrl+P / ⌘P: go to a collection
   onSwitchDatabase: (name: string) => Promise<void> // throws if it can't
   onSwitchConnection: (connection: SavedConnection) => Promise<void> // likewise
@@ -26,7 +30,12 @@ type Props = {
 // MongoDB's sidebar once connected: the database picker on top, the open
 // database's collections (with about how many documents each has), a filter,
 // and the server at the bottom. Same look as Postgres's; ↑ / ↓ and Enter
-// work in the filter.
+// work in the filter. The filter also finds collections of the other
+// databases ("In other databases"), which open here as database.collection.
+
+// A row of the list: a collection of the sidebar's database, or of another.
+type Item = { database: string; name: string; kind: string; count?: number | null; here: boolean }
+const keyOf = (i: Item) => `${i.database}\u0000${i.name}`
 export default function MongoSidebar(props: Props) {
   const { connection, collections, loading, error, onRefresh, activeCollection, onOpenCollection } = props
   const [filter, setFilter] = useState('')
@@ -35,26 +44,46 @@ export default function MongoSidebar(props: Props) {
   const tree = useRef<HTMLDivElement>(null)
 
   const query = filter.trim().toLowerCase()
-  const shown = (collections ?? []).filter((c) => !query || c.name.toLowerCase().includes(query))
-  const current = shown.find((c) => c.name === highlighted) ?? (query ? shown[0] : undefined)
+  const shown: Item[] = (collections ?? []).filter((c) => !query || c.name.toLowerCase().includes(query))
+    .map((c) => ({ database: connection.database, name: c.name, kind: c.kind, count: c.count, here: true }))
+  const elsewhere: Item[] = elsewhereMatches(props.others, query).map((h) => ({ ...h, here: false }))
+  const items = [...shown, ...elsewhere]
+  const current = items.find((i) => keyOf(i) === highlighted) ?? (query ? items[0] : undefined)
+  const open = (i: Item) => onOpenCollection(i.name, i.here ? undefined : i.database)
 
   useEffect(() => {
     tree.current?.querySelector('.tree-item.highlighted')?.scrollIntoView({ block: 'nearest' })
-  }, [current?.name])
+  }, [current && keyOf(current)])
 
   const navigate = (e: KeyboardEvent) => {
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault()
-      if (shown.length === 0) return
+      if (items.length === 0) return
       const step = e.key === 'ArrowDown' ? 1 : -1
-      const i = current ? shown.indexOf(current) : -1
-      const next = i === -1 ? (step === 1 ? 0 : shown.length - 1) : Math.min(Math.max(i + step, 0), shown.length - 1)
-      setHighlighted(shown[next].name)
+      const i = current ? items.indexOf(current) : -1
+      const next = i === -1 ? (step === 1 ? 0 : items.length - 1) : Math.min(Math.max(i + step, 0), items.length - 1)
+      setHighlighted(keyOf(items[next]))
     } else if (e.key === 'Enter' && current) {
       e.preventDefault()
-      onOpenCollection(current.name)
+      open(current)
     }
   }
+  const row = (i: Item) => (
+    <li key={keyOf(i)}>
+      <button type="button"
+              className={['tree-item', i.here && i.name === activeCollection && 'active', current && keyOf(i) === keyOf(current) && 'highlighted'].filter(Boolean).join(' ')}
+              onClick={() => {
+                setHighlighted(keyOf(i))
+                open(i)
+                if (!tree.current?.contains(document.activeElement)) tree.current?.focus({ preventScroll: true })
+              }}
+              title={`${i.database}.${i.name} · ${i.kind}${i.count != null ? ` · about ${i.count.toLocaleString()} documents` : ''}`}>
+        <span className={i.kind === 'view' ? 'tree-icon kind-view' : 'tree-icon kind-table'}>{i.kind === 'view' ? <EyeIcon /> : <TableIcon />}</span>
+        <span className="tree-label">{!i.here && <span className="tree-db">{i.database}.</span>}<Highlight text={i.name} query={query} /></span>
+        {i.count != null && <span className="tree-rows">~{compactCount(i.count)}</span>}
+      </button>
+    </li>
+  )
 
   return (
     <aside className="sidebar mongo-sidebar" aria-label="MongoDB collections" style={{ flexBasis: width }}>
@@ -76,6 +105,7 @@ export default function MongoSidebar(props: Props) {
           type="text"
           value={filter}
           onChange={(e) => { setFilter(e.target.value); setHighlighted(null) }}
+          onFocus={props.onWantOthers}
           onKeyDown={(e) => {
             if (e.key === 'Escape') { setFilter(''); setHighlighted(null) } else navigate(e)
           }}
@@ -99,27 +129,15 @@ export default function MongoSidebar(props: Props) {
         )}
         {!error && !collections && <p className="tree-message">Loading…</p>}
         {!error && collections && shown.length === 0 && (
-          <p className="tree-message">{query ? `No collections match “${filter.trim()}”` : `No collections in ${connection.database} yet`}</p>
+          <p className="tree-message">{query ? `No collections in ${connection.database} match “${filter.trim()}”` : `No collections in ${connection.database} yet`}</p>
         )}
-        {!error && shown.length > 0 && (
-          <ul className="tree-items">
-            {shown.map((c) => (
-              <li key={c.name}>
-                <button type="button"
-                        className={['tree-item', c.name === activeCollection && 'active', c === current && 'highlighted'].filter(Boolean).join(' ')}
-                        onClick={() => {
-                          setHighlighted(c.name)
-                          onOpenCollection(c.name)
-                          if (!tree.current?.contains(document.activeElement)) tree.current?.focus({ preventScroll: true })
-                        }}
-                        title={`${connection.database}.${c.name} · ${c.kind}${c.count != null ? ` · about ${c.count.toLocaleString()} documents` : ''}`}>
-                  <span className={c.kind === 'view' ? 'tree-icon kind-view' : 'tree-icon kind-table'}>{c.kind === 'view' ? <EyeIcon /> : <TableIcon />}</span>
-                  <span className="tree-label"><Highlight text={c.name} query={query} /></span>
-                  {c.count != null && <span className="tree-rows">~{compactCount(c.count)}</span>}
-                </button>
-              </li>
-            ))}
-          </ul>
+        {!error && shown.length > 0 && <ul className="tree-items">{shown.map(row)}</ul>}
+        {query && (elsewhere.length > 0 || props.othersNote) && (
+          <>
+            <p className="tree-section">In other databases</p>
+            {elsewhere.length > 0 && <ul className="tree-items tree-elsewhere">{elsewhere.map(row)}</ul>}
+            {props.othersNote && <p className="tree-message">{props.othersNote}</p>}
+          </>
         )}
       </div>
 

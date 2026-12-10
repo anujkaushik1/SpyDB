@@ -107,6 +107,18 @@ func main() {
 	if _, err := db.Collection("bulk").InsertMany(ctx, bulk); err != nil {
 		fail(err.Error())
 	}
+	// Each other database gets an orders of its own (one document, status
+	// OTHER: same name, other data) and a collection only it has, for ⌘P
+	// across databases.
+	for _, name := range names[1:] {
+		other := client.Database(name)
+		if _, err := other.Collection("orders").InsertOne(ctx, bson.D{{Key: "_id", Value: int32(1)}, {Key: "status", Value: "OTHER"}, {Key: "total", Value: int64(7)}}); err != nil {
+			fail(err.Error())
+		}
+		if _, err := other.Collection("only_other").InsertOne(ctx, bson.D{{Key: "_id", Value: int32(1)}, {Key: "note", Value: "only here"}}); err != nil {
+			fail(err.Error())
+		}
+	}
 }
 
 // set changes one field of one document, as another person or program

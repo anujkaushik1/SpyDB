@@ -104,6 +104,16 @@ export function ForgetRun(tab: string): $CancellablePromise<void> {
 }
 
 /**
+ * ListAllCollections lists the collections and views of every database this
+ * user may use (ListDatabases), a few databases at a time, each with a time
+ * limit of its own: a database that refuses or is slow is named in its
+ * Error, and the others are still listed. No documents are read or counted.
+ */
+export function ListAllCollections(): $CancellablePromise<$models.DatabaseCollections[] | null> {
+    return $Call.ByID(3902739172);
+}
+
+/**
  * ListCollections lists the open database's collections and views, A to Z,
  * each collection with its document count from the server's metadata
  * (estimatedDocumentCount: no documents are read).
