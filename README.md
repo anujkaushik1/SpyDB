@@ -1,6 +1,6 @@
 # SpyDB
 
-A fast, lightweight desktop client for Postgres, DynamoDB, ClickHouse and MongoDB on macOS, Ubuntu and Windows, built with Go ([Wails v3](https://v3.wails.io/)) and React. The whole app is 21 MB.
+A fast, lightweight desktop client for Postgres, DynamoDB, ClickHouse, MongoDB and Redis, and for data files (CSV, Excel, Parquet, JSON and DuckDB), on macOS, Ubuntu and Windows. It is built with Go ([Wails v3](https://v3.wails.io/)) and React. The Mac app is 99 MB; DuckDB, which runs the Files workspace, is most of that.
 
 ## Install or update
 
@@ -55,6 +55,7 @@ SpyDB checks for a newer release each time it opens and offers to install it. To
 - **UPDATE shows what it changed:** SpyDB adds `RETURNING *` when that's safe, and the returned rows are editable once committed.
 - **Saved queries** in a left rail, shared by all connections.
 - **Active connections:** everyone connected to the server, with their state and current or last query.
+- **Monitor** (the chart button at the bottom of the sidebar): connections, transactions per second, cache hit rate, the longest query, lock waits and size, with graphs over 5 minutes to 1 hour; the queries that take the most time (from `pg_stat_statements`, with how to turn it on); the sessions now, with who blocks whom, Cancel query and End session; the tables with the most full reads and dead rows. It reads only while its tab is on screen, in a read-only transaction.
 
 ### DynamoDB
 
@@ -84,15 +85,37 @@ SpyDB checks for a newer release each time it opens and offers to install it. To
 - **Queries:** `</>` in a collection tab, or ⌘T / Ctrl+T for a query tab, in mongosh's syntax: `db.orders.find({status: "PAID"}).sort({_id: -1})`, `aggregate`, `countDocuments`, `distinct`, `insertOne` / `insertMany`, `updateOne` / `updateMany`, `replaceOne`, `deleteOne` / `deleteMany`, with `ObjectId(…)`, `ISODate(…)`, `NumberLong(…)` and the like. Results come 50 at a time; `find` results are editable. Esc cancels.
 - **Export** filtered documents or a whole collection to CSV or Excel.
 
+### Redis
+
+- **Connect** with host, port, user, password and database number, directly or through an SSH tunnel (a password, a key file, your `~/.ssh` keys or the SSH agent). SpyDB keeps a new SSH host key only after the sign-in works, and shows it to you once.
+- **Browse** the keys as a tree split on `:`. SpyDB reads them with `SCAN`, never `KEYS`, so a big database does not stop. Search the keys, and pick the database at the top of the sidebar.
+- **Edit every type:** strings (JSON shown indented; binary values read-only), hashes, lists, sets, sorted sets and streams. Add, change and delete fields, items and members. Each change is refused if the value changed after you read it. Set or remove an expiry, rename a key (`RENAMENX`, so it never overwrites a key), make a new key, delete one key or several.
+- **Console:** type any Redis command. SpyDB asks first before `KEYS`, `FLUSHDB` and the like, and refuses commands that would hang or change its own connection.
+- **Monitor:** memory, commands per second, hit rate, clients and keys; the commands that take the most time (without the Monitor's own reads); the slow log; the clients, with End client.
+
+### Files (CSV, Excel, Parquet, JSON and DuckDB)
+
+Open data files and work on them with SQL. [DuckDB](https://duckdb.org/) runs inside SpyDB: no server, nothing to install.
+
+- **Open** files from the Files screen (the rail's **Fi**), from Add files in the sidebar, or with **Open with SpyDB**: right-click a file in Finder, the Ubuntu file manager or File Explorer. SpyDB is in the Open with list for CSV, TSV, Excel (`.xlsx`), Parquet, JSON, JSON Lines and DuckDB files. It never makes itself a file's default program.
+- **Each file becomes a table** in one workspace, so you can join a CSV with an Excel sheet in one query. Each Excel sheet becomes a table of its own. A file up to 256 MB (32 MB compressed) is copied in, so you can edit it at once. A bigger file is read from disk, read-only; right-click it → Import as table to edit it.
+- **Column names that need no quotes:** a header such as `CUSTOMER ID` becomes `customer_id`, and SpyDB tells you which names it changed. The file itself does not change. If you write a column in single quotes (`ORDER BY 'name'`), SpyDB tells you that single quotes make text, not a column.
+- **Search this Mac / PC:** press ⌘P / Ctrl+P on the Files screen and type part of a file name. SpyDB finds data files anywhere on the computer and opens the one you pick. On a Mac, it uses Spotlight. On Ubuntu and Windows, it makes its own list of data files in the background (it skips system and hidden folders), so each search takes milliseconds.
+- **Edit** in table tabs, and in the results of a plain `SELECT` from one table (`SELECT * FROM clients WHERE code > 1`), as with Postgres. Joins, `GROUP BY`, `DISTINCT` and calculated columns stay read-only, with the reason shown.
+- **Save to disk:** in a workspace in memory, ⌘S / Ctrl+S saves a table tab's edits to the file the table came from, without asking (CSV, Parquet, or an Excel workbook with one sheet). Edits in a query result go into the table, and then SpyDB asks for a different file for the query's rows; the original file does not change. The Save button at the bottom of the sidebar saves the rows on screen (a query result or a table) as CSV or Excel, or the whole workspace as a DuckDB database.
+- **DuckDB databases:** open a `.duckdb` file, or make a new one. Its tables keep every change. **Save as DuckDB database** puts a workspace in memory into a file. SpyDB does not let you open a database over a workspace with unsaved tables.
+- **Recent files** are listed on the Files screen. A CSV that is not UTF-8 is read as Latin-1, with a note.
+
 ### Your data stays on your computer
 
-SpyDB has no server and no account. It talks only to the databases you connect to. Saved connections (passwords included, for Postgres, ClickHouse and MongoDB), saved queries and saved AWS access keys live in one folder on your computer, readable only by your user: `~/Library/Application Support/SpyDB` on a Mac, `~/.config/SpyDB` on Ubuntu, `%AppData%\SpyDB` on Windows. Nothing is sent anywhere else, and SpyDB never writes to `~/.aws`.
+SpyDB has no server and no account. It talks only to the databases you connect to. Saved connections (passwords included, for Postgres, ClickHouse, MongoDB and Redis), saved queries, saved AWS access keys, recent files and the app's log (`spydb.log`) live in one folder on your computer, readable only by your user: `~/Library/Application Support/SpyDB` on a Mac, `~/.config/SpyDB` on Ubuntu, `%AppData%\SpyDB` on Windows. Nothing is sent anywhere else, and SpyDB never writes to `~/.aws`. Files you open stay where they are: SpyDB writes a file only when you save to it.
 
 ### All of them together
 
-- **One connect screen:** the left sidebar lists every saved connection under its database's heading (PostgreSQL, DynamoDB's AWS profiles, ClickHouse, MongoDB), each with its logo. Click one to see it in its form, double-click to connect.
+- **One connect screen:** the left sidebar lists every saved connection under its database's heading (PostgreSQL, DynamoDB's AWS profiles, ClickHouse, MongoDB, Redis), each with its logo. Click one to see it in its form, double-click to connect.
 - **The left rail** has a button per database, lit in its colour when that's the one on screen, with a green dot on each that's connected.
-- **Switch without disconnecting:** each database stays connected, with its tabs as you left them, while you use another. Postgres, DynamoDB, ClickHouse and MongoDB are separate parts of the app that share only the grid, tabs and dialogs: nothing one does reaches another.
+- **Switch without disconnecting:** each database stays connected, with its tabs as you left them, while you use another. Postgres, DynamoDB, ClickHouse, MongoDB, Redis and Files are separate parts of the app that share only the grid, tabs and dialogs: nothing one does reaches another.
+- **Keyboard shortcuts:** the ⋯ menu → Keyboard shortcuts (⌘, / Ctrl+,) lists every action with its keys. Click a key and press a new one (for example ⌘P → ⌘K). SpyDB warns you when another action has that key, and refuses system keys such as ⌘C and ⌘Q. ⌘W / Ctrl+W closes the active tab and asks first when it has unsaved edits.
 - **Themes:** the palette button at the bottom of the rail lists 81: SpyDB Dark and Light, VS Code's own (Dark+, Light+, Monokai, Solarized…), the most used VS Code themes (One Dark Pro, Dracula, GitHub, Catppuccin, Tokyo Night, Nord, Gruvbox, Material…) and Beekeeper Studio's. Type to search, ↑ ↓ to see each one at once, Enter to keep it. Every theme is checked to keep text and values readable.
 - **Compare:** right-click a table (or collection) tab → Compare puts it on both sides of a new tab. Pick another table on either side; each side has its own filters, pages, edits, deletes and SQL, and touches only its own table. Drag the divider (or focus it and use ← →; double-click for half and half).
 - **Zoom:** pinch on a Mac trackpad to magnify the window around your fingers, as in Safari; ⌘+ / ⌘- / ⌘0 (Ctrl on Linux and Windows) too.
@@ -122,11 +145,13 @@ Lower is better in every row.
 
 | | SpyDB | Beekeeper | Better |
 |---|---:|---:|---|
-| Install size | 21 MB | 778 MB | SpyDB 36× smaller |
+| Install size | 21 MB* | 778 MB | SpyDB 36× smaller |
 | Window on screen after launch | 0.46 s | 1.29 s | SpyDB 2.8× faster |
 | CPU used while launching | 0.76 s | 2.55 s | SpyDB 3.3× less |
 | Memory after launch, all processes | 112 MB | 532 MB | SpyDB 4.8× less |
 | CPU while idle | 0.12 % | 3.47 % | SpyDB 29× less |
+
+\* Since 0.4.0, SpyDB has DuckDB inside it for the Files workspace, and the Mac app is 99 MB: still about 8× smaller than Beekeeper. The other figures were measured before that.
 
 ### Speed
 
@@ -214,7 +239,7 @@ How many times the app sent something to Postgres and waited for the answer. Low
 
 - Go 1.26+, Node.js 22.12+
 - Wails CLI: `go install github.com/wailsapp/wails/v3/cmd/wails3@latest`
-- On macOS, cgo must use Apple clang: if your shell sets `CC` to GNU gcc, prefix commands with `CC=clang CXX=clang++`.
+- cgo (DuckDB is a C++ library). On macOS, cgo must use Apple clang: if your shell sets `CC` to GNU gcc, prefix commands with `CC=clang CXX=clang++`. On Windows, use MinGW-w64 gcc (DuckDB's Windows library is a MinGW build).
 
 ## Develop, test, build
 
@@ -225,13 +250,16 @@ SPYDB_TEST_DATABASE=mydb go test ./...    # Go tests against a local Postgres (t
 SPYDB_DYNAMO_LOCAL=http://127.0.0.1:8000 go test ./dynamo/   # DynamoDB writes, against DynamoDB Local (docker run -p 8000:8000 amazon/dynamodb-local)
 SPYDB_CLICKHOUSE=http://127.0.0.1:8123 go test ./clickhouse/   # against a local ClickHouse (docker run -p 8123:8123 clickhouse/clickhouse-server); it makes and uses the database spydb_test
 SPYDB_MONGO_URL=mongodb://127.0.0.1:27017 go test ./mongodb/   # MongoDB, in databases named spydb_test_* it makes and drops (docker run -p 27017:27017 mongo:8.0)
-go build -tags server -o bin/spydb-server . && E2E_PG_USER=me E2E_PG_DB=mydb node e2e/run.mjs   # the app in headless Chrome: postgres, dynamo, clickhouse (E2E_CH) and mongo (E2E_MONGO_URL)
+SPYDB_REDIS=127.0.0.1:6379 go test ./redisdb/   # Redis, only keys named spydb_test:* (docker run -p 6379:6379 redis:7)
+go test ./filesdb/                        # Files (DuckDB): needs nothing, it makes its own files
+go build -tags server -o bin/spydb-server . && E2E_PG_USER=me E2E_PG_DB=mydb node e2e/run.mjs   # the app in headless Chrome: postgres, dynamo, clickhouse (E2E_CH), mongo (E2E_MONGO_URL), redis (E2E_REDIS) and duckdb (Files)
 E2E_DDB=http://127.0.0.1:8000 node e2e/bench.mjs   # times the app against DynamoDB Local, checking every step
 wails3 build                              # binary in bin/
 wails3 task package                       # macOS app bundle in bin/spydb.app
 ```
 
-The end-to-end tests click through the real app in headless Chrome against test databases with made-up data; GitHub runs them on Ubuntu 22.04 and 24.04, Windows and macOS on every push, with Postgres, DynamoDB Local and MongoDB on each and ClickHouse on Ubuntu and macOS (it has no Windows build, and its Linux build doesn't run under the WSL the runners have; its code is plain HTTP, the same on every OS).
+The end-to-end tests click through the real app in headless Chrome against test databases with made-up data; GitHub runs them on Ubuntu 22.04 and 24.04, Windows and macOS on every push, with Postgres, DynamoDB Local, MongoDB, Redis and the Files tests on each and ClickHouse on Ubuntu and macOS (it has no Windows build, and its Linux build doesn't run under the WSL the runners have; its code is plain HTTP, the same on every OS). They also start the real app with a file, as Open with SpyDB does, on each OS.
+
 ## Building for Ubuntu and Windows
 
 ```sh
