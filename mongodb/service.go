@@ -12,6 +12,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/anujkaushik1/SpyDB/reopen"
+
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
@@ -99,7 +101,43 @@ func (s *Service) Connect(cfg Config) (ConnectionInfo, error) {
 		go old.Disconnect(context.Background())
 	}
 	s.recordRecent(cfg)
+	reopen.Keep(reopenName, reopenEntry{Config: cfg, Database: info.Database})
 	return info, nil
+}
+
+// reopenName is MongoDB's entry in the connections SpyDB reopens (reopen):
+// the config connected with, and the database open (SwitchDatabase changes
+// it without a new connection).
+const reopenName = "mongo"
+
+type reopenEntry struct {
+	Config   Config `json:"config"`
+	Database string `json:"database"`
+}
+
+// Reopen connects again to the server that was open when SpyDB quit
+// (reopen), on the database that was open: nil when none was. When a
+// connection is open (the window reloaded), it is that one. A failed
+// connect keeps the entry, so the next start tries again.
+func (s *Service) Reopen() (*ConnectionInfo, error) {
+	if info := s.ActiveConnection(); info != nil {
+		return info, nil
+	}
+	var e reopenEntry
+	if !reopen.Entry(reopenName, &e) {
+		return nil, nil
+	}
+	info, err := s.Connect(e.Config)
+	if err != nil {
+		hosts, _, _ := e.Config.target()
+		return nil, fmt.Errorf("Couldn't reopen MongoDB %s: %s", hosts, err.Error())
+	}
+	if e.Database != "" && e.Database != info.Database {
+		if switched, err := s.SwitchDatabase(e.Database); err == nil {
+			info = switched
+		}
+	}
+	return &info, nil
 }
 
 // open connects with cfg and checks the server answers.
@@ -198,6 +236,7 @@ func (s *Service) SwitchDatabase(name string) (ConnectionInfo, error) {
 	info := *s.info
 	info.Database = name
 	s.info = &info
+	reopen.Keep(reopenName, reopenEntry{Config: s.cfg, Database: name})
 	return info, nil
 }
 
@@ -307,8 +346,16 @@ func (s *Service) ListAllCollections(ctx context.Context) ([]DatabaseCollections
 	return out, ctx.Err()
 }
 
-// Disconnect closes the connection.
+// Disconnect closes the connection. The next start opens nothing for
+// MongoDB (reopen).
 func (s *Service) Disconnect() {
+	reopen.Forget(reopenName)
+	s.disconnect()
+}
+
+// disconnect is Disconnect without forgetting the connection: SpyDB quits,
+// and its next start reopens it.
+func (s *Service) disconnect() {
 	s.mu.Lock()
 	client := s.client
 	s.client, s.info = nil, nil
@@ -332,7 +379,7 @@ func (s *Service) ActiveConnection() *ConnectionInfo {
 
 // ServiceShutdown closes the connection when SpyDB quits.
 func (s *Service) ServiceShutdown() error {
-	s.Disconnect()
+	s.disconnect()
 	return nil
 }
 

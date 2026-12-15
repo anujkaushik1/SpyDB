@@ -20,6 +20,7 @@ export type {
     HistoryEntry,
     HistoryPage,
     HistoryQuery,
+    Reopening,
     SQLFile,
     SessionState
 } from "./models.js";

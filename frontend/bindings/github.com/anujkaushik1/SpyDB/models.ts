@@ -78,6 +78,23 @@ export interface HistoryQuery {
 }
 
 /**
+ * Reopening is what SpyDB opens at its start (reopen/): the databases with
+ * a connection open when it quit, and the one the window showed. Empty in
+ * a second window, and in one started for files (main.go).
+ */
+export interface Reopening {
+    /**
+     * postgres, clickhouse, mongo, redis, dynamo, files
+     */
+    "engines": string[] | null;
+
+    /**
+     * "" when none is kept
+     */
+    "shown": string;
+}
+
+/**
  * SQLFile is a SQL file that Import SQL File… read: its name and its text.
  */
 export interface SQLFile {

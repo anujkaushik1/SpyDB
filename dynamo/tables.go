@@ -9,6 +9,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/anujkaushik1/SpyDB/reopen"
+
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
@@ -30,6 +32,14 @@ const defaultRegion = "us-east-1"
 // with the keys or the sign-in the CLI left there, so SpyDB copies and
 // stores nothing. Nothing goes to AWS yet; ListTables is the first call.
 func (s *Service) Connect(ctx context.Context, profile string) (Connection, error) {
+	c, err := s.connect(ctx, profile)
+	if err == nil {
+		s.keepOpen(profile)
+	}
+	return c, err
+}
+
+func (s *Service) connect(ctx context.Context, profile string) (Connection, error) {
 	if strings.HasPrefix(profile, keysPrefix) {
 		return s.connectWithKeys(profile)
 	}
@@ -89,11 +99,81 @@ func (s *Service) connectWithKeys(profile string) (Connection, error) {
 }
 
 // Disconnect stops showing DynamoDB; you're back on the sign-in screen.
-// Keys signed in with are forgotten (saved ones stay in their file).
+// Keys signed in with are forgotten (saved ones stay in their file). The
+// next start opens nothing for DynamoDB (reopen).
 func (s *Service) Disconnect() {
+	reopen.Forget(reopenName)
 	s.mu.Lock()
-	s.client, s.tables, s.keys = nil, nil, nil
+	s.client, s.tables, s.keys, s.keysID = nil, nil, nil, ""
 	s.mu.Unlock()
+}
+
+// reopenName is DynamoDB's entry in the connections SpyDB reopens (reopen):
+// a profile's name, or saved keys' id. Keys typed in and not saved aren't
+// kept anywhere, so those connections aren't reopened.
+const reopenName = "dynamo"
+
+type reopenEntry struct {
+	Profile string `json:"profile,omitempty"`
+	Keys    string `json:"keys,omitempty"` // SavedKeys.ID
+}
+
+// Reopened is a DynamoDB connection reopened at the start, and who it is.
+type Reopened struct {
+	Connection Connection  `json:"connection"`
+	Identity   AWSIdentity `json:"identity"`
+}
+
+func (s *Service) keepOpen(profile string) {
+	s.mu.Lock()
+	keysID := s.keysID
+	s.mu.Unlock()
+	switch {
+	case !strings.HasPrefix(profile, keysPrefix):
+		reopen.Keep(reopenName, reopenEntry{Profile: profile})
+	case keysID != "":
+		reopen.Keep(reopenName, reopenEntry{Keys: keysID})
+	default:
+		reopen.Forget(reopenName)
+	}
+}
+
+// Reopen signs in again with the profile (or saved keys) that was open
+// when SpyDB quit, and connects: nil when none was. It never opens AWS's
+// sign-in page: when the profile's sign-in has run out, it says to sign in
+// again, and keeps the entry for the next start.
+func (s *Service) Reopen(ctx context.Context) (*Reopened, error) {
+	var e reopenEntry
+	if !reopen.Entry(reopenName, &e) {
+		return nil, nil
+	}
+	ctx, done := s.cancellable(ctx)
+	defer done()
+	var identity AWSIdentity
+	profile := e.Profile
+	if e.Keys != "" {
+		id, err := s.SavedKeySignIn(ctx, e.Keys)
+		if err != nil {
+			return nil, fmt.Errorf("Couldn't reopen DynamoDB with your saved keys: %s", err.Error())
+		}
+		s.mu.Lock()
+		if s.keys != nil {
+			profile = keysPrefix + s.keys.Name
+		}
+		s.mu.Unlock()
+		identity = id
+	} else {
+		id, err := s.signIn(ctx, profile, false)
+		if err != nil {
+			return nil, fmt.Errorf("Couldn't reopen DynamoDB (%s): %s", profile, cancelledOr(ctx, err).Error())
+		}
+		identity = id
+	}
+	c, err := s.Connect(ctx, profile)
+	if err != nil {
+		return nil, fmt.Errorf("Couldn't reopen DynamoDB (%s): %s", profile, err.Error())
+	}
+	return &Reopened{Connection: c, Identity: identity}, nil
 }
 
 // ListTables lists the tables in the connected region by name, in AWS's

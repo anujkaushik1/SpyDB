@@ -80,7 +80,8 @@ export function ChooseTableFile(schema: string, table: string): $CancellableProm
 }
 
 /**
- * Close closes the workspace (a workspace in memory loses its tables).
+ * Close closes the workspace (a workspace in memory loses its tables). The
+ * next start opens nothing for Files (reopen).
  */
 export function Close(): $CancellablePromise<void> {
     return $Call.ByID(2294812823);
@@ -135,6 +136,15 @@ export function ForgetRecent(path: string): $CancellablePromise<void> {
  */
 export function ForgetRun(tab: string): $CancellablePromise<void> {
     return $Call.ByID(3741476061, tab);
+}
+
+/**
+ * HasPending tells if the system asked SpyDB to open files (Open with
+ * SpyDB): that window starts with them, not with the connections of the
+ * last time.
+ */
+export function HasPending(): $CancellablePromise<boolean> {
+    return $Call.ByID(2671283534);
 }
 
 /**
@@ -206,6 +216,17 @@ export function PendingFiles(): $CancellablePromise<string[] | null> {
  */
 export function RecentFiles(): $CancellablePromise<$models.RecentFile[] | null> {
     return $Call.ByID(3929381429);
+}
+
+/**
+ * Reopen opens the workspace that was open when SpyDB quit: nil when none
+ * was, or when the system asked SpyDB to open files (they make the
+ * workspace instead). When a workspace is open (the window reloaded), it is
+ * that one. A file that fails to open keeps the entry, so the next start
+ * tries again (a disk not plugged in).
+ */
+export function Reopen(): $CancellablePromise<$models.Opened | null> {
+    return $Call.ByID(270820668);
 }
 
 /**

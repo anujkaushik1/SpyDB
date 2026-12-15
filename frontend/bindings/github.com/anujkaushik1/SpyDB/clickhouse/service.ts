@@ -69,6 +69,7 @@ export function DescribeTable(schema: string, table: string): $CancellablePromis
 /**
  * Disconnect stops a running query and forgets the open connection. It
  * does nothing if none is open.
+ * The next start opens nothing for ClickHouse (reopen).
  */
 export function Disconnect(): $CancellablePromise<void> {
     return $Call.ByID(1563627562);
@@ -142,6 +143,16 @@ export function ListTables(): $CancellablePromise<$models.SchemaInfo[] | null> {
  */
 export function PlanValueSearch(q: $models.ValueSearch): $CancellablePromise<$models.SearchTarget[] | null> {
     return $Call.ByID(465779260, q);
+}
+
+/**
+ * Reopen connects again to the database that was open when SpyDB quit
+ * (reopen): nil when none was. When a connection is open (the window
+ * reloaded), it is that one. A failed connect keeps the entry, so the next
+ * start tries again.
+ */
+export function Reopen(): $CancellablePromise<$models.ConnectionInfo | null> {
+    return $Call.ByID(1322274341);
 }
 
 /**

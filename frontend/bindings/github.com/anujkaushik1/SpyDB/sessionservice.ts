@@ -20,6 +20,15 @@ import { Call as $Call, CancellablePromise as $CancellablePromise } from "@wails
 import * as $models from "./models.js";
 
 /**
+ * Reopening lists the connections to open at the start. Each database's
+ * service opens its own (DBService.Reopen and the others): the passwords
+ * stay in Go.
+ */
+export function Reopening(): $CancellablePromise<$models.Reopening> {
+    return $Call.ByID(4068038652);
+}
+
+/**
  * SaveSession keeps the tabs of one connection in place of the ones kept
  * before. No tabs: the connection's kept tabs go.
  */
@@ -33,4 +42,11 @@ export function SaveSession(key: string, state: $models.SessionState): $Cancella
  */
 export function Session(key: string): $CancellablePromise<$models.SessionState> {
     return $Call.ByID(2714928123, key);
+}
+
+/**
+ * SetShown keeps the database the window shows, to show it at the next start.
+ */
+export function SetShown(engine: string): $CancellablePromise<void> {
+    return $Call.ByID(2280520100, engine);
 }

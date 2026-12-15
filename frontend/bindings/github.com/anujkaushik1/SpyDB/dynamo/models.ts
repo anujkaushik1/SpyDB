@@ -333,6 +333,14 @@ export interface PartiQLResult {
 }
 
 /**
+ * Reopened is a DynamoDB connection reopened at the start, and who it is.
+ */
+export interface Reopened {
+    "connection": Connection;
+    "identity": AWSIdentity;
+}
+
+/**
  * SavedKeys is a saved pair as listed: the secret stays in the file.
  */
 export interface SavedKeys {

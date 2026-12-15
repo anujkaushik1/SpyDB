@@ -121,6 +121,7 @@ func (s *Service) OpenFile(path string) (Opened, error) {
 		return Opened{}, err
 	}
 	s.remember(abs, kind)
+	s.openedFile(abs)
 	info := s.ActiveConnection()
 	if info == nil {
 		return Opened{}, errors.New("The workspace closed meanwhile.")
@@ -543,6 +544,7 @@ func (s *Service) AddPending(paths ...string) {
 	for _, p := range paths {
 		if abs, err := filepath.Abs(p); err == nil && FileKind(abs) != "" {
 			s.pending = append(s.pending, abs)
+			s.gotFiles = true
 		}
 	}
 }

@@ -21,6 +21,7 @@ export type {
     ItemsPage,
     KeyCount,
     PartiQLResult,
+    Reopened,
     SavedKeys,
     Shown,
     TableDetails,

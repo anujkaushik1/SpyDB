@@ -19,6 +19,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/anujkaushik1/SpyDB/reopen"
 	"github.com/duckdb/duckdb-go/v2"
 )
 
@@ -54,11 +55,13 @@ type Service struct {
 	origins     map[string]string // schema.table → the file its rows came from (savefile.go)
 	links       map[string]string // schema.table → the file it was saved to (savefile.go)
 	edited      map[string]bool   // schema.table → changed since it was copied from or saved to a file (UnsavedTables)
+	opened      []string          // the data files opened in this workspace in memory, to open again at the next start (reopen.go)
 
 	fileMu sync.Mutex // guards files-recent.json (recent.go)
 
 	pendingMu sync.Mutex
 	pending   []string // files to open that came from the system (Open with SpyDB), not yet taken
+	gotFiles  bool     // the system has asked SpyDB to open files: Reopen leaves the workspace to them
 }
 
 const memoryName = "In memory"
@@ -66,7 +69,11 @@ const memoryName = "In memory"
 // OpenMemory opens a new, empty workspace in memory (closing any other).
 // Its tables go when it closes, unless saved (SaveAs).
 func (s *Service) OpenMemory() (ConnectionInfo, error) {
-	return s.open("")
+	info, err := s.open("")
+	if err == nil {
+		s.keepOpen()
+	}
+	return info, err
 }
 
 // OpenDatabase opens a DuckDB database file as the workspace; create makes
@@ -90,6 +97,7 @@ func (s *Service) OpenDatabase(path string, create bool) (ConnectionInfo, error)
 	info, err := s.open(abs)
 	if err == nil {
 		s.remember(abs, "duckdb")
+		s.keepOpen()
 	}
 	return info, err
 }
@@ -137,7 +145,7 @@ func (s *Service) open(path string) (ConnectionInfo, error) {
 	defer s.mu.Unlock()
 	s.generation++
 	s.db, s.editor = db, editor
-	s.renames, s.origins, s.links, s.edited = nil, nil, nil, nil
+	s.renames, s.origins, s.links, s.edited, s.opened = nil, nil, nil, nil, nil
 	s.info = &ConnectionInfo{Database: name, ServerVersion: version, Path: path, ReadOnly: readOnly, Conn: s.generation}
 	return *s.info, nil
 }
@@ -164,8 +172,16 @@ func openDB(path string, readOnly bool) (*sql.DB, error) {
 	return db, nil
 }
 
-// Close closes the workspace (a workspace in memory loses its tables).
+// Close closes the workspace (a workspace in memory loses its tables). The
+// next start opens nothing for Files (reopen).
 func (s *Service) Close() {
+	reopen.Forget(reopenName)
+	s.close()
+}
+
+// close is Close without forgetting the workspace: SpyDB quits, and its
+// next start opens it again.
+func (s *Service) close() {
 	s.mu.Lock()
 	if s.cancelQuery != nil {
 		s.cancelQuery()
@@ -191,7 +207,7 @@ func (s *Service) closeLocked() {
 // ServiceShutdown closes the workspace when SpyDB quits (Wails calls it), so
 // a database file is checkpointed and left clean.
 func (s *Service) ServiceShutdown() error {
-	s.Close()
+	s.close()
 	return nil
 }
 

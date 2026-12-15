@@ -3,7 +3,7 @@
 // person would: clicks, typing, keys. The same on macOS, Ubuntu and Windows
 // (.github/workflows/e2e.yml runs it on each).
 //
-//   node e2e/run.mjs [postgres] [dynamo] [clickhouse] [mongo] [redis] [duckdb] …   (default: all)
+//   node e2e/run.mjs [postgres] [dynamo] [clickhouse] [mongo] [redis] [reopen] [duckdb] …   (default: all)
 //
 // Needs, already running: Postgres (E2E_PG_USER, E2E_PG_DB, E2E_PG_PASSWORD;
 // psql on the PATH or E2E_PSQL), DynamoDB Local (E2E_DDB, default
@@ -79,6 +79,14 @@ END $fn$;
     before: () => redisseed('reset'),
     after: () => redisseed('drop'),
   },
+  // The connections open at a quit open again at the next start (a real restart of the app).
+  reopen: {
+    before: async () => {
+      sql(`DROP TABLE IF EXISTS spydb_reopen_t; CREATE TABLE spydb_reopen_t (id int PRIMARY KEY, name text); INSERT INTO spydb_reopen_t SELECT i, 'row ' || i FROM generate_series(1, 5) i`)
+      await seedClickHouse()
+    },
+    after: async () => { sql('DROP TABLE IF EXISTS spydb_reopen_t'); await dropClickHouse() },
+  },
   // Files (DuckDB): the app starts with sales.csv, as the system starts it for
   // Open with SpyDB (a file's path as the argument).
   duckdb: {
@@ -121,7 +129,15 @@ for (const name of picked) {
   if (!suite) throw new Error(`no test named ${name}; there are: ${Object.keys(suites).join(', ')}`)
   console.log(`\n=== ${name} (${process.platform})`)
   await suite.before()
-  const app = startServer(name, suite.args?.() ?? [], suite.env?.() ?? {})
+  let app = startServer(name, suite.args?.() ?? [], suite.env?.() ?? {})
+  // SpyDB quits and starts again, with the same settings folder (reopen.mjs).
+  const restart = async () => {
+    const exited = new Promise((done) => app.once('exit', done))
+    app.kill()
+    await exited
+    app = startServer(name, suite.args?.() ?? [], suite.env?.() ?? {})
+    await waitForServer()
+  }
   const browser = startChrome(name)
   const before = failures()
   let stopped = false
@@ -131,7 +147,7 @@ for (const name of picked) {
     const page = await open(debugPort, `http://localhost:${port}/`)
     try {
       const test = (await import(`./${name}.mjs`)).default
-      await test(page, { shots: join(shots, name), pg, sql, root, ch: CH, mongoUrl, redisAddr, filesDir, filesseed })
+      await test(page, { shots: join(shots, name), pg, sql, root, ch: CH, mongoUrl, redisAddr, filesDir, filesseed, restart })
     } finally {
       page.close()
     }

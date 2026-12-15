@@ -75,13 +75,14 @@ func (s *Service) KeySignIn(ctx context.Context, k AccessKeys) (AWSIdentity, err
 	if err != nil {
 		return AWSIdentity{}, cancelledOr(ctx, err)
 	}
+	savedID := ""
 	if k.Save {
-		if err := saveKeys(k); err != nil {
+		if savedID, err = saveKeys(k); err != nil {
 			return AWSIdentity{}, fmt.Errorf("Signed in, but couldn’t save the keys: %w", err)
 		}
 	}
 	s.mu.Lock()
-	s.keys = &k
+	s.keys, s.keysID = &k, savedID
 	s.mu.Unlock()
 	return id, nil
 }
@@ -103,6 +104,9 @@ func (s *Service) SavedKeySignIn(ctx context.Context, id string) (AWSIdentity, e
 	}
 	all[i].LastUsed = time.Now()
 	_ = writeKeys(all) // only the time; a failure here isn't worth stopping for
+	s.mu.Lock()
+	s.keysID = id // saved: SpyDB can sign in with them again at its next start (reopen)
+	s.mu.Unlock()
 	return identity, nil
 }
 
@@ -208,10 +212,10 @@ func writeKeys(all []savedKeys) error {
 }
 
 // saveKeys adds the pair, or replaces the saved pair of the same name.
-func saveKeys(k AccessKeys) error {
+func saveKeys(k AccessKeys) (string, error) {
 	all, err := readKeys()
 	if err != nil {
-		return err
+		return "", err
 	}
 	entry := savedKeys{ID: newKeysID(), Name: k.Name, AccessKeyID: k.AccessKeyID, SecretAccessKey: k.SecretAccessKey, Region: k.Region, LastUsed: time.Now()}
 	if i := slices.IndexFunc(all, func(e savedKeys) bool { return e.Name == k.Name }); i >= 0 {
@@ -220,7 +224,7 @@ func saveKeys(k AccessKeys) error {
 	} else {
 		all = append(all, entry)
 	}
-	return writeKeys(all)
+	return entry.ID, writeKeys(all)
 }
 
 func newKeysID() string {

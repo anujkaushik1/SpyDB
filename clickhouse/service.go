@@ -11,6 +11,7 @@ import (
 	"sync"
 
 	"github.com/anujkaushik1/SpyDB/findvalue"
+	"github.com/anujkaushik1/SpyDB/reopen"
 )
 
 // Config is the connection form. Only exported fields reach the frontend,
@@ -134,7 +135,30 @@ func (s *Service) Connect(cfg Config) (ConnectionInfo, error) {
 	s.generation++
 
 	s.recordRecent(cfg) // best effort: a failed write doesn't fail the connect
+	reopen.Keep(reopenName, cfg)
 	return info, nil
+}
+
+// reopenName is ClickHouse's entry in the connections SpyDB reopens (reopen).
+const reopenName = "clickhouse"
+
+// Reopen connects again to the database that was open when SpyDB quit
+// (reopen): nil when none was. When a connection is open (the window
+// reloaded), it is that one. A failed connect keeps the entry, so the next
+// start tries again.
+func (s *Service) Reopen() (*ConnectionInfo, error) {
+	if info := s.ActiveConnection(); info != nil {
+		return info, nil
+	}
+	var cfg Config
+	if !reopen.Entry(reopenName, &cfg) {
+		return nil, nil
+	}
+	info, err := s.Connect(cfg)
+	if err != nil {
+		return nil, fmt.Errorf("Couldn't reopen ClickHouse %s:%d/%s: %s", cfg.Host, cfg.Port, cfg.Database, err.Error())
+	}
+	return &info, nil
 }
 
 // SwitchDatabase connects to another database on the same server, with the
@@ -175,7 +199,15 @@ func (s *Service) ListDatabases() ([]string, error) {
 
 // Disconnect stops a running query and forgets the open connection. It
 // does nothing if none is open.
+// The next start opens nothing for ClickHouse (reopen).
 func (s *Service) Disconnect() {
+	reopen.Forget(reopenName)
+	s.disconnect()
+}
+
+// disconnect is Disconnect without forgetting the connection: SpyDB quits,
+// and its next start reopens it.
+func (s *Service) disconnect() {
 	s.stopRunningQuery()
 	s.queryMu.Lock() // wait for the stopped query to return
 	defer s.queryMu.Unlock()
@@ -219,7 +251,7 @@ func (s *Service) ConnectionPassword() (string, error) {
 
 // ServiceShutdown is called by Wails when the app quits.
 func (s *Service) ServiceShutdown() error {
-	s.Disconnect()
+	s.disconnect()
 	return nil
 }
 

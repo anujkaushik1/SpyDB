@@ -108,12 +108,13 @@ Open data files and work on them with SQL. [DuckDB](https://duckdb.org/) runs in
 
 ### Your data stays on your computer
 
-SpyDB has no server and no account. It talks only to the databases you connect to. Saved connections (passwords included, for Postgres, ClickHouse, MongoDB and Redis), saved queries, saved AWS access keys, recent files and the app's log (`spydb.log`) live in one folder on your computer, readable only by your user: `~/Library/Application Support/SpyDB` on a Mac, `~/.config/SpyDB` on Ubuntu, `%AppData%\SpyDB` on Windows. Nothing is sent anywhere else, and SpyDB never writes to `~/.aws`. Files you open stay where they are: SpyDB writes a file only when you save to it.
+SpyDB has no server and no account. It talks only to the databases you connect to. Saved connections (passwords included, for Postgres, ClickHouse, MongoDB and Redis), the connections to open again at the next start (`open.json`, with their passwords), saved queries, saved AWS access keys, recent files and the app's log (`spydb.log`) live in one folder on your computer, readable only by your user: `~/Library/Application Support/SpyDB` on a Mac, `~/.config/SpyDB` on Ubuntu, `%AppData%\SpyDB` on Windows. Nothing is sent anywhere else, and SpyDB never writes to `~/.aws`. Files you open stay where they are: SpyDB writes a file only when you save to it.
 
 ### All of them together
 
 - **One connect screen:** the left sidebar lists every saved connection under its database's heading (PostgreSQL, DynamoDB's AWS profiles, ClickHouse, MongoDB, Redis), each with its logo. Click one to see it in its form, double-click to connect.
 - **The left rail** has a button per database, lit in its colour when that's the one on screen, with a green dot on each that's connected.
+- **Opens where you left off:** quit SpyDB (or restart, update or reinstall it) and it connects again to every database that was open, shows the one that was on screen, and brings back its tabs. A database you disconnected stays disconnected. When one can't connect (a server down, a VPN off), SpyDB says why and tries again at the next start. A second window (New window) and a window opened for a file start without them.
 - **Switch without disconnecting:** each database stays connected, with its tabs as you left them, while you use another. Postgres, DynamoDB, ClickHouse, MongoDB, Redis and Files are separate parts of the app that share only the grid, tabs and dialogs: nothing one does reaches another.
 - **Keyboard shortcuts:** the ⋯ menu → Keyboard shortcuts (⌘, / Ctrl+,) lists every action with its keys. Click a key and press a new one (for example ⌘P → ⌘K). SpyDB warns you when another action has that key, and refuses system keys such as ⌘C and ⌘Q. ⌘W / Ctrl+W closes the active tab and asks first when it has unsaved edits.
 - **Themes:** the palette button at the bottom of the rail lists 81: SpyDB Dark and Light, VS Code's own (Dark+, Light+, Monokai, Solarized…), the most used VS Code themes (One Dark Pro, Dracula, GitHub, Catppuccin, Tokyo Night, Nord, Gruvbox, Material…) and Beekeeper Studio's. Type to search, ↑ ↓ to see each one at once, Enter to keep it. Every theme is checked to keep text and values readable.
@@ -125,7 +126,7 @@ SpyDB has no server and no account. It talks only to the databases you connect t
 - **Find** in the rows with ⌘F / Ctrl+F: it matches cell text and column names, Enter goes to the next match, and the grid scrolls there, sideways too.
 - **Tabs** can be dragged into another order, and the bar scrolls to the tab you open or pick.
 - **File actions:** the More button (⋯) above the palette button has them, and so does the File menu on a Mac.
-  - **New window** (⇧⌘N / Ctrl+Shift+N) opens another SpyDB, with connections of its own.
+  - **New window** (⇧⌘N / Ctrl+Shift+N) opens another SpyDB, with connections of its own (it starts with none open).
   - **Import SQL file…** (⌘O / Ctrl+O) opens a `.sql` file (UTF-8, up to 20 MB) in a new query tab, named after the file. In DynamoDB, it opens a PartiQL tab.
   - **Copy connection string** copies the URL of the connection on screen: `postgresql://user@host:5432/db?sslmode=prefer` for Postgres (paste it in Import from URL to get the same connection), `http://user@host:8123/?database=db` for ClickHouse. When the connection has a password, a second item copies the URL with the password in it. DynamoDB signs in with a profile or keys, so it has no connection string.
 
@@ -252,7 +253,7 @@ SPYDB_CLICKHOUSE=http://127.0.0.1:8123 go test ./clickhouse/   # against a local
 SPYDB_MONGO_URL=mongodb://127.0.0.1:27017 go test ./mongodb/   # MongoDB, in databases named spydb_test_* it makes and drops (docker run -p 27017:27017 mongo:8.0)
 SPYDB_REDIS=127.0.0.1:6379 go test ./redisdb/   # Redis, only keys named spydb_test:* (docker run -p 6379:6379 redis:7)
 go test ./filesdb/                        # Files (DuckDB): needs nothing, it makes its own files
-go build -tags server -o bin/spydb-server . && E2E_PG_USER=me E2E_PG_DB=mydb node e2e/run.mjs   # the app in headless Chrome: postgres, dynamo, clickhouse (E2E_CH), mongo (E2E_MONGO_URL), redis (E2E_REDIS) and duckdb (Files)
+go build -tags server -o bin/spydb-server . && E2E_PG_USER=me E2E_PG_DB=mydb node e2e/run.mjs   # the app in headless Chrome: postgres, dynamo, clickhouse (E2E_CH), mongo (E2E_MONGO_URL), redis (E2E_REDIS), reopen (the app restarted: its connections open again) and duckdb (Files)
 E2E_DDB=http://127.0.0.1:8000 node e2e/bench.mjs   # times the app against DynamoDB Local, checking every step
 wails3 build                              # binary in bin/
 wails3 task package                       # macOS app bundle in bin/spydb.app

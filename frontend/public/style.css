@@ -3064,6 +3064,9 @@ body.resizing-rows * { cursor: row-resize !important; user-select: none !importa
     border-bottom: 1px solid var(--border);
 }
 .session-note span { flex: 1; min-width: 0; }
+/* The connections reopened at the start (App.tsx): waiting, then why one failed, until dismissed. */
+.reopen-note { padding: 7px 8px 7px 16px; }
+.reopen-note.error { color: var(--error); }
 /* ----- Find a value in every table (FindValueDialog.tsx): the ⌘P palette's look ----- */
 .value-search { width: min(760px, calc(100vw - 48px)); max-height: 70vh; }
 .value-search .palette-search .btn { flex: 0 0 auto; }

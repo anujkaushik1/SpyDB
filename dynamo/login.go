@@ -32,6 +32,7 @@ type Service struct {
 	client       *dynamodb.Client        // the connected profile's DynamoDB (Connect); nil when not connected
 	tables       map[string]TableDetails // DescribeTable's answers, by table; emptied by Connect and Disconnect
 	keys         *AccessKeys             // access keys signed in with (KeySignIn), for Connect; nil with a profile
+	keysID       string                  // those keys' id in aws-keys.json; "" when they aren't saved
 
 	endpoint string // tests: a fake DynamoDB to talk to instead of AWS's
 
@@ -114,11 +115,14 @@ func (s *Service) AWSProfiles() ([]AWSProfile, error) {
 func (s *Service) AWSSignIn(ctx context.Context, profile string) (AWSIdentity, error) {
 	ctx, done := s.cancellable(ctx)
 	defer done()
-	id, err := s.signIn(ctx, profile)
+	id, err := s.signIn(ctx, profile, true)
 	return id, cancelledOr(ctx, err)
 }
 
-func (s *Service) signIn(ctx context.Context, profile string) (AWSIdentity, error) {
+// interactive false: no browser sign-in; credentials that no longer work
+// are an error (SpyDB's start, reopening the profile, must not open AWS's
+// sign-in page by itself).
+func (s *Service) signIn(ctx context.Context, profile string, interactive bool) (AWSIdentity, error) {
 	profiles, err := awsProfiles()
 	if err != nil {
 		return AWSIdentity{}, err
@@ -139,6 +143,8 @@ func (s *Service) signIn(ctx context.Context, profile string) (AWSIdentity, erro
 	if kind == "login" {
 		if id, err := awsIdentity(ctx, cli.Path, profile); err == nil {
 			return id, nil // signed in within the last 12 hours
+		} else if !interactive {
+			return AWSIdentity{}, signInAgain(profile, err)
 		}
 		region := profiles[i].Region
 		if region == "" {
@@ -152,6 +158,8 @@ func (s *Service) signIn(ctx context.Context, profile string) (AWSIdentity, erro
 		// Signed in recently: the credentials still work, no browser.
 		if id, err := awsIdentity(ctx, cli.Path, profile); err == nil {
 			return id, nil
+		} else if !interactive {
+			return AWSIdentity{}, signInAgain(profile, err)
 		}
 		if out, err := awsCommand(ctx, cli.Path, "sso", "login", "--profile", profile).CombinedOutput(); err != nil {
 			if ctx.Err() != nil {
@@ -249,6 +257,12 @@ func awsIdentity(ctx context.Context, cli, profile string) (AWSIdentity, error) 
 		return AWSIdentity{}, fmt.Errorf("Couldn't read AWS's answer: %w", err)
 	}
 	return AWSIdentity{Profile: profile, Account: id.Account, Arn: id.Arn}, nil
+}
+
+// signInAgain says a profile's sign-in ran out, for Reopen: it doesn't
+// open the browser by itself.
+func signInAgain(profile string, err error) error {
+	return fmt.Errorf("the sign-in of the AWS profile %q has run out: sign in again (%s)", profile, err.Error())
 }
 
 // lastLine is the last non-empty line of a program's output: the AWS CLI

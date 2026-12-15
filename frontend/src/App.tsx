@@ -62,7 +62,7 @@ import { resultExport, type ResultExport, type ResultFormat } from './resultExpo
 import { completionSchema, type CompletionSchema } from './sqlCompletion'
 import { SqlSchemaContext } from './sqlSchema'
 // The query history and the tabs kept for the next start.
-import { HistoryService, type HistoryEntry } from '../bindings/github.com/anujkaushik1/SpyDB'
+import { HistoryService, SessionService, type HistoryEntry } from '../bindings/github.com/anujkaushik1/SpyDB'
 import HistoryPanel from './HistoryPanel'
 import { HistoryContext } from './historyContext'
 import { connectionKey, connectionLabel, duckdbTarget, dynamoTarget, type ConnectionTarget, type HistoryEngine, type RunRecord } from './history'
@@ -72,6 +72,10 @@ import { useKeptTabs } from './useKeptTabs'
 import { ClockIcon, XIcon } from './icons'
 import FindValueDialog from './FindValueDialog'
 import { dynamoFilter, sqlFilter, type FindEngine, type Hit, type Outcome } from './valueSearch'
+
+// The start's reopening of the connections runs once, not again when React
+// runs the effects a second time (development).
+let reopenStarted = false
 
 // A query result's edits, to save to a file of their own.
 type QueryFileAsk = { conn: number; schema: string; table: string; query: string; initial: string }
@@ -766,10 +770,13 @@ function App() {
   }
   // Files opened (the Files screen, Add files, Open with SpyDB, a recent
   // file): the workspace they are in shows, with a tab for each new table.
-  const filesOpened = (o: FilesOpened) => {
+  // show false: the database shown stays (the start reopening the workspace).
+  const filesOpened = (o: FilesOpened, show = true) => {
     changeFiles(o.info)
-    setEngine('files')
-    setPaletteOpen(false)
+    if (show) {
+      setEngine('files')
+      setPaletteOpen(false)
+    }
     const ws = filesWorkspace(o.info)
     const opened = (o.tables ?? []).map((t) => fileTableTab(ws, t))
     if (opened.length > 0) {
@@ -1358,6 +1365,43 @@ function App() {
     : shownClickHouse ? { engine: 'clickhouse', info: shownClickHouse }
     : shownDynamo ? { engine: 'dynamo' } : shownFiles ? { engine: 'files' } : null
   const say = (text: string, error = false) => setNotice({ text, error })
+  // ----- The connections open when SpyDB quit, opened again at its start -----
+  // Go keeps them (reopen/, SessionService.Reopening), passwords and all,
+  // and each database's service opens its own; their kept tabs then come
+  // back (useKeptTabs). The database shown last shows again. One that fails
+  // (a server down, a VPN off) says why, and the next start tries again; a
+  // connection made by hand meanwhile stays.
+  const [reopenNote, setReopenNote] = useState<{ waiting: Engine[]; failed: string[] }>({ waiting: [], failed: [] })
+  const shownRead = useRef(false) // the start read the database shown last: from now on a change is kept
+  useEffect(() => {
+    if (reopenStarted) { shownRead.current = true; return } // React's second run of effects in development
+    reopenStarted = true
+    const reopenOne = async (e: Engine) => {
+      switch (e) {
+        case 'postgres': { const info = await DBService.Reopen(); if (info) setConnection((cur) => cur ?? info); break }
+        case 'clickhouse': { const info = await ClickHouse.Reopen(); if (info) setClickhouse((cur) => cur ?? info); break }
+        case 'mongo': { const info = await Mongo.Reopen(); if (info) setMongo((cur) => cur ?? info); break }
+        case 'redis': { const info = await Redis.Reopen(); if (info) setRedis((cur) => cur ?? info); break }
+        case 'dynamo': { const r = await Dynamo.Reopen(); if (r) setDynamo((cur) => cur ?? { connection: r.connection, identity: r.identity }); break }
+        case 'files': { const o = await Files.Reopen(); if (o) filesOpenedRef.current(o, false); break }
+      }
+    }
+    const reopenAll = async () => {
+      const r = await SessionService.Reopening()
+      const known = (id: string): id is Engine => ENGINES.some((e) => e.id === id)
+      if (r.shown && known(r.shown)) setEngine(r.shown)
+      shownRead.current = true
+      const engines = (r.engines ?? []).filter(known)
+      setReopenNote({ waiting: engines, failed: [] })
+      await Promise.all(engines.map(async (e) => {
+        let failed: string | null = null
+        try { await reopenOne(e) } catch (err) { failed = errorMessage(err) }
+        setReopenNote((n) => ({ waiting: n.waiting.filter((w) => w !== e), failed: failed ? [...n.failed, failed] : n.failed }))
+      }))
+    }
+    reopenAll().catch(() => { shownRead.current = true }) // no SessionService (an old Go side): nothing to reopen
+  }, [])
+  useEffect(() => { if (shownRead.current) SessionService.SetShown(engine).catch(() => {}) }, [engine])
   // A SQL file picked: a new query tab (PartiQL in DynamoDB) named after it, with its text.
   const openSqlFile = (file: SqlFile) => {
     queryNumber.current += 1
@@ -1776,6 +1820,17 @@ function App() {
               <DynamoSignIn onConnect={(connection, identity) => { setDynamo({ connection, identity }); setDynamoPick(null) }} pick={dynamoPick}
                             onProfiles={(list, error) => { setDynamoProfiles(list); setDynamoProfilesError(error) }}
                             onSavedKeys={setDynamoKeys} onProfileChange={setDynamoProfile} />
+            </div>
+          )}
+          {reopenNote.waiting.length > 0 && (
+            <div className="session-note reopen-note" role="status">
+              <span>Reconnecting to {reopenNote.waiting.map((e) => ENGINES.find((x) => x.id === e)?.label ?? e).join(', ')}, as open when SpyDB closed…</span>
+            </div>
+          )}
+          {reopenNote.waiting.length === 0 && reopenNote.failed.length > 0 && (
+            <div className="session-note reopen-note error" role="alert">
+              <span>{reopenNote.failed.join(' ')}</span>
+              <button type="button" className="sidebar-icon-btn" aria-label="Dismiss" title="Dismiss" onClick={() => setReopenNote({ waiting: [], failed: [] })}><XIcon /></button>
             </div>
           )}
           {workspace && leftOut.length > 0 && (

@@ -5,11 +5,13 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"strings"
 	"testing"
 
 	"github.com/anujkaushik1/SpyDB/appdata"
+	"github.com/anujkaushik1/SpyDB/reopen"
 )
 
 func sessionHome(t *testing.T) string {
@@ -138,5 +140,28 @@ func TestSessionDamagedFile(t *testing.T) {
 		if got := s.Session(pgKey); len(got.Tabs) != 1 {
 			t.Errorf("%q: then kept: %+v", text, got)
 		}
+	}
+}
+
+// What the start reopens, as the window asks for it: the databases kept
+// (reopen/) and the one shown last; nothing while the keeping is off (a
+// second window, one started for files).
+func TestReopening(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("HOME", dir)
+	t.Setenv("XDG_CONFIG_HOME", dir)
+	t.Setenv("AppData", dir)
+	s := &SessionService{}
+	s.SetShown("clickhouse")
+	if r := s.Reopening(); len(r.Engines) != 0 || r.Shown != "" {
+		t.Fatalf("off: %+v", r)
+	}
+	reopen.SetEnabled(true)
+	t.Cleanup(func() { reopen.SetEnabled(false) })
+	reopen.Keep("postgres", map[string]string{"host": "localhost"})
+	reopen.Keep("files", map[string]string{"path": "/tmp/x.duckdb"})
+	s.SetShown("files")
+	if r := s.Reopening(); !reflect.DeepEqual(r.Engines, []string{"files", "postgres"}) || r.Shown != "files" {
+		t.Fatalf("on: %+v", r)
 	}
 }

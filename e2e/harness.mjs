@@ -44,7 +44,7 @@ export function startServer(name, args = [], extraEnv = {}) {
     WAILS_SERVER_PORT: String(port),
   }, extraEnv)
   if (windows) delete appEnv.Path // one PATH
-  const log = openSync(join(work, name, 'app.log'), 'w') // shown if the test fails
+  const log = openSync(join(work, name, 'app.log'), 'a') // shown if the test fails (a restart adds to it)
   return spawn(server, args, { cwd: root, env: appEnv, stdio: ['ignore', log, log] })
 }
 

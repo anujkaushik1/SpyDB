@@ -164,6 +164,7 @@ export function DescribeTable(schema: string, table: string): $CancellablePromis
 /**
  * Disconnect stops a running query and closes the open connection. It does
  * nothing if none is open.
+ * The next start opens nothing for Postgres (reopen).
  */
 export function Disconnect(): $CancellablePromise<void> {
     return $Call.ByID(2992495617);
@@ -314,6 +315,16 @@ export function ReadCreateTable(sql: string): $CancellablePromise<$models.TableR
  */
 export function RenameQuery(id: string, name: string): $CancellablePromise<$models.SavedQuery> {
     return $Call.ByID(2939609191, id, name);
+}
+
+/**
+ * Reopen connects again to the database that was open when SpyDB quit
+ * (reopen): nil when none was. When a connection is open (the window
+ * reloaded), it is that one. A failed connect keeps the entry, so the next
+ * start tries again (a VPN that was off, a server that was down).
+ */
+export function Reopen(): $CancellablePromise<$models.ConnectionInfo | null> {
+    return $Call.ByID(2184598194);
 }
 
 /**

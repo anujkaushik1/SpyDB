@@ -63,7 +63,8 @@ export function DeleteDocuments(target: $models.Target, deletes: $models.Documen
 }
 
 /**
- * Disconnect closes the connection.
+ * Disconnect closes the connection. The next start opens nothing for
+ * MongoDB (reopen).
  */
 export function Disconnect(): $CancellablePromise<void> {
     return $Call.ByID(2589861014);
@@ -127,6 +128,16 @@ export function ListCollections(): $CancellablePromise<$models.CollectionInfo[] 
  */
 export function ListDatabases(): $CancellablePromise<string[] | null> {
     return $Call.ByID(2511722014);
+}
+
+/**
+ * Reopen connects again to the server that was open when SpyDB quit
+ * (reopen), on the database that was open: nil when none was. When a
+ * connection is open (the window reloaded), it is that one. A failed
+ * connect keeps the entry, so the next start tries again.
+ */
+export function Reopen(): $CancellablePromise<$models.ConnectionInfo | null> {
+    return $Call.ByID(3523576801);
 }
 
 /**

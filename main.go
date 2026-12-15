@@ -5,6 +5,7 @@ import (
 	"log"
 	"os"
 	"runtime"
+	"slices"
 	"time"
 
 	"github.com/anujkaushik1/SpyDB/clickhouse"
@@ -13,6 +14,7 @@ import (
 	"github.com/anujkaushik1/SpyDB/mongodb"
 	"github.com/anujkaushik1/SpyDB/postgres"
 	"github.com/anujkaushik1/SpyDB/redisdb"
+	"github.com/anujkaushik1/SpyDB/reopen"
 	"github.com/anujkaushik1/SpyDB/updater"
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/events"
@@ -49,6 +51,11 @@ func main() {
 	// aren't files SpyDB opens are left alone.
 	files := &filesdb.Service{}
 	files.AddPending(os.Args[1:]...)
+	// The connections open when SpyDB quit open again (reopen/), in the
+	// window started as usual. A second window (New window) and a window
+	// started for files (Open with SpyDB) start without them, and leave
+	// the kept list alone.
+	reopen.SetEnabled(!slices.Contains(os.Args[1:], newWindowArg) && !files.HasPending())
 
 	// 'Services' is a list of Go struct instances. The frontend can call their
 	// exported methods through the generated bindings.

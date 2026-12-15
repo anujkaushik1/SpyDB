@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/anujkaushik1/SpyDB/findvalue"
+	"github.com/anujkaushik1/SpyDB/reopen"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgconn/ctxwatch"
@@ -147,7 +148,30 @@ func (s *DBService) Connect(cfg DBConfig) (ConnectionInfo, error) {
 	s.generation++
 
 	s.recordRecent(cfg) // best effort: a failed write doesn't fail the connect
+	reopen.Keep(reopenName, cfg)
 	return opened.info, nil
+}
+
+// reopenName is Postgres's entry in the connections SpyDB reopens (reopen).
+const reopenName = "postgres"
+
+// Reopen connects again to the database that was open when SpyDB quit
+// (reopen): nil when none was. When a connection is open (the window
+// reloaded), it is that one. A failed connect keeps the entry, so the next
+// start tries again (a VPN that was off, a server that was down).
+func (s *DBService) Reopen() (*ConnectionInfo, error) {
+	if info := s.ActiveConnection(); info != nil {
+		return info, nil
+	}
+	var cfg DBConfig
+	if !reopen.Entry(reopenName, &cfg) {
+		return nil, nil
+	}
+	info, err := s.Connect(cfg)
+	if err != nil {
+		return nil, fmt.Errorf("Couldn't reopen %s@%s:%d/%s: %s", cfg.User, cfg.Host, cfg.Port, cfg.Database, err.Error())
+	}
+	return &info, nil
 }
 
 // SwitchDatabase reconnects to another database on the same server, with the
@@ -230,7 +254,15 @@ func openConnection(cfg DBConfig) (*openedConnection, error) {
 
 // Disconnect stops a running query and closes the open connection. It does
 // nothing if none is open.
+// The next start opens nothing for Postgres (reopen).
 func (s *DBService) Disconnect() {
+	reopen.Forget(reopenName)
+	s.disconnect()
+}
+
+// disconnect is Disconnect without forgetting the connection: SpyDB quits,
+// and its next start reopens it.
+func (s *DBService) disconnect() {
 	s.stopRunningQuery()
 	s.queryMu.Lock() // wait for the stopped query to return
 	defer s.queryMu.Unlock()
@@ -334,7 +366,7 @@ func listConnections(ctx context.Context, q querier) (ServerConnections, error) 
 
 // ServiceShutdown is called by Wails when the app quits.
 func (s *DBService) ServiceShutdown() error {
-	s.Disconnect()
+	s.disconnect()
 	return nil
 }
 

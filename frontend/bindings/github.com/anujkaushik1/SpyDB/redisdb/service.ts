@@ -72,7 +72,8 @@ export function DeleteKeys(keys: $models.KeyRef[] | null): $CancellablePromise<n
 }
 
 /**
- * Disconnect closes the connection (and its SSH tunnel).
+ * Disconnect closes the connection (and its SSH tunnel). The next start
+ * opens nothing for Redis (reopen).
  */
 export function Disconnect(): $CancellablePromise<void> {
     return $Call.ByID(2586731499);
@@ -108,6 +109,16 @@ export function ReadKey(key: string, $from: string): $CancellablePromise<$models
  */
 export function RenameKey(key: string, typ: string, to: string): $CancellablePromise<void> {
     return $Call.ByID(3923119850, key, typ, to);
+}
+
+/**
+ * Reopen connects again to the server (and database number) that was open
+ * when SpyDB quit (reopen): nil when none was. When a connection is open
+ * (the window reloaded), it is that one. A failed connect keeps the entry,
+ * so the next start tries again.
+ */
+export function Reopen(): $CancellablePromise<$models.ConnectionInfo | null> {
+    return $Call.ByID(1392306008);
 }
 
 /**

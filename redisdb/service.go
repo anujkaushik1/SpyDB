@@ -10,6 +10,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/anujkaushik1/SpyDB/reopen"
+
 	"github.com/redis/go-redis/v9"
 	"golang.org/x/crypto/ssh"
 )
@@ -162,7 +164,30 @@ func (s *Service) Connect(cfg Config) (ConnectionInfo, error) {
 	s.mu.Unlock()
 	closeAll(old, oldTunnel)
 	s.recordRecent(cfg)
+	reopen.Keep(reopenName, cfg)
 	return info, nil
+}
+
+// reopenName is Redis's entry in the connections SpyDB reopens (reopen).
+const reopenName = "redis"
+
+// Reopen connects again to the server (and database number) that was open
+// when SpyDB quit (reopen): nil when none was. When a connection is open
+// (the window reloaded), it is that one. A failed connect keeps the entry,
+// so the next start tries again.
+func (s *Service) Reopen() (*ConnectionInfo, error) {
+	if info := s.ActiveConnection(); info != nil {
+		return info, nil
+	}
+	var cfg Config
+	if !reopen.Entry(reopenName, &cfg) {
+		return nil, nil
+	}
+	info, err := s.Connect(cfg)
+	if err != nil {
+		return nil, fmt.Errorf("Couldn't reopen Redis %s:%d: %s", cfg.Host, cfg.Port, err.Error())
+	}
+	return &info, nil
 }
 
 func closeAll(c *redis.Client, t *ssh.Client) {
@@ -189,8 +214,10 @@ func (s *Service) SwitchDatabase(db int) (ConnectionInfo, error) {
 	return s.Connect(cfg)
 }
 
-// Disconnect closes the connection (and its SSH tunnel).
+// Disconnect closes the connection (and its SSH tunnel). The next start
+// opens nothing for Redis (reopen).
 func (s *Service) Disconnect() {
+	reopen.Forget(reopenName)
 	s.mu.Lock()
 	c, t := s.client, s.tunnel
 	s.client, s.tunnel, s.info = nil, nil, nil

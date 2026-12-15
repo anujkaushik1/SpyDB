@@ -43,7 +43,8 @@ const SAVE_AFTER_MS = 500
 // SessionService): written half a second after a change, and at once when
 // the window closes. When a connection connects with no tabs open in this
 // window, its kept tabs come back, the active one active; a table gone since
-// is left out, and `leftOut` names it for a note. Nothing connects by itself.
+// is left out, and `leftOut` names it for a note. The connections open at a
+// quit open again at the start (App.tsx, reopen/), and their tabs with them.
 export function useKeptTabs(args: Args) {
   const latest = useRef(args)
   latest.current = args

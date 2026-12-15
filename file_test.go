@@ -18,21 +18,21 @@ func TestNewWindowCommand(t *testing.T) {
 	}{
 		{"macOS, the app bundle: open starts a new instance of it",
 			"/Applications/SpyDB.app/Contents/MacOS/SpyDB", "darwin",
-			"/usr/bin/open", []string{"-n", "-a", "/Applications/SpyDB.app"}},
+			"/usr/bin/open", []string{"-n", "-a", "/Applications/SpyDB.app", "--args", "--new-window"}},
 		{"macOS, a bundle with a space in its path: one argument",
 			"/Users/me/My Apps/SpyDB.app/Contents/MacOS/SpyDB", "darwin",
-			"/usr/bin/open", []string{"-n", "-a", "/Users/me/My Apps/SpyDB.app"}},
+			"/usr/bin/open", []string{"-n", "-a", "/Users/me/My Apps/SpyDB.app", "--args", "--new-window"}},
 		{"macOS, a dev program outside a bundle: the program again",
-			"/Users/me/SpyDB/bin/SpyDB", "darwin", "/Users/me/SpyDB/bin/SpyDB", nil},
+			"/Users/me/SpyDB/bin/SpyDB", "darwin", "/Users/me/SpyDB/bin/SpyDB", []string{"--new-window"}},
 		{"macOS, MacOS and Contents but no .app: the program again",
-			"/tmp/X/Contents/MacOS/SpyDB", "darwin", "/tmp/X/Contents/MacOS/SpyDB", nil},
+			"/tmp/X/Contents/MacOS/SpyDB", "darwin", "/tmp/X/Contents/MacOS/SpyDB", []string{"--new-window"}},
 		{"Linux: the program again",
-			"/usr/bin/spydb", "linux", "/usr/bin/spydb", nil},
+			"/usr/bin/spydb", "linux", "/usr/bin/spydb", []string{"--new-window"}},
 		{"Linux, a path that looks like a bundle: no open on Linux",
-			"/opt/SpyDB.app/Contents/MacOS/SpyDB", "linux", "/opt/SpyDB.app/Contents/MacOS/SpyDB", nil},
+			"/opt/SpyDB.app/Contents/MacOS/SpyDB", "linux", "/opt/SpyDB.app/Contents/MacOS/SpyDB", []string{"--new-window"}},
 		{"Windows: the program again",
 			`C:\Users\me\AppData\Local\Programs\SpyDB\SpyDB.exe`, "windows",
-			`C:\Users\me\AppData\Local\Programs\SpyDB\SpyDB.exe`, nil},
+			`C:\Users\me\AppData\Local\Programs\SpyDB\SpyDB.exe`, []string{"--new-window"}},
 	} {
 		name, args := newWindowCommand(c.exe, c.goos)
 		if name != c.name || !reflect.DeepEqual(args, c.args) {

@@ -89,18 +89,22 @@ func (FileService) NewWindow() error {
 	return startDetached(name, args)
 }
 
+// newWindowArg starts SpyDB as a new window: with no connections reopened
+// (main.go, reopen/).
+const newWindowArg = "--new-window"
+
 // newWindowCommand is the command that starts another SpyDB. On macOS, an
 // app bundle opens again with `open -n -a X.app`, so that macOS starts a new
-// instance of the app as it starts any app. Everywhere else (Linux,
-// Windows, and a program outside a bundle) the program starts again with no
-// arguments.
+// instance of the app as it starts any app (--args passes the program its
+// argument). Everywhere else (Linux, Windows, and a program outside a
+// bundle) the program starts again. Either way it gets newWindowArg.
 func newWindowCommand(exe, goos string) (name string, args []string) {
 	if goos == "darwin" {
 		if app := appBundle(exe); app != "" {
-			return "/usr/bin/open", []string{"-n", "-a", app}
+			return "/usr/bin/open", []string{"-n", "-a", app, "--args", newWindowArg}
 		}
 	}
-	return exe, nil
+	return exe, []string{newWindowArg}
 }
 
 // appBundle is the X.app folder that holds exe (X.app/Contents/MacOS/X),

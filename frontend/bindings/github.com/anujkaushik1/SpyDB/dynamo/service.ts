@@ -95,7 +95,8 @@ export function DescribeTable(table: string): $CancellablePromise<$models.TableD
 
 /**
  * Disconnect stops showing DynamoDB; you're back on the sign-in screen.
- * Keys signed in with are forgotten (saved ones stay in their file).
+ * Keys signed in with are forgotten (saved ones stay in their file). The
+ * next start opens nothing for DynamoDB (reopen).
  */
 export function Disconnect(): $CancellablePromise<void> {
     return $Call.ByID(1556250112);
@@ -146,6 +147,16 @@ export function ListTables(): $CancellablePromise<string[] | null> {
  */
 export function PlanFind(table: string, filters: $models.Filter[] | null): $CancellablePromise<$models.FindPlan> {
     return $Call.ByID(3402430042, table, filters);
+}
+
+/**
+ * Reopen signs in again with the profile (or saved keys) that was open
+ * when SpyDB quit, and connects: nil when none was. It never opens AWS's
+ * sign-in page: when the profile's sign-in has run out, it says to sign in
+ * again, and keeps the entry for the next start.
+ */
+export function Reopen(): $CancellablePromise<$models.Reopened | null> {
+    return $Call.ByID(3038060415);
 }
 
 /**

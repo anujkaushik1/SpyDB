@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/anujkaushik1/SpyDB/appdata"
+	"github.com/anujkaushik1/SpyDB/reopen"
 )
 
 // SessionService keeps each connection's open tabs on disk, so they come
@@ -122,4 +123,24 @@ func dropOldSessions(all map[string]SessionState) {
 	for _, k := range keys[maxSessionKeys:] {
 		delete(all, k)
 	}
+}
+
+// Reopening is what SpyDB opens at its start (reopen/): the databases with
+// a connection open when it quit, and the one the window showed. Empty in
+// a second window, and in one started for files (main.go).
+type Reopening struct {
+	Engines []string `json:"engines"` // postgres, clickhouse, mongo, redis, dynamo, files
+	Shown   string   `json:"shown"`   // "" when none is kept
+}
+
+// Reopening lists the connections to open at the start. Each database's
+// service opens its own (DBService.Reopen and the others): the passwords
+// stay in Go.
+func (s *SessionService) Reopening() Reopening {
+	return Reopening{Engines: reopen.Engines(), Shown: reopen.Shown()}
+}
+
+// SetShown keeps the database the window shows, to show it at the next start.
+func (s *SessionService) SetShown(engine string) {
+	reopen.SetShown(engine)
 }
