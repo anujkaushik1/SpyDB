@@ -12,6 +12,7 @@ export type CopyTarget =
   | { engine: 'postgres'; info: PostgresTarget }
   | { engine: 'clickhouse'; info: ClickHouseTarget }
   | { engine: 'dynamo' }
+  | { engine: 'files' }
   | null
 
 // SpyDB connects to Postgres with pgx's default TLS mode, "prefer": TLS
@@ -21,6 +22,7 @@ export const SPYDB_SSLMODE = 'prefer'
 export const NOT_CONNECTED = 'Connect to a database first.'
 export const DYNAMO_NO_STRING = 'DynamoDB signs in with an AWS profile or keys, so it has no connection string.'
 export const NO_PASSWORD = 'This connection has no password.'
+export const FILES_NO_STRING = 'Files open in DuckDB inside SpyDB, so there is no connection string.'
 
 // What the copy items can do for the connection on screen: `off` is why
 // both items are off (none connected, DynamoDB); `password` tells if the
@@ -28,6 +30,7 @@ export const NO_PASSWORD = 'This connection has no password.'
 export function copyState(target: CopyTarget): { off: string | null; password: boolean } {
   if (!target) return { off: NOT_CONNECTED, password: false }
   if (target.engine === 'dynamo') return { off: DYNAMO_NO_STRING, password: false }
+  if (target.engine === 'files') return { off: FILES_NO_STRING, password: false }
   return { off: null, password: target.info.hasPassword }
 }
 
@@ -65,6 +68,6 @@ export function clickhouseUrl(info: Omit<ClickHouseTarget, 'hasPassword'>, passw
 }
 
 // The string to copy for the connection on screen (Postgres or ClickHouse).
-export function connectionString(target: Exclude<CopyTarget, null | { engine: 'dynamo' }>, password = ''): string {
+export function connectionString(target: Exclude<CopyTarget, null | { engine: 'dynamo' } | { engine: 'files' }>, password = ''): string {
   return target.engine === 'postgres' ? postgresUrl(target.info, password) : clickhouseUrl(target.info, password)
 }

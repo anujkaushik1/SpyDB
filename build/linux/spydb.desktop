@@ -1,9 +1,13 @@
 [Desktop Entry]
 Type=Application
 Name=SpyDB
-Comment=A fast, lightweight Postgres client
-Exec=spydb
+Comment=A fast, lightweight database client
+# %F: the files chosen with Open With → SpyDB (Files' right-click menu); each
+# opens in SpyDB's Files workspace (main.go). SpyDB is offered for these
+# kinds, never made their default app.
+Exec=spydb %F
 Icon=spydb
 Categories=Development;Database;
+MimeType=text/csv;text/tab-separated-values;application/json;application/x-ndjson;application/jsonl;application/vnd.openxmlformats-officedocument.spreadsheetml.sheet;application/vnd.ms-excel.sheet.macroEnabled.12;application/vnd.apache.parquet;application/x-parquet;application/x-duckdb;text/x-psv;
 Terminal=false
 StartupWMClass=spydb

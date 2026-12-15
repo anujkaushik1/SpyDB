@@ -20,8 +20,18 @@ perl -pi -e 's/("(?:file_version|product_version|FileVersion|ProductVersion)":\s
 perl -pi -e 's/(name="com\.anujkaushik\.spydb" version=")[^"]*"/${1}'"$version"'.0"/' "$res/wails.exe.manifest"
 wails3 generate syso -arch amd64 -icon "$res/icon.ico" -manifest "$res/wails.exe.manifest" -info "$res/info.json" -out wails_windows_amd64.syso
 
-# 2. SpyDB.exe: Windows needs no cgo; -H windowsgui opens no console window with it.
-GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -tags production -trimpath -buildvcs=false \
+# 2. SpyDB.exe, with cgo: DuckDB (the Files workspace, filesdb/) is C++,
+# linked in statically from its MinGW build. On Windows the MinGW gcc on
+# the PATH builds it (GitHub's Windows computers have one; elsewhere, MSYS2's
+# mingw-w64-ucrt-x86_64-gcc); on a Mac or Linux, MinGW's cross compiler
+# (brew install mingw-w64 / apt install gcc-mingw-w64-x86-64), or $CC_WINDOWS.
+# -H windowsgui opens no console window with it.
+case "$(uname -s)" in
+  MINGW* | MSYS* | CYGWIN*) cc=${CC:-gcc} ;;
+  *) cc=${CC_WINDOWS:-x86_64-w64-mingw32-gcc} ;;
+esac
+command -v "$cc" >/dev/null || { echo "No C compiler for Windows ($cc): see the comment above." >&2; exit 1; }
+GOOS=windows GOARCH=amd64 CGO_ENABLED=1 CC="$cc" go build -tags production -trimpath -buildvcs=false \
   -ldflags="-w -s -H windowsgui" -o bin/SpyDB.exe .
 
 ls -l bin/SpyDB.exe

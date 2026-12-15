@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { clickhouseUrl, connectionString, copyState, DYNAMO_NO_STRING, NOT_CONNECTED, postgresUrl, SPYDB_SSLMODE } from '../src/connectionString'
+import { clickhouseUrl, connectionString, copyState, DYNAMO_NO_STRING, FILES_NO_STRING, NOT_CONNECTED, postgresUrl, SPYDB_SSLMODE } from '../src/connectionString'
 import { parseConnectionUrl } from '../src/connectionUrl'
 
 type Pg = { host: string; port: number; user: string; database: string }
@@ -84,6 +84,7 @@ test('which copy items work, for the connection on screen', () => {
   const pg = { host: 'h', port: 5432, user: 'u', database: 'd' }
   assert.deepEqual(copyState(null), { off: NOT_CONNECTED, password: false })
   assert.deepEqual(copyState({ engine: 'dynamo' }), { off: DYNAMO_NO_STRING, password: false })
+  assert.deepEqual(copyState({ engine: 'files' }), { off: FILES_NO_STRING, password: false }, 'Files (DuckDB in SpyDB): nothing to copy')
   assert.deepEqual(copyState({ engine: 'postgres', info: { ...pg, hasPassword: false } }), { off: null, password: false })
   assert.deepEqual(copyState({ engine: 'postgres', info: { ...pg, hasPassword: true } }), { off: null, password: true })
   assert.deepEqual(copyState({ engine: 'clickhouse', info: { ...pg, port: 8123, secure: false, hasPassword: true } }), { off: null, password: true })

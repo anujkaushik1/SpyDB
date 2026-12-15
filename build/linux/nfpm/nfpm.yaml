@@ -20,6 +20,8 @@ contents:
     dst: "/usr/share/pixmaps/spydb.png"
   - src: "./build/linux/spydb.desktop"
     dst: "/usr/share/applications/spydb.desktop"
+  - src: "./build/linux/spydb-mime.xml"
+    dst: "/usr/share/mime/packages/spydb.xml"
 
 # The window libraries SpyDB needs (GTK3 build): Ubuntu installs them with it.
 # Ubuntu 24.04 renamed libgtk-3-0 to libgtk-3-0t64, so either one will do.
@@ -39,3 +41,4 @@ overrides:
 
 scripts:
   postinstall: "./build/linux/nfpm/scripts/postinstall.sh"
+  postremove: "./build/linux/nfpm/scripts/postremove.sh"

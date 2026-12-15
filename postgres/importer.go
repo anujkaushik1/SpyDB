@@ -17,10 +17,10 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/anujkaushik1/SpyDB/sheetfile"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/wailsapp/wails/v3/pkg/application"
-	"github.com/xuri/excelize/v2"
 )
 
 // Importing CSV and Excel files: into an existing table, or into a new one
@@ -691,175 +691,25 @@ func (c *cp1252Reader) Read(p []byte) (int, error) {
 	return n, nil
 }
 
-// xlsxRows reads a sheet of an Excel file: raw values (no thousands
-// separators), with date and time cells written the way Postgres reads them.
-type xlsxRows struct {
-	f        *excelize.File
-	sheet    string
-	rows     [][]string
-	next     int
-	date1904 bool
-	kinds    map[int]excelKind // per style
-}
-
-type excelKind int
+// The Excel reader is sheetfile's (shared with the DuckDB file workspace);
+// these names keep the importer's code and tests as they were.
+type excelKind = sheetfile.Kind
 
 const (
-	excelPlain excelKind = iota
-	excelDate
-	excelDateTime
-	excelTime
+	excelPlain    = sheetfile.Plain
+	excelDate     = sheetfile.Date
+	excelDateTime = sheetfile.DateTime
+	excelTime     = sheetfile.Time
 )
 
+func excelFormatKind(id int, custom string) excelKind { return sheetfile.FormatKind(id, custom) }
+
 func openXLSX(opts ImportOptions) (importRows, importInfo, error) {
-	f, err := excelize.OpenFile(opts.Path)
+	x, err := sheetfile.Open(opts.Path, opts.Sheet)
 	if err != nil {
-		return nil, importInfo{}, fmt.Errorf("Can't read the Excel file: %v", err)
+		return nil, importInfo{}, err
 	}
-	info := importInfo{format: "xlsx", sheets: f.GetSheetList()}
-	if len(info.sheets) == 0 {
-		f.Close()
-		return nil, importInfo{}, errors.New("The Excel file has no sheets.")
-	}
-	info.sheet = opts.Sheet
-	if info.sheet == "" {
-		info.sheet = info.sheets[0]
-	} else if idx, _ := f.GetSheetIndex(info.sheet); idx < 0 {
-		f.Close()
-		return nil, importInfo{}, fmt.Errorf("The file has no sheet %q.", info.sheet)
-	}
-	rows, err := f.GetRows(info.sheet, excelize.Options{RawCellValue: true})
-	if err != nil {
-		f.Close()
-		return nil, importInfo{}, fmt.Errorf("Can't read sheet %q: %v", info.sheet, err)
-	}
-	x := &xlsxRows{f: f, sheet: info.sheet, rows: rows, kinds: map[int]excelKind{}}
-	if props, err := f.GetWorkbookProps(); err == nil && props.Date1904 != nil {
-		x.date1904 = *props.Date1904
-	}
-	return x, info, nil
-}
-
-func (x *xlsxRows) Close() error { return x.f.Close() }
-
-func (x *xlsxRows) Read() ([]string, error) {
-	if x.next >= len(x.rows) {
-		return nil, io.EOF
-	}
-	row := x.rows[x.next]
-	x.next++
-	out := make([]string, len(row))
-	for j, v := range row {
-		out[j] = x.cell(x.next, j+1, v)
-	}
-	return out, nil
-}
-
-// cell converts one raw value: TRUE/FALSE for boolean cells, ISO dates and
-// times for numbers shown with a date or time format.
-func (x *xlsxRows) cell(row, col int, raw string) string {
-	if raw == "" {
-		return raw
-	}
-	serial, err := strconv.ParseFloat(raw, 64)
-	if err != nil {
-		return raw // text, or an error value like #DIV/0!
-	}
-	name, err := excelize.CoordinatesToCellName(col, row)
-	if err != nil {
-		return raw
-	}
-	if raw == "0" || raw == "1" {
-		if t, err := x.f.GetCellType(x.sheet, name); err == nil && t == excelize.CellTypeBool {
-			return map[string]string{"0": "false", "1": "true"}[raw]
-		}
-	}
-	style, err := x.f.GetCellStyle(x.sheet, name)
-	if err != nil {
-		return raw
-	}
-	kind, ok := x.kinds[style]
-	if !ok {
-		kind = excelPlain
-		if st, err := x.f.GetStyle(style); err == nil {
-			custom := ""
-			if st.CustomNumFmt != nil {
-				custom = *st.CustomNumFmt
-			}
-			kind = excelFormatKind(st.NumFmt, custom)
-		}
-		x.kinds[style] = kind
-	}
-	if kind == excelPlain {
-		return raw
-	}
-	t, err := excelize.ExcelDateToTime(serial, x.date1904)
-	if err != nil {
-		return raw
-	}
-	whole := serial == float64(int64(serial))
-	switch {
-	case kind == excelTime:
-		return t.Format("15:04:05")
-	case kind == excelDate && whole:
-		return t.Format("2006-01-02")
-	case t.Nanosecond() != 0:
-		return t.Format("2006-01-02 15:04:05.000")
-	default:
-		return t.Format("2006-01-02 15:04:05")
-	}
-}
-
-// excelFormatKind tells date, date-time and time number formats from the rest.
-func excelFormatKind(id int, custom string) excelKind {
-	switch {
-	case id == 22:
-		return excelDateTime
-	case id >= 14 && id <= 17, id >= 27 && id <= 31, id >= 34 && id <= 36, id >= 50 && id <= 58:
-		return excelDate
-	case id >= 18 && id <= 21, id == 32, id == 33, id >= 45 && id <= 47:
-		return excelTime
-	case custom == "":
-		return excelPlain
-	}
-	// Drop quoted text, escaped characters and [colour]/[$-locale] parts.
-	var b strings.Builder
-	quoted := false
-	for i := 0; i < len(custom); i++ {
-		c := custom[i]
-		switch {
-		case c == '"':
-			quoted = !quoted
-		case quoted:
-		case c == '\\' || c == '_' || c == '*':
-			i++
-		case c == '[':
-			end := strings.IndexByte(custom[i:], ']')
-			if end < 0 {
-				i = len(custom)
-				continue
-			}
-			inner := strings.ToLower(custom[i+1 : i+end])
-			if strings.Trim(inner, "hms") == "" { // [h], [mm], [ss]: elapsed time
-				b.WriteString(inner)
-			}
-			i += end
-		default:
-			b.WriteByte(byte(unicode.ToLower(rune(c))))
-		}
-	}
-	f := b.String()
-	date := strings.ContainsAny(f, "yd")
-	clock := strings.ContainsAny(f, "hs")
-	switch {
-	case date && clock:
-		return excelDateTime
-	case date:
-		return excelDate
-	case clock:
-		return excelTime
-	}
-	return excelPlain
+	return x, importInfo{format: "xlsx", sheets: x.Sheets(), sheet: x.Sheet()}, nil
 }
 
 // looksLikeHeader decides whether the first row is column names, from the

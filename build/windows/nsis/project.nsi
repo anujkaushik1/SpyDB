@@ -62,6 +62,59 @@ InstallDir "$LOCALAPPDATA\Programs\${INFO_PRODUCTNAME}"
 InstallDirRegKey HKCU "${UNINST_KEY}" "InstallLocation" # an update goes where SpyDB is
 ShowInstDetails show # This will always show the installation details.
 
+# Open in SpyDB: data files and DuckDB databases get "Open in SpyDB" on their
+# right-click menu (Windows 11: under Show more options) and SpyDB in their
+# Open with list. SpyDB never becomes a file's default program: a CSV still
+# opens in Excel on a double-click. For this user only (HKCU), as SpyDB is
+# installed; the uninstaller takes it all off. Each file opens SpyDB with
+# its path (main.go). The same kinds as filesdb.FileKind, less the ones too
+# general to list (.txt, .db, .gz).
+!define SPYDB_PROGID "SpyDB.File"
+!macro spydb.openWith EXT
+    WriteRegStr HKCU "Software\Classes\.${EXT}\OpenWithProgids" "${SPYDB_PROGID}" ""
+    WriteRegStr HKCU "Software\Classes\Applications\${PRODUCT_EXECUTABLE}\SupportedTypes" ".${EXT}" ""
+    WriteRegStr HKCU "Software\Classes\SystemFileAssociations\.${EXT}\shell\SpyDB" "" "Open in SpyDB"
+    WriteRegStr HKCU "Software\Classes\SystemFileAssociations\.${EXT}\shell\SpyDB" "Icon" "$INSTDIR\${PRODUCT_EXECUTABLE},0"
+    WriteRegStr HKCU "Software\Classes\SystemFileAssociations\.${EXT}\shell\SpyDB\command" "" '"$INSTDIR\${PRODUCT_EXECUTABLE}" "%1"'
+!macroend
+!macro spydb.forget EXT
+    DeleteRegValue HKCU "Software\Classes\.${EXT}\OpenWithProgids" "${SPYDB_PROGID}"
+    DeleteRegKey /ifempty HKCU "Software\Classes\.${EXT}\OpenWithProgids"
+    DeleteRegKey HKCU "Software\Classes\SystemFileAssociations\.${EXT}\shell\SpyDB"
+    DeleteRegKey /ifempty HKCU "Software\Classes\SystemFileAssociations\.${EXT}\shell"
+    DeleteRegKey /ifempty HKCU "Software\Classes\SystemFileAssociations\.${EXT}"
+!macroend
+!macro spydb.eachKind MACRO
+    !insertmacro ${MACRO} "csv"
+    !insertmacro ${MACRO} "tsv"
+    !insertmacro ${MACRO} "tab"
+    !insertmacro ${MACRO} "psv"
+    !insertmacro ${MACRO} "parquet"
+    !insertmacro ${MACRO} "pq"
+    !insertmacro ${MACRO} "json"
+    !insertmacro ${MACRO} "jsonl"
+    !insertmacro ${MACRO} "ndjson"
+    !insertmacro ${MACRO} "xlsx"
+    !insertmacro ${MACRO} "xlsm"
+    !insertmacro ${MACRO} "duckdb"
+    !insertmacro ${MACRO} "ddb"
+!macroend
+!macro spydb.associate
+    WriteRegStr HKCU "Software\Classes\${SPYDB_PROGID}" "" "Data file (SpyDB)"
+    WriteRegStr HKCU "Software\Classes\${SPYDB_PROGID}\DefaultIcon" "" "$INSTDIR\${PRODUCT_EXECUTABLE},0"
+    WriteRegStr HKCU "Software\Classes\${SPYDB_PROGID}\shell\open\command" "" '"$INSTDIR\${PRODUCT_EXECUTABLE}" "%1"'
+    WriteRegStr HKCU "Software\Classes\Applications\${PRODUCT_EXECUTABLE}" "FriendlyAppName" "SpyDB"
+    WriteRegStr HKCU "Software\Classes\Applications\${PRODUCT_EXECUTABLE}\shell\open\command" "" '"$INSTDIR\${PRODUCT_EXECUTABLE}" "%1"'
+    !insertmacro spydb.eachKind spydb.openWith
+    System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)' # SHCNE_ASSOCCHANGED: Explorer reads it now
+!macroend
+!macro spydb.unassociate
+    !insertmacro spydb.eachKind spydb.forget
+    DeleteRegKey HKCU "Software\Classes\${SPYDB_PROGID}"
+    DeleteRegKey HKCU "Software\Classes\Applications\${PRODUCT_EXECUTABLE}"
+    System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
+!macroend
+
 Function .onInit
    !insertmacro wails.checkArchitecture
 FunctionEnd
@@ -100,6 +153,7 @@ Section
 
     !insertmacro wails.associateFiles
     !insertmacro wails.associateCustomProtocols
+    !insertmacro spydb.associate
 
     !insertmacro wails.writeUninstaller
     WriteRegStr HKCU "${UNINST_KEY}" "InstallLocation" "$INSTDIR"
@@ -119,6 +173,7 @@ Section "uninstall"
 
     !insertmacro wails.unassociateFiles
     !insertmacro wails.unassociateCustomProtocols
+    !insertmacro spydb.unassociate
 
     !insertmacro wails.deleteUninstaller
     RMDir $INSTDIR

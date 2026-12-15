@@ -29,7 +29,8 @@ mkdirSync(join(work, 'aws'))
 writeFileSync(join(work, 'aws', 'config'), '[profile demo]\nregion = ap-south-1\n')
 writeFileSync(join(work, 'aws', 'credentials'), '[demo]\naws_access_key_id = AKIADEMOEXAMPLE\naws_secret_access_key = demo-secret\n')
 
-export function startServer(name) {
+// args: what the app is started with (files to open, as the system passes them for Open with SpyDB).
+export function startServer(name, args = []) {
   const home = join(work, name, 'home')
   mkdirSync(home, { recursive: true })
   const appEnv = Object.fromEntries(Object.entries(env).filter(([k]) => !/^AWS_/.test(k)))
@@ -42,7 +43,7 @@ export function startServer(name) {
   })
   if (windows) delete appEnv.Path // one PATH
   const log = openSync(join(work, name, 'app.log'), 'w') // shown if the test fails
-  return spawn(server, [], { cwd: root, env: appEnv, stdio: ['ignore', log, log] })
+  return spawn(server, args, { cwd: root, env: appEnv, stdio: ['ignore', log, log] })
 }
 
 export function startChrome(name) {

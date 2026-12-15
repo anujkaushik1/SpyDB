@@ -1,9 +1,15 @@
 # Tests SpyDB on GitHub's own Ubuntu (22.04 and 24.04), Windows and Mac
-# computers, against a real database of each kind SpyDB opens:
+# computers, against a real database of each kind SpyDB opens, and with
+# files (CSV, Excel, Parquet, JSON, DuckDB) in its DuckDB workspace:
 #   - the Go tests, with Postgres, DynamoDB Local, ClickHouse and MongoDB for
 #     the ones that need them;
 #   - e2e/run.mjs: the app (its server build) in headless Chrome, used like a
-#     person would: connect, open tables, edit, save, delete, query, switch.
+#     person would: connect, open tables, edit, save, delete, query, switch;
+#   - Open with SpyDB: the real app started with a file, as each system
+#     starts it from a file's right-click menu (and, on the Mac, the system
+#     asked which apps open each kind of file).
+# DuckDB is C++ in the Go program (cgo): each computer builds with its C
+# compiler (MinGW's gcc on Windows).
 # Postgres, DynamoDB Local, ClickHouse and MongoDB run on the test computer
 # itself, with made-up data; nothing here reaches AWS or any real database.
 # ClickHouse has no Windows build, and its Linux build hangs under WSL 1 (the
@@ -39,6 +45,7 @@ jobs:
       E2E_REDIS: 127.0.0.1:6379
       REDIS_WINDOWS_VERSION: "7.4.11"
       E2E_SHOTS: ${{ github.workspace }}/e2e-shots
+      CGO_ENABLED: "1" # DuckDB (filesdb/) is C++: never a build without it
     defaults:
       run:
         shell: bash
@@ -167,6 +174,9 @@ jobs:
         working-directory: frontend
         run: npm test
 
+      - name: The C compiler cgo builds DuckDB with
+        run: go env CC && "$(go env CC)" --version | head -1
+
       - name: Build the server version of the app
         run: |
           tags=server
@@ -190,7 +200,7 @@ jobs:
       - name: The app in Chrome (e2e/run.mjs)
         if: ${{ !cancelled() }} # even if a Go test failed: this says what works for a person
         run: |
-          if [ "$RUNNER_OS" = Windows ]; then node e2e/run.mjs postgres dynamo mongo redis; else node e2e/run.mjs; fi
+          if [ "$RUNNER_OS" = Windows ]; then node e2e/run.mjs postgres dynamo mongo redis duckdb; else node e2e/run.mjs; fi
 
       - name: "Ubuntu: the real window opens, on a virtual screen"
         if: ${{ !cancelled() && runner.os == 'Linux' }}
@@ -199,13 +209,94 @@ jobs:
           go build -tags production,gtk3 -o bin/spydb .
           export DISPLAY=:99
           Xvfb :99 -screen 0 1280x860x24 & sleep 2
-          HOME="$(mktemp -d)" ./bin/spydb > native.log 2>&1 & app=$!
+          # Started with a CSV file, as Open With → SpyDB starts it (spydb %F).
+          files="$(mktemp -d)/my files" && mkdir -p "$files" && printf 'id,name\n1,Ann\n2,Bob\n' > "$files/sales 2024.csv"
+          home="$(mktemp -d)"
+          HOME="$home" ./bin/spydb "$files/sales 2024.csv" > native.log 2>&1 & app=$!
           for i in $(seq 1 30); do xwininfo -root -tree | grep -q '"SpyDB"' && break; sleep 1; done
           sleep 4
           kill -0 $app || { echo "SpyDB quit:"; cat native.log; exit 1; }
           xwininfo -root -tree | grep '"SpyDB"' || { echo "no SpyDB window:"; cat native.log; exit 1; }
           mkdir -p "$E2E_SHOTS" && import -window root "$E2E_SHOTS/native-window-${{ matrix.os }}.png"
+          # The window opened the file: it is on the recent files list (Go writes it when the file opens).
+          for i in $(seq 1 20); do grep -q 'sales 2024.csv' "$home/.config/SpyDB/files-recent.json" 2>/dev/null && break; sleep 1; done
+          grep -q 'sales 2024.csv' "$home/.config/SpyDB/files-recent.json" || { echo "the file didn't open:"; cat native.log; exit 1; }
           kill $app
+
+      - name: "Ubuntu: Open With → SpyDB (the desktop entry and the file kinds the .deb installs)"
+        if: ${{ !cancelled() && runner.os == 'Linux' }}
+        run: |
+          sudo apt-get install -y desktop-file-utils libglib2.0-bin shared-mime-info
+          desktop-file-validate build/linux/spydb.desktop
+          xmllint --noout build/linux/spydb-mime.xml
+          # As the .deb puts them (/usr/share/mime/packages, /usr/share/applications), in a folder of this test's own.
+          data="$(mktemp -d)"
+          mkdir -p "$data/mime/packages" "$data/applications"
+          cp build/linux/spydb-mime.xml "$data/mime/packages/spydb.xml" && update-mime-database "$data/mime"
+          cp build/linux/spydb.desktop "$data/applications/" && update-desktop-database "$data/applications"
+          export XDG_DATA_HOME="$data" XDG_DATA_DIRS="$data:/usr/local/share:/usr/share"
+          f="$(mktemp -d)"
+          printf 'PAR1xxxxPAR1' > "$f/a.parquet"
+          printf '12345678DUCKxxxxxxxxxxxx' > "$f/a.duckdb"
+          printf '{"a":1}\n' > "$f/a.jsonl"
+          printf 'a,b\n1,2\n' > "$f/a.csv"
+          # (A newer Ubuntu may name JSON Lines itself: application/jsonl; the desktop entry lists both.)
+          for want in "a.parquet ^application/vnd.apache.parquet$" "a.duckdb ^application/x-duckdb$" "a.jsonl ^application/(x-ndjson|jsonl)$" "a.csv ^text/csv$"; do
+            set -- $want
+            got=$(gio info -a standard::content-type "$f/$1" | sed -n 's/.*standard::content-type: //p')
+            echo "$1: $got"
+            echo "$got" | grep -Eq "$2" || { echo "$1 should be $2"; exit 1; }
+          done
+          for type in text/csv application/vnd.apache.parquet application/x-duckdb application/vnd.openxmlformats-officedocument.spreadsheetml.sheet application/json; do
+            gio mime "$type" | grep -q spydb.desktop || { echo "SpyDB isn't offered for $type:"; gio mime "$type"; exit 1; }
+          done
+          echo "SpyDB is offered for CSV, Parquet, DuckDB, Excel and JSON files"
+
+      - name: "Mac: Open With → SpyDB (the system asked; a CSV opened in the real app)"
+        if: ${{ !cancelled() && runner.os == 'macOS' }}
+        run: |
+          go build -tags production -o bin/spydb .
+          app=bin/SpyDB.app && rm -rf "$app" && mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
+          cp bin/spydb "$app/Contents/MacOS/spydb" && cp build/darwin/Info.plist "$app/Contents/Info.plist" && cp build/darwin/icons.icns "$app/Contents/Resources/"
+          codesign --force --deep --sign - "$app"
+          /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$PWD/$app"
+          f="$RUNNER_TEMP/my files" && mkdir -p "$f"
+          printf 'id,name\n1,Ann\n' > "$f/sales 2024.csv"
+          for ext in tsv xlsx json jsonl parquet duckdb; do : > "$f/a.$ext"; done
+          cat > "$RUNNER_TEMP/openwith.swift" <<'SWIFT'
+          import AppKit
+          var bad = false
+          for f in CommandLine.arguments.dropFirst() {
+            let apps = NSWorkspace.shared.urlsForApplications(toOpen: URL(fileURLWithPath: f)).map { $0.lastPathComponent }
+            let ok = apps.contains("SpyDB.app")
+            print("\((f as NSString).lastPathComponent): \(ok ? "SpyDB offered" : "SpyDB NOT offered: \(apps)")")
+            if !ok { bad = true }
+          }
+          exit(bad ? 1 : 0)
+          SWIFT
+          swift "$RUNNER_TEMP/openwith.swift" "$f/sales 2024.csv" "$f"/a.*
+          open -a "$PWD/$app" "$f/sales 2024.csv"
+          recent="$HOME/Library/Application Support/SpyDB/files-recent.json"
+          for i in $(seq 1 30); do grep -q 'sales 2024.csv' "$recent" 2>/dev/null && break; sleep 1; done
+          grep -q 'sales 2024.csv' "$recent" || { echo "the file didn't open in SpyDB"; exit 1; }
+          echo "the CSV opened in SpyDB"
+          pkill -f "$app/Contents/MacOS/spydb" || true
+
+      - name: "Windows: the real window, started with a file (as Open in SpyDB starts it)"
+        if: ${{ !cancelled() && runner.os == 'Windows' }}
+        shell: pwsh
+        run: |
+          go build -tags production -ldflags="-H windowsgui" -o bin/SpyDB.exe .
+          $dir = Join-Path $env:RUNNER_TEMP 'my files'; New-Item -ItemType Directory -Force $dir | Out-Null
+          $csv = Join-Path $dir 'sales 2024.csv'; Set-Content -LiteralPath $csv "id,name`n1,Ann"
+          $spydb = Start-Process bin\SpyDB.exe -ArgumentList "`"$csv`"" -PassThru
+          $recent = "$env:APPDATA\SpyDB\files-recent.json"
+          for ($i = 0; $i -lt 30 -and -not ((Test-Path $recent) -and (Get-Content -Raw $recent).Contains('sales 2024.csv')); $i++) { Start-Sleep -Seconds 1 }
+          if ($spydb.HasExited) { throw "SpyDB quit by itself (exit code $($spydb.ExitCode))" }
+          if (-not ((Test-Path $recent) -and (Get-Content -Raw $recent).Contains('sales 2024.csv'))) { throw "the file didn't open in SpyDB" }
+          Write-Host 'the CSV opened in SpyDB'
+          [void]$spydb.CloseMainWindow()
+          if (-not $spydb.WaitForExit(20000)) { Stop-Process -Id $spydb.Id; throw "SpyDB didn't quit when its window was closed" }
 
       - name: Keep the screenshots on this run's page
         if: always()

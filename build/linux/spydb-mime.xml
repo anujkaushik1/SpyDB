@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- File kinds Ubuntu may not know by name, so Files can offer SpyDB for
+     them (installed to /usr/share/mime/packages; the .deb's postinstall
+     runs update-mime-database). Kinds Ubuntu knows (CSV, JSON, Excel) are
+     its own. -->
+<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
+  <mime-type type="application/vnd.apache.parquet">
+    <comment>Parquet file</comment>
+    <alias type="application/x-parquet"/>
+    <magic priority="50">
+      <match type="string" offset="0" value="PAR1"/>
+    </magic>
+    <glob pattern="*.parquet"/>
+    <glob pattern="*.pq"/>
+  </mime-type>
+  <mime-type type="application/x-duckdb">
+    <comment>DuckDB database</comment>
+    <magic priority="50">
+      <match type="string" offset="8" value="DUCK"/>
+    </magic>
+    <glob pattern="*.duckdb"/>
+    <glob pattern="*.ddb"/>
+  </mime-type>
+  <mime-type type="application/x-ndjson">
+    <comment>JSON Lines file</comment>
+    <alias type="application/jsonl"/>
+    <sub-class-of type="text/plain"/>
+    <glob pattern="*.jsonl"/>
+    <glob pattern="*.ndjson"/>
+  </mime-type>
+  <mime-type type="text/tab-separated-values">
+    <glob pattern="*.tab"/>
+  </mime-type>
+  <mime-type type="text/x-psv">
+    <comment>Pipe-separated file</comment>
+    <sub-class-of type="text/plain"/>
+    <glob pattern="*.psv"/>
+  </mime-type>
+</mime-info>

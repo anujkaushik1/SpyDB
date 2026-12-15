@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { connectionKey, connectionLabel, durationText, dynamoTarget, firstLine, partiqlRunRows, previewLines, rowsText, sqlRunRows } from '../src/history'
+import { connectionKey, connectionLabel, duckdbTarget, durationText, dynamoTarget, firstLine, partiqlRunRows, previewLines, rowsText, sqlRunRows } from '../src/history'
 
 test('a connection key: engine, user, host, port and database; never a password', () => {
   const pg = { engine: 'postgres' as const, host: 'db.example.com', port: 5432, user: 'app', database: 'shop' }
@@ -12,6 +12,18 @@ test('a connection key: engine, user, host, port and database; never a password'
   const dy = dynamoTarget('demo', 'ap-south-1', '111122223333')
   assert.equal(connectionKey(dy), 'dynamo|demo@ap-south-1:0/111122223333')
   assert.equal(connectionLabel(dy), 'demo · ap-south-1')
+})
+
+test('the Files workspace (DuckDB): a database file is its path; every workspace in memory is one', () => {
+  const file = duckdbTarget('/Users/me/data/shop.duckdb', 'shop.duckdb')
+  assert.equal(connectionLabel(file), 'shop.duckdb')
+  assert.equal(connectionKey(file), 'duckdb|@/Users/me/data/shop.duckdb:0/shop.duckdb')
+  assert.notEqual(connectionKey(file), connectionKey(duckdbTarget('/Users/me/other/shop.duckdb', 'shop.duckdb')), 'the same name in another folder is another database')
+  assert.equal(connectionKey(duckdbTarget('C:\\Data\\shop.duckdb', 'shop.duckdb')), 'duckdb|@C:\\Data\\shop.duckdb:0/shop.duckdb', 'a Windows path as it is')
+  const memory = duckdbTarget('', 'In memory')
+  assert.equal(connectionLabel(memory), 'Files in memory')
+  assert.equal(connectionKey(memory), connectionKey(duckdbTarget('', 'anything')), 'one history for every workspace in memory')
+  assert.notEqual(connectionKey(memory), connectionKey(file))
 })
 
 test('the rows of a SQL run', () => {

@@ -46,6 +46,22 @@ jobs:
           export VERSION GOARCH=amd64
           go run github.com/goreleaser/nfpm/v2/cmd/nfpm@v2.48.0 package -f build/linux/nfpm/nfpm.yaml -p deb -t "bin/spydb_${VERSION}_amd64.deb"
 
+      - name: "Install it: Files offers SpyDB for data files (Open With); remove it: no longer"
+        run: |
+          sudo apt-get install -y libglib2.0-bin shared-mime-info desktop-file-utils
+          sudo apt-get install -y ./bin/spydb_*_amd64.deb
+          test -x /usr/local/bin/spydb -o -x /usr/bin/spydb
+          test -f /usr/share/mime/packages/spydb.xml
+          f="$(mktemp -d)" && printf 'PAR1xxxxPAR1' > "$f/a.parquet"
+          [ "$(gio info -a standard::content-type "$f/a.parquet" | sed -n 's/.*standard::content-type: //p')" = application/vnd.apache.parquet ]
+          for type in text/csv application/vnd.apache.parquet application/x-duckdb application/json; do
+            gio mime "$type" | grep -q spydb.desktop || { echo "SpyDB isn't offered for $type:"; gio mime "$type"; exit 1; }
+          done
+          sudo apt-get remove -y spydb
+          test ! -f /usr/share/mime/packages/spydb.xml
+          ! gio mime text/csv | grep -q spydb.desktop
+          echo "Installed: offered for CSV, Parquet, DuckDB and JSON; removed: no longer"
+
       - name: Keep it on this run's page
         uses: actions/upload-artifact@v7
         with:
@@ -86,6 +102,31 @@ jobs:
           lipo -archs bin/spydb.app/Contents/MacOS/spydb | grep -qx arm64
           vtool -show-build bin/spydb.app/Contents/MacOS/spydb | grep -q "minos 12.0"
           codesign --verify --deep --strict bin/spydb.app
+
+      - name: "Open With → SpyDB: the system offers it for data files, and a CSV opens in it"
+        run: |
+          /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$PWD/bin/spydb.app"
+          f="$RUNNER_TEMP/my files" && mkdir -p "$f"
+          printf 'id,name\n1,Ann\n' > "$f/sales 2024.csv"
+          for ext in tsv xlsx json jsonl parquet duckdb; do : > "$f/a.$ext"; done
+          cat > "$RUNNER_TEMP/openwith.swift" <<'SWIFT'
+          import AppKit
+          var bad = false
+          for f in CommandLine.arguments.dropFirst() {
+            let apps = NSWorkspace.shared.urlsForApplications(toOpen: URL(fileURLWithPath: f)).map { $0.lastPathComponent }
+            let ok = apps.contains("spydb.app")
+            print("\((f as NSString).lastPathComponent): \(ok ? "SpyDB offered" : "SpyDB NOT offered: \(apps)")")
+            if !ok { bad = true }
+          }
+          exit(bad ? 1 : 0)
+          SWIFT
+          swift "$RUNNER_TEMP/openwith.swift" "$f/sales 2024.csv" "$f"/a.*
+          open -a "$PWD/bin/spydb.app" "$f/sales 2024.csv"
+          recent="$HOME/Library/Application Support/SpyDB/files-recent.json"
+          for i in $(seq 1 30); do grep -q 'sales 2024.csv' "$recent" 2>/dev/null && break; sleep 1; done
+          grep -q 'sales 2024.csv' "$recent" || { echo "the file didn't open in SpyDB"; exit 1; }
+          pkill -f "bin/spydb.app/Contents/MacOS/spydb" || true
+          echo "Offered for CSV, TSV, Excel, JSON, JSON Lines, Parquet and DuckDB; the CSV opened"
 
       - name: Zip it
         run: |
@@ -160,6 +201,26 @@ jobs:
           if (-not (Test-Path "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\SpyDB.lnk")) { throw 'no Start menu shortcut' }
           if (Test-Path "$([Environment]::GetFolderPath('Desktop'))\SpyDB.lnk") { throw 'a silent install made a desktop shortcut' }
 
+          # Open in SpyDB: on each data file's right-click menu and in its Open with list, for this user;
+          # never a file's default program.
+          $classes = 'HKCU:\Software\Classes'
+          foreach ($ext in 'csv', 'tsv', 'parquet', 'json', 'jsonl', 'xlsx', 'duckdb') {
+            $cmd = (Get-ItemProperty "$classes\SystemFileAssociations\.$ext\shell\SpyDB\command" -ErrorAction SilentlyContinue).'(default)'
+            if ($cmd -ne "`"$exe`" `"%1`"") { throw ".$ext right-click Open in SpyDB: '$cmd'" }
+            if ($null -eq (Get-ItemProperty "$classes\.$ext\OpenWithProgids" -Name 'SpyDB.File' -ErrorAction SilentlyContinue)) { throw ".$ext has no SpyDB in Open with" }
+            if ((Get-ItemProperty "$classes\.$ext" -ErrorAction SilentlyContinue).'(default)' -eq 'SpyDB.File') { throw "SpyDB made itself the default for .$ext" }
+          }
+          # The right-click command, run as Explorer runs it: SpyDB opens with the file in its Files workspace.
+          $files = Join-Path $env:RUNNER_TEMP 'my files'; New-Item -ItemType Directory -Force $files | Out-Null
+          $csv = Join-Path $files 'sales 2024.csv'; Set-Content -LiteralPath $csv "id,name`n1,Ann"
+          $cmd = (Get-ItemProperty "$classes\SystemFileAssociations\.csv\shell\SpyDB\command").'(default)'.Replace('%1', $csv)
+          $spydb = Start-Process cmd.exe -ArgumentList '/c', "start `"`" $cmd" -PassThru -WindowStyle Hidden
+          $recent = "$env:APPDATA\SpyDB\files-recent.json"
+          for ($i = 0; $i -lt 30 -and -not ((Test-Path $recent) -and (Get-Content -Raw $recent).Contains('sales 2024.csv')); $i++) { Start-Sleep -Seconds 1 }
+          if (-not ((Test-Path $recent) -and (Get-Content -Raw $recent).Contains('sales 2024.csv'))) { throw "Open in SpyDB didn't open the file" }
+          Get-Process -Name SpyDB -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $exe } | ForEach-Object { [void]$_.CloseMainWindow(); if (-not $_.WaitForExit(20000)) { Stop-Process -Id $_.Id } }
+          Write-Host 'Open in SpyDB: on the menu of CSV, TSV, Parquet, JSON, JSON Lines, Excel and DuckDB files; a CSV opened'
+
           # Opens and stays open: WebView2 starts and the window loads.
           $spydb = Start-Process $exe -PassThru
           Start-Sleep -Seconds 15
@@ -212,7 +273,10 @@ jobs:
           if (Test-Path $exe) { throw 'uninstall left SpyDB.exe' }
           if (Test-Path $key) { throw 'uninstall left the Settings > Apps entry' }
           if (-not (Test-Path "$env:APPDATA\SpyDB\keep.txt")) { throw 'uninstall removed the saved data' }
-          Write-Host 'Installed, opened, refused to install over an open SpyDB, closed, updated by install-windows.ps1, uninstalled.'
+          if (Test-Path 'HKCU:\Software\Classes\SpyDB.File') { throw 'uninstall left the SpyDB.File type' }
+          if (Test-Path 'HKCU:\Software\Classes\SystemFileAssociations\.csv\shell\SpyDB') { throw 'uninstall left Open in SpyDB on CSV files' }
+          if ($null -ne (Get-ItemProperty 'HKCU:\Software\Classes\.csv\OpenWithProgids' -Name 'SpyDB.File' -ErrorAction SilentlyContinue)) { throw 'uninstall left SpyDB in the Open with list of CSV files' }
+          Write-Host 'Installed, opened, opened a file from its right-click menu, refused to install over an open SpyDB, closed, updated by install-windows.ps1, uninstalled (Open in SpyDB gone too).'
 
       - name: Keep it on this run's page
         uses: actions/upload-artifact@v7

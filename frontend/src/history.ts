@@ -3,7 +3,7 @@
 // (session.ts) share. No React or Wails imports, so the unit tests can
 // load it.
 
-export type HistoryEngine = 'postgres' | 'clickhouse' | 'dynamo'
+export type HistoryEngine = 'postgres' | 'clickhouse' | 'dynamo' | 'duckdb'
 
 // A connection as the history and the kept tabs know it: no password, no
 // saved connection's id. So a rename changes nothing, and two saved
@@ -18,10 +18,17 @@ export const connectionKey = (t: ConnectionTarget) => `${t.engine}|${t.user}@${t
 export const dynamoTarget = (profile: string, region: string, account: string): ConnectionTarget =>
   ({ engine: 'dynamo', host: region, port: 0, user: profile, database: account })
 
+// The Files workspace (DuckDB) has no server: a database file's path is its
+// host and its name the database; every workspace in memory shares one key.
+export const duckdbTarget = (path: string, name: string): ConnectionTarget =>
+  ({ engine: 'duckdb', host: path || 'memory', port: 0, user: '', database: path ? name : 'In memory' })
+
 // The connection as the History panel names it: "app@localhost:5432/shop",
-// or "demo · ap-south-1" for DynamoDB.
+// "demo · ap-south-1" for DynamoDB, "sales.duckdb" or "Files in memory".
 export const connectionLabel = (t: ConnectionTarget) =>
-  t.engine === 'dynamo' ? `${t.user} · ${t.host}` : `${t.user}@${t.host}:${t.port}/${t.database}`
+  t.engine === 'dynamo' ? `${t.user} · ${t.host}`
+  : t.engine === 'duckdb' ? (t.host === 'memory' ? 'Files in memory' : t.database)
+  : `${t.user}@${t.host}:${t.port}/${t.database}`
 
 // One run of an editor, as SqlEditor and the PartiQL editor report it. A run
 // is one entry, however many statements it had: the text as run (the

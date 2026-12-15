@@ -3,26 +3,28 @@
 // person would: clicks, typing, keys. The same on macOS, Ubuntu and Windows
 // (.github/workflows/e2e.yml runs it on each).
 //
-//   node e2e/run.mjs [postgres] [dynamo] [clickhouse] [mongo] [redis] …   (default: all)
+//   node e2e/run.mjs [postgres] [dynamo] [clickhouse] [mongo] [redis] [duckdb] …   (default: all)
 //
 // Needs, already running: Postgres (E2E_PG_USER, E2E_PG_DB, E2E_PG_PASSWORD;
 // psql on the PATH or E2E_PSQL), DynamoDB Local (E2E_DDB, default
 // http://127.0.0.1:8000), ClickHouse (E2E_CH, default http://127.0.0.1:8123) and
 // MongoDB (E2E_MONGO_URL, default mongodb://127.0.0.1:27017; only spydb_test_*
 // databases are written) and Redis (E2E_REDIS, default 127.0.0.1:6379; only
-// spydb_test:* keys are written). The server build: E2E_SERVER (default
+// spydb_test:* keys are written). Files (duckdb): files of every kind the
+// test makes in its own folder (e2e/filesseed, built with cgo for DuckDB).
+// The server build: E2E_SERVER (default
 // bin/spydb-server), built with `go build -tags server`. Chrome: E2E_CHROME.
 // Screenshots go to E2E_SHOTS (default a temporary folder). Each test gets a
 // fresh app with its own empty settings folder, and a fake AWS CLI (fakeaws)
 // that signs in to DynamoDB Local with a made-up account: nothing here
 // touches your saved connections, AWS, or any database but the test ones.
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, readFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, rmSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { failures, open, sleep } from './cdp.mjs'
 import { seed } from './dynamo-local.mjs'
 import { CH, drop as dropClickHouse, seed as seedClickHouse } from './clickhouse-local.mjs'
-import { checkServerBuild, debugPort, port, root, startChrome, startServer, waitForServer, work } from './harness.mjs'
+import { checkServerBuild, debugPort, exe, port, root, startChrome, startServer, waitForServer, work } from './harness.mjs'
 
 const env = process.env
 const shots = env.E2E_SHOTS ? resolve(env.E2E_SHOTS) : join(work, 'shots')
@@ -77,6 +79,25 @@ END $fn$;
     before: () => redisseed('reset'),
     after: () => redisseed('drop'),
   },
+  // Files (DuckDB): the app starts with sales.csv, as the system starts it for
+  // Open with SpyDB (a file's path as the argument).
+  duckdb: {
+    before: () => {
+      const cgo = { ...env, CGO_ENABLED: '1', ...(process.platform === 'darwin' ? { CC: 'clang' } : {}) }
+      execFileSync('go', ['build', '-o', filesseedBin, './e2e/filesseed'], { cwd: root, stdio: 'inherit', env: cgo })
+      rmSync(filesDir, { recursive: true, force: true })
+      filesseed('make', filesDir)
+    },
+    args: () => [join(filesDir, 'sales.csv')],
+    after: () => rmSync(filesDir, { recursive: true, force: true, maxRetries: 5 }),
+  },
+}
+// Files (duckdb): the files to open, in a folder of the test's own; filesseed
+// makes them and reads the DuckDB databases the app saves.
+const filesDir = join(work, 'files-data')
+const filesseedBin = join(work, 'tools', `filesseed${exe}`)
+function filesseed(...args) {
+  return execFileSync(filesseedBin, args, { encoding: 'utf8' }).replace(/\r\n/g, '\n').trim()
 }
 // MongoDB (E2E_MONGO_URL): mongoseed only ever touches spydb_test_* databases.
 const mongoUrl = env.E2E_MONGO_URL ?? 'mongodb://127.0.0.1:27017'
@@ -97,7 +118,7 @@ for (const name of picked) {
   if (!suite) throw new Error(`no test named ${name}; there are: ${Object.keys(suites).join(', ')}`)
   console.log(`\n=== ${name} (${process.platform})`)
   await suite.before()
-  const app = startServer(name)
+  const app = startServer(name, suite.args?.() ?? [])
   const browser = startChrome(name)
   const before = failures()
   let stopped = false
@@ -107,7 +128,7 @@ for (const name of picked) {
     const page = await open(debugPort, `http://localhost:${port}/`)
     try {
       const test = (await import(`./${name}.mjs`)).default
-      await test(page, { shots: join(shots, name), pg, sql, root, ch: CH, mongoUrl, redisAddr })
+      await test(page, { shots: join(shots, name), pg, sql, root, ch: CH, mongoUrl, redisAddr, filesDir, filesseed })
     } finally {
       page.close()
     }

@@ -1,5 +1,5 @@
 import type { TableInfo } from '../bindings/github.com/anujkaushik1/SpyDB/postgres'
-import { EyeIcon, LayersIcon, TableIcon } from './icons'
+import { EyeIcon, FileIcon, LayersIcon, TableIcon } from './icons'
 
 // Shared by the sidebar, the ⌘P / Ctrl+P switcher and the tab bar.
 
@@ -17,6 +17,7 @@ export const kindClass = (kind: string) => `kind-${kind.replace(/ /g, '-')}`
 export function KindIcon({ kind }: { kind: string }) {
   if (kind === 'view') return <EyeIcon />
   if (kind === 'materialized view') return <LayersIcon />
+  if (kind === 'file') return <FileIcon />
   return <TableIcon />
 }
 
@@ -27,8 +28,10 @@ export function Highlight({ text, query }: { text: string; query: string }) {
   return <>{text.slice(0, at)}<mark>{text.slice(at, at + query.length)}</mark>{text.slice(at + query.length)}</>
 }
 
-export const tableTooltip = (t: TableInfo) =>
-  `${t.schema}.${t.name} · ${t.kind}${t.estimatedRows != null ? ` · about ${t.estimatedRows.toLocaleString()} rows` : ''}`
+// A file opened in the Files workspace names its file: "main.sales · CSV file /Users/me/sales.csv".
+export const tableTooltip = (t: TableInfo & { engine?: string; file?: string }) =>
+  t.kind === 'file' && t.file ? `${t.schema}.${t.name} · ${t.engine || 'file'} ${t.file}`
+  : `${t.schema}.${t.name} · ${t.kind}${t.estimatedRows != null ? ` · about ${t.estimatedRows.toLocaleString()} rows` : ''}`
 
 // Grid cell colouring, shared by table tabs and SQL results. `category` is
 // number, bool, time, json, text or other (TableColumn.category in Go).

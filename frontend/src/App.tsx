@@ -4,6 +4,10 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } f
 import { DBService, type ConnectionInfo, type ConnectionLists, type SavedConnection, type SavedQuery, type SchemaInfo, type TableInfo } from '../bindings/github.com/anujkaushik1/SpyDB/postgres'
 import { Service as Dynamo, type AWSIdentity, type AWSProfile, type Connection as DynamoConnection, type SavedKeys, type TableSummary } from '../bindings/github.com/anujkaushik1/SpyDB/dynamo'
 import { Service as ClickHouse, type ConnectionInfo as ClickHouseConnection, type ConnectionLists as ClickHouseLists, type SavedConnection as ClickHouseSaved } from '../bindings/github.com/anujkaushik1/SpyDB/clickhouse'
+import { Service as Files, type ConnectionInfo as FilesConnection, type Opened as FilesOpened, type RecentFile, type TableRef as FileTableRef } from '../bindings/github.com/anujkaushik1/SpyDB/filesdb'
+import FilesStart from './files/FilesStart'
+import AddFilesDialog from './files/AddFilesDialog'
+import SaveAsDialog from './files/SaveAsDialog'
 import { Service as Mongo, type CollectionInfo, type ConnectionInfo as MongoConnectionInfo, type ConnectionLists as MongoConnectionLists, type Filter as MongoFilter, type SavedConnection as MongoSavedConnection } from '../bindings/github.com/anujkaushik1/SpyDB/mongodb'
 import { errorMessage } from './Banner'
 import ClickHouseConnectionForm, { type ClickHouseFormRequest } from './ClickHouseConnectionForm'
@@ -49,18 +53,18 @@ import CompareTab from './CompareTab'
 import { compareTitle, withSide, type Side } from './compare'
 import TableDetails, { type DetailsTarget } from './TableDetails'
 import { targetKey } from './connectionSearch'
-import { CodeIcon, MoreIcon, PaletteIcon, TableIcon } from './icons'
+import { CodeIcon, MoreIcon, PaletteIcon, SaveIcon, TableIcon } from './icons'
 import { isMac, isWindows } from './platform'
 import { upsertQuery } from './savedQueries'
 import { activeAfterClose, tabsToClose, type CloseCommand } from './tabActions'
-import { apiFor, clickhouseApi, type SqlEngine } from './sqlApi'
+import { apiFor, clickhouseApi, duckdbApi, type SqlEngine } from './sqlApi'
 import { completionSchema, type CompletionSchema } from './sqlCompletion'
 import { SqlSchemaContext } from './sqlSchema'
 // The query history and the tabs kept for the next start.
 import { HistoryService, type HistoryEntry } from '../bindings/github.com/anujkaushik1/SpyDB'
 import HistoryPanel from './HistoryPanel'
 import { HistoryContext } from './historyContext'
-import { connectionKey, connectionLabel, dynamoTarget, type ConnectionTarget, type RunRecord } from './history'
+import { connectionKey, connectionLabel, duckdbTarget, dynamoTarget, type ConnectionTarget, type HistoryEngine, type RunRecord } from './history'
 import type { StoredTable, TabState } from './session'
 import { postgresApi } from './sqlApi'
 import { useKeptTabs } from './useKeptTabs'
@@ -163,11 +167,28 @@ function App() {
   const [redisSelected, setRedisSelected] = useState<string | null>(null)
   const [redisFormRequest, setRedisFormRequest] = useState<RedisFormRequest | null>(null)
   const redisWs = useRedisWorkspace(redis)
+  // Files: the DuckDB workspace (CSV, Excel, Parquet and JSON files, DuckDB
+  // databases; filesdb/), its tables with their files, the editors'
+  // autocomplete, the files opened lately, and the dialogs to add files and
+  // to save a workspace in memory as a database file.
+  const [files, setFiles] = useState<FilesConnection | null>(null)
+  const shownFiles = engine === 'files' ? files : null
+  const [fileSchemas, setFileSchemas] = useState<SchemaInfo[] | null>(null)
+  const [fileSchemasLoading, setFileSchemasLoading] = useState(false)
+  const [fileSchemasError, setFileSchemasError] = useState<string | null>(null)
+  const [fileCompletion, setFileCompletion] = useState<CompletionSchema | undefined>(undefined)
+  const [recentFiles, setRecentFiles] = useState<RecentFile[] | null>(null)
+  const [recentFilesError, setRecentFilesError] = useState<string | null>(null)
+  const [pickedFile, setPickedFile] = useState<string | null>(null)
+  const [addFilesOpen, setAddFilesOpen] = useState(false)
+  const [saveAsOpen, setSaveAsOpen] = useState(false)
+  const [closeFilesAsk, setCloseFilesAsk] = useState(false)
+  const [desktopBuild, setDesktopBuild] = useState<boolean | null>(null) // FileService.Desktop(), for the Files screen's dialogs
   const redisTools = useRef(redisWs.openTool)
   redisTools.current = redisWs.openTool
   // The SQL engine shown, for the table and query tabs opened now.
-  const sqlEngine: SqlEngine | null = shownPostgres ? 'postgres' : shownClickHouse ? 'clickhouse' : null
-  const connectedTo: Record<Engine, boolean> = { postgres: !!connection, dynamo: !!dynamo, clickhouse: !!clickhouse, mongo: !!mongo, redis: !!redis }
+  const sqlEngine: SqlEngine | null = shownPostgres ? 'postgres' : shownClickHouse ? 'clickhouse' : shownFiles ? 'duckdb' : null
+  const connectedTo: Record<Engine, boolean> = { postgres: !!connection, dynamo: !!dynamo, clickhouse: !!clickhouse, mongo: !!mongo, redis: !!redis, files: !!files }
   // The open MongoDB database's collections, shared by its sidebar and the Ctrl+P / ⌘P switcher.
   const [mongoCollections, setMongoCollections] = useState<CollectionInfo[] | null>(null)
   const [mongoCollectionsLoading, setMongoCollectionsLoading] = useState(false)
@@ -229,7 +250,7 @@ function App() {
   const lastFileAction = useRef<{ action: FileAction; at: number } | null>(null)
   const dialogOpen = useRef(false) // the Open dialog for a SQL file is on screen
   useEffect(() => {
-    FileService.Desktop().then((yes) => { desktop.current = yes }, () => { desktop.current = false })
+    FileService.Desktop().then((yes) => { desktop.current = yes; setDesktopBuild(yes) }, () => { desktop.current = false; setDesktopBuild(false) })
   }, [])
 
   const loadSavedQueries = useCallback(async () => {
@@ -268,7 +289,7 @@ function App() {
 
   // The connect screen (the shown database isn't connected) lists every
   // database's saved connections: reload them on every return to it.
-  const onConnectScreen = (engine === 'postgres' && !connection) || (engine === 'dynamo' && !dynamo) || (engine === 'clickhouse' && !clickhouse) || (engine === 'mongo' && !mongo) || (engine === 'redis' && !redis)
+  const onConnectScreen = (engine === 'postgres' && !connection) || (engine === 'dynamo' && !dynamo) || (engine === 'clickhouse' && !clickhouse) || (engine === 'mongo' && !mongo) || (engine === 'redis' && !redis) || (engine === 'files' && !files)
   useEffect(() => {
     if (onConnectScreen) {
       loadLists()
@@ -314,6 +335,36 @@ function App() {
   useEffect(() => {
     if (clickhouse) loadChSchemas()
   }, [clickhouse, loadChSchemas])
+
+  // The Files workspace's tables (and the files they read), as ClickHouse's above.
+  const loadFileSchemas = useCallback(async () => {
+    setFileSchemasLoading(true)
+    duckdbApi.ListColumns()
+      .then((tables) => setFileCompletion(completionSchema(tables ?? [])))
+      .catch(() => setFileCompletion(undefined))
+    try {
+      setFileSchemas((await duckdbApi.ListTables()) ?? [])
+      setFileSchemasError(null)
+    } catch (err) {
+      setFileSchemasError(errorMessage(err))
+    } finally {
+      setFileSchemasLoading(false)
+    }
+  }, [])
+  useEffect(() => {
+    if (files) loadFileSchemas()
+  }, [files, loadFileSchemas])
+  const loadRecentFiles = useCallback(async () => {
+    try {
+      setRecentFiles((await Files.RecentFiles()) ?? [])
+      setRecentFilesError(null)
+    } catch (err) {
+      setRecentFilesError(errorMessage(err))
+    }
+  }, [])
+  useEffect(() => { if (onConnectScreen) loadRecentFiles() }, [onConnectScreen, loadRecentFiles])
+  // A workspace a window reload left open comes back.
+  useEffect(() => { Files.ActiveConnection().then((info) => { if (info) setFiles(info) }, () => {}) }, [])
 
   const loadDynamoTables = useCallback(async () => {
     setDynamoTablesLoading(true)
@@ -387,7 +438,7 @@ function App() {
   // of the whole window; so does F5 on Windows, where that's the key for it
   // (the window itself never reloads: Wails turns WebView2's off).
   useEffect(() => {
-    if (!shownPostgres && !shownDynamo && !shownClickHouse && !shownMongo && !shownRedis) return
+    if (!shownPostgres && !shownDynamo && !shownClickHouse && !shownMongo && !shownRedis && !shownFiles) return
     const onKeyDown = (e: KeyboardEvent) => {
       if (recordingKeys.current) return
       if (isWindows && e.key === 'F5') {
@@ -416,7 +467,7 @@ function App() {
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [shownPostgres, shownDynamo, shownClickHouse, shownMongo, shownRedis])
+  }, [shownPostgres, shownDynamo, shownClickHouse, shownMongo, shownRedis, shownFiles])
 
   // The shown engine's tabs. DynamoDB's belong to the profile and region they
   // were opened in; ClickHouse's are named apart from a Postgres server on
@@ -425,6 +476,7 @@ function App() {
     : shownDynamo ? `dynamo|${shownDynamo.connection.profile}|${shownDynamo.connection.region}`
     : shownClickHouse ? `clickhouse|${targetKey(shownClickHouse)}`
     : shownMongo ? mongoWorkspace(shownMongo)
+    : shownFiles ? filesWorkspace(shownFiles)
     : null
   const workspaceTabs = tabs.filter((t) => t.workspace === workspace)
   const activeTab = (workspace && activeTabs[workspace]) || ''
@@ -518,6 +570,14 @@ function App() {
       showEngine('redis'); setRedisSelected(c.id)
       setRedisFormRequest((r) => ({ config: c.config, savedId: c.id, name: c.name, connect, seq: (r?.seq ?? 0) + 1 }))
     },
+    file: (path: string, open: boolean) => {
+      showEngine('files'); setPickedFile(path)
+      if (open) Files.OpenFile(path).then((o) => filesOpenedRef.current(o), (err) => say(errorMessage(err), true))
+    },
+  }
+  const forgetFile = async (path: string) => {
+    try { await Files.ForgetRecent(path) } catch (err) { setRecentFilesError(errorMessage(err)) }
+    loadRecentFiles()
   }
   const deleteDynamoKeys = async (id: string) => {
     try {
@@ -529,7 +589,7 @@ function App() {
     }
   }
   const newForEngine = () => (engine === 'postgres' ? newConnection() : engine === 'clickhouse' ? newChConnection()
-    : engine === 'mongo' ? newMongoConnection() : engine === 'redis' ? newRedisConnection() : showEngine('dynamo'))
+    : engine === 'mongo' ? newMongoConnection() : engine === 'redis' ? newRedisConnection() : engine === 'files' ? chooseFiles() : showEngine('dynamo'))
   // Redis's connect screen: its lists, a new form, a delete; its switch of database and its disconnect.
   const loadRedisLists = useCallback(async () => {
     try { setRedisLists(await Redis.SavedConnections()); setRedisListsError(null) } catch (err) { setRedisListsError(errorMessage(err)) }
@@ -673,6 +733,138 @@ function App() {
     try {
       await ClickHouse.Disconnect()
       changeClickHouse(null)
+    } finally {
+      setDisconnecting(false)
+    }
+  }
+
+  // ----- Files (the DuckDB workspace) -----
+  // A workspace in memory has nothing to come back to once closed or
+  // replaced: its tabs go with it.
+  const changeFiles = (next: FilesConnection | null) => {
+    const before = files
+    if (before && !before.path && before.conn !== next?.conn) {
+      const gone = filesWorkspace(before)
+      setTabs((current) => current.filter((t) => t.workspace !== gone))
+    }
+    setFiles(next)
+    setFileSchemas(null)
+    if (!next) setPaletteOpen(false)
+  }
+  // Files opened (the Files screen, Add files, Open with SpyDB, a recent
+  // file): the workspace they are in shows, with a tab for each new table.
+  const filesOpened = (o: FilesOpened) => {
+    changeFiles(o.info)
+    setEngine('files')
+    setPaletteOpen(false)
+    const ws = filesWorkspace(o.info)
+    const opened = (o.tables ?? []).map((t) => fileTableTab(ws, t))
+    if (opened.length > 0) {
+      setTabs((current) => [...current, ...opened.filter((t) => !current.some((c) => c.id === t.id))])
+      setActiveTabs((current) => ({ ...current, [ws]: opened[0].id }))
+    }
+    const problems = o.problems ?? []
+    const notes = [...problems, ...(o.notes ?? [])]
+    if (notes.length > 0) say(notes.join(' '), problems.length > 0)
+  }
+  const filesOpenedRef = useRef(filesOpened)
+  filesOpenedRef.current = filesOpened
+  const fileTableTab = (ws: string, t: FileTableRef): Tab => {
+    const table = { schema: t.schema, name: t.name, kind: t.kind, qualifiedName: t.qualifiedName, estimatedRows: null } as TableInfo
+    return { id: `${ws}|table:${table.qualifiedName}`, workspace: ws, kind: 'table', engine: 'duckdb', title: table.name, table }
+  }
+  // The rail's Open files… on the Files screen (and New connection there).
+  const chooseFiles = async () => {
+    if (desktop.current === false) return say('Type the file’s full path in the box, then click Open.')
+    try {
+      const paths = (await Files.ChooseFiles()) ?? []
+      if (paths.length > 0) filesOpened(await Files.AddFiles(paths))
+    } catch (err) {
+      say(errorMessage(err), true)
+    }
+  }
+  // Files the system asked SpyDB to open (Open with SpyDB, a file on the
+  // command line): taken at the start and whenever Go says more came.
+  useEffect(() => {
+    let taking = false
+    const take = async () => {
+      if (taking) return
+      taking = true
+      try {
+        const paths = (await Files.PendingFiles()) ?? []
+        if (paths.length > 0) filesOpenedRef.current(await Files.AddFiles(paths))
+      } catch (err) {
+        setEngine('files')
+        setNotice({ text: errorMessage(err), error: true })
+      } finally {
+        taking = false
+      }
+    }
+    const off = Events.On('spydb:open-files', () => { take() })
+    take()
+    return off
+  }, [])
+  // A file's view made a table (right-click → Import as table): its tab
+  // reads it again, now with rows to edit.
+  const importFileAsTable = async (t: TableInfo) => {
+    if (!files) return
+    try {
+      const made = await Files.ImportAsTable(t.schema, t.name)
+      const id = `${filesWorkspace(files)}|table:${made.qualifiedName}`
+      setTabs((current) => current.map((tab) => (tab.id === id && tab.kind === 'table' ? { ...tab, table: { ...tab.table, kind: 'table' } } : tab)))
+      setRefreshes((current) => ({ ...current, [id]: (current[id] ?? 0) + 1 }))
+      loadFileSchemas()
+      say(`${t.name} is a table now, with the file’s rows: edit them there. The file itself doesn’t change.`)
+    } catch (err) {
+      say(errorMessage(err), true)
+    }
+  }
+  const fileTableMenu = (t: TableInfo): MenuItem[] => {
+    const file = (t as TableInfo & { file?: string }).file
+    if (t.kind !== 'file') return []
+    return [
+      { label: 'Import as table', onClick: () => importFileAsTable(t), disabled: !!files?.readOnly, note: files?.readOnly ? 'the database file is read-only' : 'copies the rows in, to edit them' },
+      ...(file ? [{ label: 'Copy file path', onClick: () => { copyText(file).catch(() => {}) } }] : []),
+    ]
+  }
+  // Save as DuckDB database… (a workspace in memory): the system's Save
+  // dialog, or a path typed in (the browser build). The tabs move to the
+  // database file's workspace.
+  const saveFilesAs = async (path: string) => {
+    if (!files) return
+    const from = filesWorkspace(files)
+    const info = await Files.SaveAs(path)
+    const to = filesWorkspace(info)
+    setTabs((current) => current.map((t) => (t.workspace !== from ? t
+      : t.kind === 'table' ? { ...t, workspace: to, id: `${to}|table:${t.table.qualifiedName}` } : { ...t, workspace: to })))
+    setActiveTabs((current) => {
+      const a = current[from]
+      return { ...current, [to]: a?.startsWith(`${from}|`) ? `${to}${a.slice(from.length)}` : a ?? '' }
+    })
+    setFiles(info)
+    setFileSchemas(null)
+    setSaveAsOpen(false)
+    say(`Saved as ${info.path}. This workspace is that file now: changes stay in it.`)
+  }
+  const saveFilesAsAsk = async () => {
+    if (desktop.current === false) return setSaveAsOpen(true)
+    try {
+      const path = await Files.ChooseNewDatabase('Save the workspace as a DuckDB database')
+      if (path) await saveFilesAs(path)
+    } catch (err) {
+      say(errorMessage(err), true)
+    }
+  }
+  // Close workspace: a workspace in memory with tables of its own asks
+  // first, as they go with it.
+  const closeFiles = async (asked = false) => {
+    const ownTables = (fileSchemas ?? []).some((sc) => (sc.tables ?? []).some((t) => t.kind === 'table'))
+    if (!asked && files && !files.path && ownTables) return setCloseFilesAsk(true)
+    setCloseFilesAsk(false)
+    setDisconnecting(true)
+    try {
+      await Files.Close()
+      changeFiles(null)
     } finally {
       setDisconnecting(false)
     }
@@ -906,16 +1098,17 @@ function App() {
   const compareTables = (engine: SqlEngine | 'dynamo' | 'mongo'): TableInfo[] =>
     engine === 'dynamo' ? (dynamoTables ?? []).map((t) => dynamoTableInfo(t.name, t.itemCount))
     : engine === 'mongo' ? (mongoCollections ?? []).filter((c) => c.kind !== 'view').map((c) => mongoTableInfo(mongo?.database ?? '', c.name, c.count))
-    : ((engine === 'clickhouse' ? chSchemas : schemas) ?? []).flatMap((s) => s.tables ?? [])
+    : ((engine === 'clickhouse' ? chSchemas : engine === 'duckdb' ? fileSchemas : schemas) ?? []).flatMap((s) => s.tables ?? [])
 
   // ===== Query history and the tabs kept for the next start (history.ts, session.ts, useKeptTabs.ts) =====
   const kept = useKeptTabs({ tabs, setTabs, activeTabs, setActiveTabs, tabState, queryNumber, seq: duplicateSeq, presetSeq })
   const [historyVersion, setHistoryVersion] = useState(0) // a run was kept: the History panel reads again
   // The connections as the history and the kept tabs know them: no password.
-  const sqlTarget = (engine: SqlEngine, c: { host: string; port: number; user: string; database: string }): ConnectionTarget =>
+  const sqlTarget = (engine: 'postgres' | 'clickhouse', c: { host: string; port: number; user: string; database: string }): ConnectionTarget =>
     ({ engine, host: c.host, port: c.port, user: c.user, database: c.database })
   const dynamoOf = (d: { connection: DynamoConnection; identity: AWSIdentity }) => dynamoTarget(d.connection.profile, d.connection.region, d.identity.account)
-  const shownTarget = shownPostgres ? sqlTarget('postgres', shownPostgres) : shownClickHouse ? sqlTarget('clickhouse', shownClickHouse) : shownDynamo ? dynamoOf(shownDynamo) : null
+  const shownTarget = shownPostgres ? sqlTarget('postgres', shownPostgres) : shownClickHouse ? sqlTarget('clickhouse', shownClickHouse) : shownDynamo ? dynamoOf(shownDynamo)
+    : shownFiles ? duckdbTarget(shownFiles.path, shownFiles.database) : null
   // A connection made (any way: the form, a saved connection, a URL, a
   // switch): its kept tabs come back when none of its tabs are open here.
   useEffect(() => {
@@ -936,6 +1129,22 @@ function App() {
       tables: async () => ((await clickhouseApi.ListTables()) ?? []).flatMap((s) => s.tables ?? []),
     })
   }, [clickhouse])
+  // A DuckDB database file keeps its tabs as a server does; a workspace in
+  // memory (its tables gone once closed) only its query history.
+  const historyOnly = useRef(new Map<string, { key: string; label: string; engine: HistoryEngine }>())
+  useEffect(() => {
+    if (!files) return
+    const target = duckdbTarget(files.path, files.database)
+    const ws = filesWorkspace(files)
+    if (!files.path) {
+      historyOnly.current.set(ws, { key: connectionKey(target), label: connectionLabel(target), engine: 'duckdb' })
+      return
+    }
+    kept.connected({
+      workspace: ws, key: connectionKey(target), label: connectionLabel(target), engine: 'duckdb',
+      tables: async () => ((await duckdbApi.ListTables()) ?? []).flatMap((s) => s.tables ?? []),
+    })
+  }, [files])
   useEffect(() => {
     if (!dynamo) return
     const target = dynamoOf(dynamo)
@@ -950,7 +1159,7 @@ function App() {
     let record = recorders.current.get(ws)
     if (!record) {
       record = (run) => {
-        const c = kept.connectionOf(ws)
+        const c = kept.connectionOf(ws) ?? historyOnly.current.get(ws)
         if (!c) return
         HistoryService.AddHistory({ id: '', key: c.key, label: c.label, engine: c.engine, at: 0, cut: false, ...run })
           .then(() => setHistoryVersion((v) => v + 1), () => { /* not kept: the run itself is not changed */ })
@@ -1030,10 +1239,10 @@ function App() {
   // ----- The File actions: the rail's More menu, the macOS File menu
   // (fileActionEvent in Go) and ⌘⇧N / ⌘O (Ctrl+Shift+N / Ctrl+O). Each one
   // works on the database on screen (fileActions.ts, connectionString.ts).
-  const shownEngine: ShownEngine = shownPostgres ? 'postgres' : shownClickHouse ? 'clickhouse' : shownDynamo ? 'dynamo' : null
+  const shownEngine: ShownEngine = shownPostgres ? 'postgres' : shownClickHouse ? 'clickhouse' : shownFiles ? 'duckdb' : shownDynamo ? 'dynamo' : null
   const copyTarget: CopyTarget = shownPostgres ? { engine: 'postgres', info: shownPostgres }
     : shownClickHouse ? { engine: 'clickhouse', info: shownClickHouse }
-    : shownDynamo ? { engine: 'dynamo' } : null
+    : shownDynamo ? { engine: 'dynamo' } : shownFiles ? { engine: 'files' } : null
   const say = (text: string, error = false) => setNotice({ text, error })
   // A SQL file picked: a new query tab (PartiQL in DynamoDB) named after it, with its text.
   const openSqlFile = (file: SqlFile) => {
@@ -1073,7 +1282,7 @@ function App() {
   }
   const copyConnection = async (withPassword: boolean) => {
     const state = copyState(copyTarget)
-    if (state.off || !copyTarget || copyTarget.engine === 'dynamo') return say(state.off ?? NOT_CONNECTED, true)
+    if (state.off || !copyTarget || copyTarget.engine === 'dynamo' || copyTarget.engine === 'files') return say(state.off ?? NOT_CONNECTED, true)
     if (withPassword && !state.password) return say(NO_PASSWORD, true)
     try {
       // The password is not in the page's state: Go gives it for this copy only.
@@ -1124,7 +1333,7 @@ function App() {
   }, [notice])
   const copy = copyState(copyTarget)
   // DynamoDB shows both copy items off; a connection without a password, only the first.
-  const showPasswordItem = copy.password || copyTarget?.engine === 'dynamo'
+  const showPasswordItem = copy.password || copyTarget?.engine === 'dynamo' || copyTarget?.engine === 'files'
   const moreItems: MenuItem[] = [
     { label: 'New window', shortcut: keyLabel(bindings.newWindow, isMac), onClick: () => fileActionRef.current('new-window') },
     { label: 'Import SQL file…', shortcut: keyLabel(bindings.importSql, isMac), onClick: () => fileActionRef.current('import-sql') },
@@ -1211,6 +1420,12 @@ function App() {
             {shownMongo.database}
           </span>
         )}
+        {shownFiles && (
+          <span className="titlebar-status">
+            <span className="status-dot" aria-hidden="true" />
+            {shownFiles.database}
+          </span>
+        )}
       </header>
 
       <div className="workspace">
@@ -1261,6 +1476,9 @@ function App() {
             clickhouse={{ lists: chLists, error: chListsError, selectedId: chSelectedSaved }}
             mongo={{ lists: mongoLists, error: mongoListsError, selectedId: mongoSelected }}
             redis={{ lists: redisLists, error: redisListsError, selectedId: redisSelected }}
+            files={{ recent: recentFiles, error: recentFilesError, selected: pickedFile }}
+            onPickFile={pickFromSidebar.file}
+            onForgetFile={forgetFile}
             onPickRedis={pickFromSidebar.redis}
             onDeleteRedis={deleteRedisSaved}
             onNew={newForEngine}
@@ -1340,6 +1558,49 @@ function App() {
             disconnecting={disconnecting}
           />
         )}
+        {shownFiles && (
+          <SchemaSidebar
+            content={sidebarView === 'queries' ? (
+              <SavedQueriesPanel
+                queries={savedQueries}
+                error={queriesError}
+                loading={queriesLoading}
+                currentDatabase={shownFiles.database}
+                onRefresh={loadSavedQueries}
+                onOpen={openSavedQuery}
+                onRename={renameSavedQuery}
+                onDelete={deleteSavedQuery}
+              />
+            ) : historyPanel || undefined}
+            contentLabel={sidebarView === 'history' ? 'History' : undefined}
+            databasePicker={null}
+            schemas={fileSchemas}
+            loading={fileSchemasLoading}
+            error={fileSchemasError}
+            onRefresh={loadFileSchemas}
+            onImportFile={shownFiles.readOnly ? undefined : () => setAddFilesOpen(true)}
+            importText={{ label: 'Add files', title: 'Add CSV, Excel, Parquet or JSON files to this workspace' }}
+            activeTable={activeTable}
+            onOpenTable={openTable}
+            tableMenu={fileTableMenu}
+            onOpenPalette={() => setPaletteOpen(true)}
+            connection={shownFiles}
+            server={{ label: 'DuckDB', short: 'DuckDB' }}
+            footerHost={{
+              text: `${shownFiles.path ? 'DuckDB file' : 'Not saved to a file'}${shownFiles.readOnly ? ' · read-only' : ''} · DuckDB ${shownFiles.serverVersion}`,
+              title: shownFiles.path ? `${shownFiles.path}${shownFiles.readOnly ? ' (read-only: the file can’t be written)' : ''}` : 'A workspace in memory: its tables go when it closes, unless saved as a DuckDB database',
+            }}
+            footerButtons={!shownFiles.path && (
+              <button type="button" className="sidebar-icon-btn" onClick={saveFilesAsAsk}
+                      aria-label="Save as DuckDB database" title="Save as DuckDB database…: keep this workspace’s tables in a file">
+                <SaveIcon />
+              </button>
+            )}
+            disconnectLabel="Close workspace"
+            onDisconnect={() => closeFiles()}
+            disconnecting={disconnecting}
+          />
+        )}
         {shownMongo && (
           <MongoSidebar connection={shownMongo} collections={mongoCollections} loading={mongoCollectionsLoading}
                         error={mongoCollectionsError} onRefresh={loadMongoCollections}
@@ -1360,7 +1621,7 @@ function App() {
                          onDisconnect={disconnectDynamo} disconnecting={disconnecting} />
         )}
         <SqlSchemaContext.Provider value={completion}>
-        <main className={shownPostgres || shownDynamo || shownClickHouse || shownMongo || shownRedis ? 'main-area' : 'content'}>
+        <main className={shownPostgres || shownDynamo || shownClickHouse || shownMongo || shownRedis || shownFiles ? 'main-area' : 'content'}>
           {/* Stays mounted (and renders nothing) while connected or on another engine, so the form keeps its values. */}
           <ConnectionForm
             connection={connection}
@@ -1392,6 +1653,7 @@ function App() {
             hidden={engine !== 'redis'}
           />
           {shownRedis && <RedisMain ws={redisWs} />}
+          <FilesStart hidden={engine !== 'files' || !!files} desktop={desktopBuild} path={pickedFile} onOpened={filesOpened} />
           {/* Mounted whenever DynamoDB is signed out (hidden behind another database's form), so the
               sidebar's DynamoDB list has its profiles and a pick there lands in it. */}
           {!dynamo && (
@@ -1431,7 +1693,17 @@ function App() {
               </p>
             </div>
           )}
-          {sqlEngine && workspaceTabs.length === 0 && (
+          {shownFiles && workspaceTabs.length === 0 && (
+            <div className="workspace-empty">
+              <span className="workspace-empty-icon"><TableIcon /></span>
+              <p className="workspace-empty-title">{shownFiles.database}</p>
+              <p className="workspace-empty-text">
+                Pick a table or file on the left{shownFiles.readOnly ? '' : <>, or <button type="button" className="link-btn" onClick={() => setAddFilesOpen(true)}>add files</button></>}.
+                Press <span className="keys"><kbd>{keyLabel(bindings.newQuery, isMac)}</kbd></span> for SQL: DuckDB reads files itself too, e.g. <code>SELECT * FROM 'data.csv'</code>.
+              </p>
+            </div>
+          )}
+          {sqlEngine && !shownFiles && workspaceTabs.length === 0 && (
             <div className="workspace-empty">
               <span className="workspace-empty-icon"><TableIcon /></span>
               <p className="workspace-empty-title">Open a table</p>
@@ -1451,8 +1723,9 @@ function App() {
             const shown = tab.workspace === workspace && tab.id === activeTab
             // A SQL tab's engine: its calls, its sidebar to reload, and its autocomplete (ClickHouse's columns over Postgres's).
             const ch = (tab.kind === 'table' || tab.kind === 'query' || tab.kind === 'compare') && tab.engine === 'clickhouse'
+            const duck = (tab.kind === 'table' || tab.kind === 'query' || tab.kind === 'compare') && tab.engine === 'duckdb'
             const onSchemaChange = tab.kind === 'compare' && tab.engine === 'dynamo' ? loadDynamoTables
-              : tab.kind === 'compare' && tab.engine === 'mongo' ? loadMongoCollections : ch ? loadChSchemas : loadSchemas
+              : tab.kind === 'compare' && tab.engine === 'mongo' ? loadMongoCollections : ch ? loadChSchemas : duck ? loadFileSchemas : loadSchemas
             const panel = (
               <div key={tab.id} role="tabpanel" className={`tab-panel tab-panel-${tab.kind}`} hidden={!shown}>
                 {tab.kind === 'table' && (
@@ -1464,7 +1737,7 @@ function App() {
                 )}
                 {tab.kind === 'query' && (
                   <QueryTab api={apiFor(tab.engine)} tabId={tab.id} title={tab.title} initialSql={tab.initialSql ?? ''} linked={!!tab.savedQueryId}
-                            database={(ch ? clickhouse?.database : connection?.database) ?? ''} active={shown} onSchemaChange={onSchemaChange}
+                            database={(ch ? clickhouse?.database : duck ? files?.database : connection?.database) ?? ''} active={shown} onSchemaChange={onSchemaChange}
                             onDirtyChange={(dirty) => setTabDirty(tab.id, dirty)}
                             onSaveQuery={(sql, name) => saveQueryFromTab(tab.id, sql, name)}
                             onSqlChange={(sql) => { tabState.current[tab.id] = { ...tabState.current[tab.id], sql }; kept.schedule() }} />
@@ -1503,7 +1776,8 @@ function App() {
               </div>
             )
             const recorded = <HistoryContext.Provider key={tab.id} value={recorderFor(tab.workspace)}>{panel}</HistoryContext.Provider>
-            return ch ? <SqlSchemaContext.Provider key={tab.id} value={chCompletion}>{recorded}</SqlSchemaContext.Provider> : recorded
+            return ch ? <SqlSchemaContext.Provider key={tab.id} value={chCompletion}>{recorded}</SqlSchemaContext.Provider>
+              : duck ? <SqlSchemaContext.Provider key={tab.id} value={fileCompletion}>{recorded}</SqlSchemaContext.Provider> : recorded
           })}
         </main>
         </SqlSchemaContext.Provider>
@@ -1581,6 +1855,27 @@ function App() {
           onClose={() => setPaletteOpen(false)}
         />
       )}
+      {shownFiles && paletteOpen && (
+        <TablePalette
+          schemas={fileSchemas ?? []}
+          onOpen={(table) => { openTable(table); setPaletteOpen(false) }}
+          onClose={() => setPaletteOpen(false)}
+        />
+      )}
+      {files && addFilesOpen && (
+        <AddFilesDialog desktop={desktopBuild} onClose={() => setAddFilesOpen(false)}
+                        onAdded={(o) => { setAddFilesOpen(false); filesOpened(o) }} />
+      )}
+      {files && saveAsOpen && <SaveAsDialog onSave={saveFilesAs} onClose={() => setSaveAsOpen(false)} />}
+      {files && closeFilesAsk && (
+        <ConfirmDialog
+          title="Close the workspace?"
+          message={<>Its tables are in memory: they go when it closes. The files you opened stay as they are. To keep the tables, cancel and click Save as DuckDB database.</>}
+          confirmLabel="Close and lose its tables"
+          onConfirm={() => closeFiles(true)}
+          onCancel={() => setCloseFilesAsk(false)}
+        />
+      )}
       {shownMongo && paletteOpen && (
         <TablePalette
           // Every database's collections, "database.collection"; the sidebar's database first.
@@ -1607,6 +1902,10 @@ function App() {
     </ShortcutsContext.Provider>
   )
 }
+
+// The Files workspace's tabs: a database file's are its own (they come back
+// when it opens again); each workspace in memory has its own.
+const filesWorkspace = (f: { path: string; conn: number }) => `files|${f.path || `memory#${f.conn}`}`
 
 // A MongoDB collection as Compare takes it: its database as the schema, its name for both names.
 const mongoTableInfo = (database: string, name: string, count?: number | null): TableInfo =>

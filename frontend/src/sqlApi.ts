@@ -9,9 +9,11 @@ import type { CancellablePromise } from '@wailsio/runtime'
 import type { ExplainLike } from './ExplainView'
 import { DBService, type EditTarget as PostgresTarget, type ForeignKey, type SchemaInfo, type TableColumns } from '../bindings/github.com/anujkaushik1/SpyDB/postgres'
 import { Service as ClickHouse, type EditTarget as ClickHouseTarget } from '../bindings/github.com/anujkaushik1/SpyDB/clickhouse'
+import { Service as DuckDB, type EditTarget as DuckDBTarget } from '../bindings/github.com/anujkaushik1/SpyDB/filesdb'
 import type { GridTarget, GridWriter } from './DataGrid'
 
-export type SqlEngine = 'postgres' | 'clickhouse'
+// duckdb: the Files workspace (CSV, Excel, Parquet, JSON files and DuckDB databases, filesdb/).
+export type SqlEngine = 'postgres' | 'clickhouse' | 'duckdb'
 
 type Rows = ((string | null)[] | null)[] | null
 
@@ -72,6 +74,15 @@ const clickhouseWriter: GridWriter = {
   deleteNote: 'This can’t be undone. Each row is checked just before its own delete (ClickHouse has no transactions): if one fails, the rows before it stay deleted.',
 }
 
+// DuckDB finds rows by rowid and checks each one still holds what the grid
+// showed; edits, new rows and deletes are each one transaction.
+const duckdbWriter: GridWriter = {
+  save: (target, edits) => DuckDB.SaveRows(target as DuckDBTarget, edits),
+  delete: (target, rows) => DuckDB.DeleteRows(target as DuckDBTarget, rows),
+  checksEffects: false, // no foreign key actions or triggers to warn about
+  apply: (target, edits, inserts) => DuckDB.SaveChanges(target as DuckDBTarget, edits, inserts),
+}
+
 export const postgresApi: SqlApi = {
   engine: 'postgres',
   label: 'PostgreSQL',
@@ -111,4 +122,22 @@ export const clickhouseApi: SqlApi = {
   ListDatabases: ClickHouse.ListDatabases,
 }
 
-export const apiFor = (engine: SqlEngine): SqlApi => (engine === 'clickhouse' ? clickhouseApi : postgresApi)
+export const duckdbApi: SqlApi = {
+  engine: 'duckdb',
+  label: 'DuckDB',
+  cancelledMessage: 'DuckDB stopped the query. The workspace is still open.',
+  reconnectedNote: '',
+  editorHint: 'runs on one connection, so SET, BEGIN … COMMIT and temporary tables carry over',
+  writer: duckdbWriter,
+  TableData: DuckDB.TableData,
+  ExportTable: DuckDB.ExportTable,
+  RunQuery: DuckDB.RunQuery,
+  FetchRows: DuckDB.FetchRows,
+  ForgetRun: DuckDB.ForgetRun,
+  ExportResult: DuckDB.ExportResult,
+  ListTables: DuckDB.ListTables,
+  ListColumns: DuckDB.ListColumns,
+  ListDatabases: DuckDB.ListDatabases,
+}
+
+export const apiFor = (engine: SqlEngine): SqlApi => (engine === 'clickhouse' ? clickhouseApi : engine === 'duckdb' ? duckdbApi : postgresApi)

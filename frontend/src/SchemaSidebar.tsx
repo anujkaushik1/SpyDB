@@ -3,7 +3,7 @@ import type { ConnectionInfo, SchemaInfo, TableInfo } from '../bindings/github.c
 import { ActivityIcon, ChartIcon, ChevronIcon, PlusIcon, PowerIcon, RefreshIcon, SearchIcon, Spinner, UploadIcon } from './icons'
 import { SidebarResizer, useSidebarWidth } from './resize'
 import { compactCount, Highlight, KindIcon, kindClass, tableTooltip } from './tableMeta'
-import ContextMenu from './ContextMenu'
+import ContextMenu, { type MenuItem } from './ContextMenu'
 import { copyText } from './clipboard'
 import { FindValueIcon, findValueKeys } from './FindValueDialog'
 import { useShortcuts } from './shortcutsContext'
@@ -17,14 +17,19 @@ type Props = {
   error: string | null
   onRefresh: () => void
   onImportFile?: () => void // import a CSV / Excel file as a new table (Postgres); none: no button
+  importText?: { label: string; title: string } // that button's words, when not Postgres's (Files: add files)
   onNewTable?: () => void // the New table form: columns, keys, foreign keys, no SQL to write (Postgres); none: no button
   activeTable: string | null // qualifiedName of the table in the active tab
   onOpenTable: (table: TableInfo) => void
   onTableDetails?: (table: TableInfo) => void // right-click → Table details…
+  tableMenu?: (table: TableInfo) => MenuItem[] // more right-click items for a table (Files: Import as table, Copy path)
   onOpenPalette: () => void
   onFindValue?: () => void // Find a value in every table (⇧⌘F); none: no button
-  connection: ConnectionInfo
+  connection: Pick<ConnectionInfo, 'host' | 'port' | 'user' | 'database' | 'serverVersion'> // the footer's strip (Files: a DuckDB workspace)
   server?: { label: string; short: string } // the product, for the strip at the bottom: PostgreSQL / PG unless given
+  footerHost?: { text: string; title: string } // the strip's second line, when there is no host:port (Files: the database file)
+  footerButtons?: ReactNode // more buttons on the strip, before Disconnect
+  disconnectLabel?: string // Disconnect's name (Files: Close workspace)
   onShowConnections?: () => void // the server's client connections (Postgres); none: no button
   onShowMonitor?: () => void // the server's Monitor (Postgres); none: no button
   onDisconnect: () => void
@@ -129,8 +134,8 @@ export default function SchemaSidebar(props: Props) {
         )}
         {props.onImportFile && (
           <button type="button" className="sidebar-icon-btn sidebar-import-btn" onClick={props.onImportFile}
-                  aria-label="Import a file as a new table" title="Import a CSV or Excel file as a new table">
-            <UploadIcon />
+                  aria-label={props.importText?.label ?? 'Import a file as a new table'} title={props.importText?.title ?? 'Import a CSV or Excel file as a new table'}>
+            {props.importText ? <PlusIcon /> : <UploadIcon />}
           </button>
         )}
         <button type="button" className="sidebar-icon-btn" onClick={onRefresh} disabled={loading}
@@ -216,9 +221,13 @@ export default function SchemaSidebar(props: Props) {
       <div className="sidebar-footer">
         <div className="sidebar-footer-info">
           <p className="sidebar-footer-db"><span className="status-dot" aria-hidden="true" /> {connection.database}</p>
-          <p className="sidebar-footer-host" title={`${connection.user}@${connection.host}:${connection.port} · ${server.label} ${connection.serverVersion}`}>
-            {connection.host}:{connection.port} · {server.short} {connection.serverVersion.split(' ')[0]}
-          </p>
+          {props.footerHost ? (
+            <p className="sidebar-footer-host" title={props.footerHost.title}>{props.footerHost.text}</p>
+          ) : (
+            <p className="sidebar-footer-host" title={`${connection.user}@${connection.host}:${connection.port} · ${server.label} ${connection.serverVersion}`}>
+              {connection.host}:{connection.port} · {server.short} {connection.serverVersion.split(' ')[0]}
+            </p>
+          )}
         </div>
         {props.onShowMonitor && (
           <button type="button" className="sidebar-icon-btn" onClick={props.onShowMonitor}
@@ -232,15 +241,17 @@ export default function SchemaSidebar(props: Props) {
             <ActivityIcon />
           </button>
         )}
+        {props.footerButtons}
         <button type="button" className="sidebar-icon-btn danger" onClick={props.onDisconnect} disabled={props.disconnecting}
-                aria-label="Disconnect" title="Disconnect">
+                aria-label={props.disconnectLabel ?? 'Disconnect'} title={props.disconnectLabel ?? 'Disconnect'}>
           {props.disconnecting ? <Spinner /> : <PowerIcon />}
         </button>
       </div>
       {menu && (
         <ContextMenu x={menu.x} y={menu.y} onClose={() => setMenu(null)} items={[
           { label: 'Open', onClick: () => { setMenu(null); open(menu.table) } },
-          { label: 'Table details…', onClick: () => { setMenu(null); onTableDetails?.(menu.table) }, disabled: !onTableDetails },
+          ...(onTableDetails || !props.tableMenu ? [{ label: 'Table details…', onClick: () => { setMenu(null); onTableDetails?.(menu.table) }, disabled: !onTableDetails }] : []),
+          ...(props.tableMenu ? props.tableMenu(menu.table).map((item) => (item === 'separator' ? item : { ...item, onClick: () => { setMenu(null); item.onClick() } })) : []),
           'separator',
           { label: 'Copy name', onClick: () => { setMenu(null); copyText(menu.table.qualifiedName).catch(() => {}) } },
         ]} />

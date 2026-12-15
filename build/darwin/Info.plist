@@ -19,6 +19,148 @@
             <string>icons</string>
         <key>CFBundleIconName</key>
             <string>appicon</string>
+        <!-- Open With → SpyDB in Finder for data files and DuckDB databases
+             (main.go takes the file). Rank Alternate: SpyDB is offered, never
+             made the default app (a CSV still opens in Numbers or Excel).
+             The kinds are filesdb.FileKind's, less .txt, .db and .gz. -->
+        <key>CFBundleDocumentTypes</key>
+        <array>
+            <dict>
+                <key>CFBundleTypeName</key>
+                <string>CSV or TSV file</string>
+                <key>CFBundleTypeRole</key>
+                <string>Viewer</string>
+                <key>LSHandlerRank</key>
+                <string>Alternate</string>
+                <key>LSItemContentTypes</key>
+                <array>
+                    <string>public.comma-separated-values-text</string>
+                    <string>public.tab-separated-values-text</string>
+                    <string>com.anujkaushik.spydb.tab</string>
+                    <string>com.anujkaushik.spydb.psv</string>
+                </array>
+            </dict>
+            <dict>
+                <key>CFBundleTypeName</key>
+                <string>Excel workbook</string>
+                <key>CFBundleTypeRole</key>
+                <string>Viewer</string>
+                <key>LSHandlerRank</key>
+                <string>Alternate</string>
+                <key>LSItemContentTypes</key>
+                <array>
+                    <string>org.openxmlformats.spreadsheetml.sheet</string>
+                    <string>org.openxmlformats.spreadsheetml.sheet.macroenabled</string>
+                </array>
+            </dict>
+            <dict>
+                <key>CFBundleTypeName</key>
+                <string>JSON file</string>
+                <key>CFBundleTypeRole</key>
+                <string>Viewer</string>
+                <key>LSHandlerRank</key>
+                <string>Alternate</string>
+                <key>LSItemContentTypes</key>
+                <array>
+                    <string>public.json</string>
+                    <string>com.anujkaushik.spydb.jsonlines</string>
+                </array>
+            </dict>
+            <dict>
+                <key>CFBundleTypeName</key>
+                <string>Parquet file</string>
+                <key>CFBundleTypeRole</key>
+                <string>Viewer</string>
+                <key>LSHandlerRank</key>
+                <string>Alternate</string>
+                <key>LSItemContentTypes</key>
+                <array>
+                    <string>org.apache.parquet</string>
+                </array>
+            </dict>
+            <dict>
+                <key>CFBundleTypeName</key>
+                <string>DuckDB database</string>
+                <key>CFBundleTypeRole</key>
+                <string>Editor</string>
+                <key>LSHandlerRank</key>
+                <string>Alternate</string>
+                <key>LSItemContentTypes</key>
+                <array>
+                    <string>org.duckdb.database</string>
+                </array>
+            </dict>
+        </array>
+        <!-- Kinds macOS doesn't know itself: declared here so Finder can
+             offer SpyDB for them (another app's own declaration wins). -->
+        <key>UTImportedTypeDeclarations</key>
+        <array>
+            <dict>
+                <key>UTTypeIdentifier</key>
+                <string>org.apache.parquet</string>
+                <key>UTTypeDescription</key>
+                <string>Parquet file</string>
+                <key>UTTypeConformsTo</key>
+                <array><string>public.data</string></array>
+                <key>UTTypeTagSpecification</key>
+                <dict>
+                    <key>public.filename-extension</key>
+                    <array><string>parquet</string><string>pq</string></array>
+                </dict>
+            </dict>
+            <dict>
+                <key>UTTypeIdentifier</key>
+                <string>org.duckdb.database</string>
+                <key>UTTypeDescription</key>
+                <string>DuckDB database</string>
+                <key>UTTypeConformsTo</key>
+                <array><string>public.data</string><string>public.database</string></array>
+                <key>UTTypeTagSpecification</key>
+                <dict>
+                    <key>public.filename-extension</key>
+                    <array><string>duckdb</string><string>ddb</string></array>
+                </dict>
+            </dict>
+            <dict>
+                <key>UTTypeIdentifier</key>
+                <string>com.anujkaushik.spydb.jsonlines</string>
+                <key>UTTypeDescription</key>
+                <string>JSON Lines file</string>
+                <key>UTTypeConformsTo</key>
+                <array><string>public.text</string></array>
+                <key>UTTypeTagSpecification</key>
+                <dict>
+                    <key>public.filename-extension</key>
+                    <array><string>jsonl</string><string>ndjson</string></array>
+                </dict>
+            </dict>
+            <dict>
+                <key>UTTypeIdentifier</key>
+                <string>com.anujkaushik.spydb.tab</string>
+                <key>UTTypeDescription</key>
+                <string>Tab-separated file</string>
+                <key>UTTypeConformsTo</key>
+                <array><string>public.tab-separated-values-text</string></array>
+                <key>UTTypeTagSpecification</key>
+                <dict>
+                    <key>public.filename-extension</key>
+                    <array><string>tab</string></array>
+                </dict>
+            </dict>
+            <dict>
+                <key>UTTypeIdentifier</key>
+                <string>com.anujkaushik.spydb.psv</string>
+                <key>UTTypeDescription</key>
+                <string>Pipe-separated file</string>
+                <key>UTTypeConformsTo</key>
+                <array><string>public.delimited-values-text</string></array>
+                <key>UTTypeTagSpecification</key>
+                <dict>
+                    <key>public.filename-extension</key>
+                    <array><string>psv</string></array>
+                </dict>
+            </dict>
+        </array>
         <key>LSMinimumSystemVersion</key>
             <string>12.0.0</string>
         <key>NSHighResolutionCapable</key>

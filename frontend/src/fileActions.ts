@@ -33,7 +33,7 @@ export function shortcutLabel(key: string, shift: boolean, mac: boolean): string
 }
 
 // The engine on screen with its connection, or null on a connect screen.
-export type ShownEngine = 'postgres' | 'clickhouse' | 'dynamo' | null
+export type ShownEngine = 'postgres' | 'clickhouse' | 'duckdb' | 'dynamo' | null
 
 export type SqlFile = { name: string; text: string }
 

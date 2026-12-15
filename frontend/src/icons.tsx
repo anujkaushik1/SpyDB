@@ -364,3 +364,37 @@ export const RedisLogo = () => (
     <path d="m2.5 15.4 9.5 4.2 9.5-4.2v2L12 21.6l-9.5-4.2v-2Z" opacity=".6"/>
   </Mark>
 )
+
+// Files (the DuckDB workspace): a sheet with a folded corner over a small
+// table grid, drawn here.
+export const FilesLogo = () => (
+  <Mark>
+    <path d="M5 2h9.5L20 7.5V20a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2Zm9 1.6V8h4.4L14 3.6Z"/>
+    <path d="M6.5 11h11v8h-11v-8Zm1.4 1.4v2h3.4v-2H7.9Zm4.8 0v2h3.4v-2h-3.4Zm-4.8 3.4v1.8h3.4v-1.8H7.9Zm4.8 0v1.8h3.4v-1.8h-3.4Z" fill="var(--bg, #0e0e10)"/>
+  </Mark>
+)
+
+// A file in the sidebar (a CSV, Parquet or JSON file opened in the Files workspace).
+export const FileIcon = () => (
+  <Icon>
+    <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+    <path d="M14 2v6h6"/>
+    <path d="M8 13h8M8 17h8"/>
+  </Icon>
+)
+
+// Open a file or folder: a folder with an arrow up out of it.
+export const FolderOpenIcon = () => (
+  <Icon>
+    <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>
+    <path d="M12 16v-5M9.5 13.5 12 11l2.5 2.5"/>
+  </Icon>
+)
+
+// Save: a floppy disk.
+export const SaveIcon = () => (
+  <Icon>
+    <path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/>
+    <path d="M17 21v-8H7v8M7 3v5h8"/>
+  </Icon>
+)
