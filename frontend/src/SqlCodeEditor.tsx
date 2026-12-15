@@ -9,6 +9,8 @@ import { drawSelection, EditorView, highlightActiveLine, highlightActiveLineGutt
 import { tags as t } from '@lezer/highlight'
 import { completionContext, keywordLabels, statementColumns, statementTables, type CompletionSchema } from './sqlCompletion'
 import { statementAt } from './sqlStatements'
+import { useShortcuts } from './shortcutsContext'
+import { toCodeMirror } from './shortcuts'
 
 export type SqlCodeEditorHandle = {
   focus: (atEnd?: boolean) => void
@@ -140,14 +142,23 @@ export default forwardRef<SqlCodeEditorHandle, Props>(function SqlCodeEditor(pro
   const latest = useRef(props)
   latest.current = props
 
+  // Run, Run the statement, Visual explain and Save take their keys from the
+  // Keyboard shortcuts (a change there applies to open editors at once).
+  const { bindings } = useShortcuts()
+  const keySlot = useRef(new Compartment())
+  const ownKeymap = (b: typeof bindings) => Prec.highest(keymap.of([
+    ...(b.run ? [{ key: toCodeMirror(b.run), run: () => { latest.current.onRun(); return true } }] : []),
+    ...(b.runCurrent ? [{ key: toCodeMirror(b.runCurrent), run: () => { latest.current.onRunCurrent(); return true } }] : []),
+    ...(b.explain ? [{ key: toCodeMirror(b.explain), preventDefault: true, run: () => { latest.current.onExplain?.(); return !!latest.current.onExplain } }] : []),
+    ...(b.saveQuery ? [{ key: toCodeMirror(b.saveQuery), preventDefault: true, run: () => { latest.current.onSave?.(); return !!latest.current.onSave } }] : []),
+    { key: 'Escape', run: () => latest.current.onEscape() },
+  ]))
   useEffect(() => {
-    const ownKeys = Prec.highest(keymap.of([
-      { key: 'Mod-Enter', run: () => { latest.current.onRun(); return true } },
-      { key: 'Mod-Shift-Enter', run: () => { latest.current.onRunCurrent(); return true } },
-      { key: 'Mod-e', preventDefault: true, run: () => { latest.current.onExplain?.(); return !!latest.current.onExplain } },
-      { key: 'Mod-s', preventDefault: true, run: () => { latest.current.onSave?.(); return !!latest.current.onSave } },
-      { key: 'Escape', run: () => latest.current.onEscape() },
-    ]))
+    view.current?.dispatch({ effects: keySlot.current.reconfigure(ownKeymap(bindings)) })
+  }, [bindings])
+
+  useEffect(() => {
+    const ownKeys = keySlot.current.of(ownKeymap(bindings))
     const editor = new EditorView({
       parent: host.current!,
       state: EditorState.create({

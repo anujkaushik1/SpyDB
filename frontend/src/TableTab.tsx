@@ -8,11 +8,11 @@ import SqlEditor from './SqlEditor'
 import FieldPicker from './FieldPicker'
 import { BoltIcon, ChevronIcon, ChevronLeftIcon, CodeIcon, PlusIcon, RefreshIcon, SearchIcon, Spinner, UploadIcon, XIcon } from './icons'
 import TriggersDialog from './TriggersDialog'
-import { shortcut } from './platform'
 import type { SqlApi, TablePageLike } from './sqlApi'
 import { LIST_OPERATORS, linesAsList } from './filterList'
 import ColumnsPicker from './ColumnsPicker'
 import { cleanHidden, shownCount } from './columnsView'
+import { useShortcuts } from './shortcutsContext'
 
 const PAGE_SIZE = 100
 
@@ -137,6 +137,7 @@ type TableViewProps = {
 }
 
 function TableView({ api, table, preset, onFollow, onFiltersChange, onViewChange, onImported, toggle, reloadSignal, top, notice, results, showResults, onDirtyChange, onView, marks }: TableViewProps) {
+  const { keyOf } = useShortcuts() // the keys set in Keyboard shortcuts, for the hints
   const [importOpen, setImportOpen] = useState(false)
   const [page, setPage] = useState(0)
   const [sort, setSort] = useState<Sort>(preset?.sort ?? null)
@@ -481,7 +482,7 @@ function TableView({ api, table, preset, onFollow, onFiltersChange, onViewChange
           {target && api.editsNote && ` · ${api.editsNote}`}
           {target?.kind === 'ctid' && ' · no primary key: rows are matched by address'}
           {target?.kind === 'row' && ' · no sorting key: rows are matched by every value'}
-          {rows.length > 0 && ` · ${shortcut('F')} finds`}
+          {rows.length > 0 && ` · ${keyOf('findRows')} finds`}
           {cancelled && ' · read cancelled'}
         </span>
         <div className="grid-pager">

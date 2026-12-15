@@ -1,3 +1,4 @@
+import { matches } from './shortcuts'
 // The File actions (the rail's More menu, the macOS File menu, and their
 // keys): New window, Import SQL file…, Copy connection string (see
 // connectionString.ts). The rules here have no React or Wails imports, so
@@ -12,7 +13,12 @@ type Keys = { key: string; metaKey: boolean; ctrlKey: boolean; shiftKey: boolean
 // The File action a key press asks for, or null: ⌘⇧N / Ctrl+Shift+N for a
 // new window, ⌘O / Ctrl+O to import a SQL file. ⌘N, ⌘⇧O and keys with
 // Alt are left alone.
-export function fileShortcut(e: Keys): FileAction | null {
+export function fileShortcut(e: Keys, keys?: { newWindow: string; importSql: string; mac: boolean }): FileAction | null {
+  if (keys) {
+    if (matches(e, keys.newWindow, keys.mac)) return 'new-window'
+    if (matches(e, keys.importSql, keys.mac)) return 'import-sql'
+    return null
+  }
   if (!(e.metaKey || e.ctrlKey) || e.altKey) return null
   const key = e.key.toLowerCase()
   if (key === 'n' && e.shiftKey) return 'new-window'

@@ -8,11 +8,11 @@ import ExportMenu, { type ExportChoice } from '../ExportMenu'
 import FieldPicker from '../FieldPicker'
 import { LIST_OPERATORS, linesAsList } from '../filterList'
 import { ChevronIcon, ChevronLeftIcon, CodeIcon, PlusIcon, RefreshIcon, SearchIcon, Spinner, XIcon } from '../icons'
-import { shortcut } from '../platform'
 import { addSeen, docColumns, docKeys, docRows, fieldType, toDoc, withoutRepeats, type Doc, type NewField, type SeenFields } from './docGrid'
 import MongoQueryEditor from './MongoQueryEditor'
 import { mongoStore, replaceDocs } from './mongoStore'
 import { collectionRef } from './shellText'
+import { useShortcuts } from '../shortcutsContext'
 
 const PAGE_SIZE = 50
 
@@ -143,6 +143,7 @@ type ViewProps = {
 }
 
 function DocumentsView({ database, collection, conn, shown, preset, onFiltersChange, onFields, toggle, reloadSignal, top, notice, results, showResults, onDirtyChange, onView, marks }: ViewProps) {
+  const { keyOf } = useShortcuts() // the keys set in Keyboard shortcuts, for the hints
   const [page, setPage] = useState(0)
   const [sort, setSort] = useState<Sort>(null)
   const nextKey = useRef(1)
@@ -440,7 +441,7 @@ function DocumentsView({ database, collection, conn, shown, preset, onFiltersCha
           {sort && ` · sorted by ${sort.column} ${sort.desc ? '↓' : '↑'}`}
           {hidden.length > 0 && ` · ${shownCount(hiddenColumns, columns)} of ${columns.length} fields`}
           {data && ` · ${data.durationMs} ms`}
-          {docs.length > 0 && ` · ${shortcut('F')} finds`}
+          {docs.length > 0 && ` · ${keyOf('findRows')} finds`}
           {cancelled && ' · read cancelled'}
         </span>
         <div className="grid-pager">

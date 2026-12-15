@@ -45,8 +45,9 @@ func main() {
 			application.NewService(&mongodb.Service{}),
 			application.NewService(zoom),
 			application.NewService(&ThemeService{}),
-			application.NewService(&HistoryService{}), // the queries you ran (history.go)
-			application.NewService(&SessionService{}), // the tabs to reopen (session.go)
+			application.NewService(&ShortcutService{}), // the keyboard shortcuts changed (shortcuts.go)
+			application.NewService(&HistoryService{}),  // the queries you ran (history.go)
+			application.NewService(&SessionService{}),  // the tabs to reopen (session.go)
 			application.NewService(&FileService{}),
 			application.NewService(&updater.Service{}),
 		},

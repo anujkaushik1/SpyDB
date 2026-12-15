@@ -3308,3 +3308,28 @@ body.resizing-rows * { cursor: row-resize !important; user-select: none !importa
 .mon-row-actions { display: flex; gap: 6px; justify-content: flex-end; }
 .mon-confirm-query { margin: 8px 0; padding: 8px 10px; border-radius: 6px; background: var(--surface-sunken); font-family: var(--font-mono); font-size: 11.5px; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 160px; overflow-y: auto; }
 @media (max-width: 700px) { .mon-charts { grid-template-columns: minmax(0, 1fr); } }
+
+/* ----- Keyboard shortcuts (KeyboardShortcutsDialog.tsx) ----- */
+.keys-dialog { width: min(720px, 94vw); max-height: min(780px, 90vh); display: flex; flex-direction: column; }
+.keys-dialog .details-head { gap: 12px; }
+.keys-saved { margin-left: auto; font-size: 12px; color: var(--ok); max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.keys-tools { display: flex; gap: 8px; padding: 10px 16px; border-top: 1px solid var(--border); border-bottom: 1px solid var(--border); }
+.keys-filter { flex: 1; min-width: 0; background: var(--surface-sunken); border: 1px solid var(--border); border-radius: 6px; padding: 5px 9px; color: var(--text); font: inherit; font-size: 13px; }
+.keys-filter:focus { outline: none; border-color: var(--focus); }
+.keys-body { flex: 1; min-height: 0; overflow-y: auto; padding: 6px 16px 12px; }
+.keys-group-title { margin: 12px 0 4px; font-size: 10.5px; font-weight: 600; letter-spacing: .07em; text-transform: uppercase; color: var(--text-subtle); }
+.keys-row { display: flex; align-items: center; gap: 10px; padding: 6px 8px; border-radius: 8px; min-height: 38px; flex-wrap: wrap; }
+.keys-row:hover { background: var(--hover-weak); }
+.keys-row.waiting { background: var(--accent-bg); }
+.keys-label { flex: 1; min-width: 180px; font-size: 13px; color: var(--text); display: flex; flex-direction: column; }
+.keys-note { font-size: 11px; color: var(--text-subtle); }
+.keys-key { min-width: 120px; padding: 4px 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--btn-bg); color: var(--text); font: inherit; font-size: 12.5px; cursor: pointer; text-align: center; }
+.keys-key:hover { border-color: var(--border-hover); }
+.keys-row.waiting .keys-key { border-color: var(--focus); color: var(--focus); }
+.keys-key kbd { font-family: var(--font-mono); font-size: 12.5px; background: none; border: 0; padding: 0; }
+.keys-none { color: var(--text-subtle); }
+.keys-row-actions { display: inline-flex; gap: 10px; min-width: 104px; }
+.keys-problem { flex-basis: 100%; order: 5; font-size: 12px; color: var(--error); }
+.keys-clash { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12.5px; color: var(--warn); }
+.keys-clash b { color: var(--text); font-weight: 600; }
+.keys-footer { margin: 0; padding: 9px 16px; border-top: 1px solid var(--border); font-size: 11.5px; color: var(--text-subtle); }

@@ -2,12 +2,12 @@ import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
 import { Service as Mongo, type CollectionInfo, type ConnectionInfo, type SavedConnection } from '../../bindings/github.com/anujkaushik1/SpyDB/mongodb'
 import { errorMessage } from '../Banner'
 import { ChevronDownIcon, DatabaseIcon, EyeIcon, PowerIcon, RefreshIcon, SearchIcon, Spinner, TableIcon, TickIcon } from '../icons'
-import { isMac } from '../platform'
 import { SidebarResizer, useSidebarWidth } from '../resize'
 import { compactCount, Highlight } from '../tableMeta'
 import { useDismiss } from '../useDismiss'
 import { elsewhereMatches, type CollectionLike } from './collectionPalette'
 import { mongoLabel, mongoTarget } from './mongoConnection'
+import { useShortcuts } from '../shortcutsContext'
 
 type Props = {
   connection: ConnectionInfo
@@ -37,6 +37,7 @@ type Props = {
 type Item = { database: string; name: string; kind: string; count?: number | null; here: boolean }
 const keyOf = (i: Item) => `${i.database}\u0000${i.name}`
 export default function MongoSidebar(props: Props) {
+  const { keyOf: shortcutOf } = useShortcuts() // the keys set in Keyboard shortcuts, for the hints
   const { connection, collections, loading, error, onRefresh, activeCollection, onOpenCollection } = props
   const [filter, setFilter] = useState('')
   const [highlighted, setHighlighted] = useState<string | null>(null)
@@ -116,8 +117,8 @@ export default function MongoSidebar(props: Props) {
           autoCorrect="off"
           autoComplete="off"
         />
-        <button type="button" className="kbd-hint" onClick={props.onOpenPalette} title={isMac ? 'Go to collection (Ctrl+P or ⌘P)' : 'Go to collection (Ctrl+P)'}>
-          <kbd>Ctrl P</kbd>
+        <button type="button" className="kbd-hint" onClick={props.onOpenPalette} title={`Go to collection (${shortcutOf('palette') || 'no key'})`}>
+          <kbd>{shortcutOf('palette') || '—'}</kbd>
         </button>
       </div>
 

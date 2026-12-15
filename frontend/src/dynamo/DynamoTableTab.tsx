@@ -5,11 +5,11 @@ import ConfirmDialog from '../ConfirmDialog'
 import DataGrid, { type GridMarks, type GridView, type Sort } from '../DataGrid'
 import FieldPicker, { type FieldOption } from '../FieldPicker'
 import { CodeIcon, KeyIcon, PlusIcon, RefreshIcon, SearchIcon, Spinner, XIcon } from '../icons'
-import { shortcut } from '../platform'
 import { addSeen, fieldOptions, fieldType, formatSize, itemColumns, itemRows, sortItems, type Item, type NewField, type SeenFields } from './itemGrid'
 import { itemKey } from './itemStore'
 import PartiqlEditor from './PartiqlEditor'
 import { useItemStore } from './useItemStore'
+import { useShortcuts } from '../shortcutsContext'
 
 // Keys match the conditions in find.go (and Postgres's where they mean the same).
 const OPERATORS = [
@@ -54,6 +54,7 @@ type Props = {
 export type DynamoPreset = { filters: Filter[]; seq: number }
 
 export default function DynamoTableTab({ table, refreshSignal, onDirtyChange, onView, marks, preset }: Props) {
+  const { keyOf } = useShortcuts() // the keys set in Keyboard shortcuts, for the hints
   const [sqlMode, setSqlMode] = useState(false)
   const [itemsDirty, setItemsDirty] = useState(false)
   const [resultsDirty, setResultsDirty] = useState(false)
@@ -358,7 +359,7 @@ export default function DynamoTableTab({ table, refreshSignal, onDirtyChange, on
               sort && `sorted by ${sort.column} ${sort.desc ? '↓' : '↑'} (the items loaded)`,
               durationMs != null && `${durationMs} ms`,
               details && (store ? 'double-click a cell to edit' : `read-only: ${readOnly}`),
-              items.length > 0 && `${shortcut('F')} finds`,
+              items.length > 0 && `${keyOf('findRows')} finds`,
               cancelled && 'read cancelled',
             ].filter(Boolean).join(' · ')}
           </span>

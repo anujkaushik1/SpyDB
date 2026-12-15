@@ -1,12 +1,12 @@
 import { useState, type ReactNode } from 'react'
 import type { AWSIdentity, Connection, TableSummary } from '../../bindings/github.com/anujkaushik1/SpyDB/dynamo'
 import { PowerIcon, RefreshIcon, SearchIcon, Spinner, TableIcon } from '../icons'
-import { isMac } from '../platform'
 import { FindValueIcon, findValueKeys } from '../FindValueDialog'
 import { SidebarResizer, useSidebarWidth } from '../resize'
 import { compactCount, Highlight } from '../tableMeta'
 import ContextMenu from '../ContextMenu'
 import { copyText } from '../clipboard'
+import { useShortcuts } from '../shortcutsContext'
 
 type Props = {
   content?: ReactNode // another view (History) in place of the tables list
@@ -31,6 +31,7 @@ type Props = {
 // list: DynamoDB has no schemas. Clicking a table opens it; Enter in the
 // filter opens the first match.
 export default function DynamoSidebar(props: Props) {
+  const { keyOf } = useShortcuts() // the keys set in Keyboard shortcuts, for the hints
   const { connection, identity, tables, loading, error, onRefresh, activeTable, onOpenTable, onDisconnect, disconnecting } = props
   const [filter, setFilter] = useState('')
   const [width, setWidth] = useSidebarWidth()
@@ -79,8 +80,8 @@ export default function DynamoSidebar(props: Props) {
           autoCorrect="off"
           autoComplete="off"
         />
-        <button type="button" className="kbd-hint" onClick={props.onOpenPalette} title={isMac ? 'Go to table (Ctrl+P or ⌘P)' : 'Go to table (Ctrl+P)'}>
-          <kbd>Ctrl P</kbd>
+        <button type="button" className="kbd-hint" onClick={props.onOpenPalette} title={`Go to table (${keyOf('palette') || 'no key'})`}>
+          <kbd>{keyOf('palette') || '—'}</kbd>
         </button>
       </div>
 

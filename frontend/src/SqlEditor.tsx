@@ -5,13 +5,13 @@ import ExportMenu, { type ExportChoice } from './ExportMenu'
 import { ChevronIcon, ChevronLeftIcon, ExplainIcon, PlayIcon, Spinner } from './icons'
 import ExplainView, { type ExplainLike } from './ExplainView'
 import { typeCategory } from './tableMeta'
-import { shortcut } from './platform'
 import type { QueryResultLike, SqlApi, StatementResultLike } from './sqlApi'
 import SqlCodeEditor, { type SqlCodeEditorHandle } from './SqlCodeEditor'
 import { SqlSchemaContext } from './sqlSchema'
 import { statementAt } from './sqlStatements'
 import { firstLine, sqlRunRows } from './history'
 import { HistoryContext } from './historyContext'
+import { useShortcuts } from './shortcutsContext'
 
 type QueryFailure = { message: string; hint?: string; detail?: string; line?: number; column?: number; title?: string }
 
@@ -64,6 +64,7 @@ type Props = {
 // keeps its text and last result while the tab is open; the table tab decides
 // where the pieces go.
 export default function SqlEditor({ api, tabId, initialSql, active, leading, onSchemaChange, onRan, onDirtyChange, onSqlChange, onSave, saveState = 'idle', layout = 'bar', children }: Props) {
+  const { keyOf } = useShortcuts() // the keys set in Keyboard shortcuts, for the hints
   const [sql, setSql] = useState(initialSql)
   const [hasSelection, setHasSelection] = useState(false)
   const [outcome, setOutcome] = useState<Outcome>({ kind: 'idle' })
@@ -195,7 +196,7 @@ export default function SqlEditor({ api, tabId, initialSql, active, leading, onS
       ref={code}
       className={layout === 'playground' ? 'sql-code-playground' : 'sql-code-bar'}
       initialValue={initialSql}
-      placeholderText={`Write SQL…   ${shortcut('↵')} to run`}
+      placeholderText={`Write SQL…   ${keyOf('run')} to run`}
       schema={schema}
       onChange={(text) => { setSql(text); onSqlChange?.(text) }}
       onSelectionChange={setHasSelection}
@@ -212,22 +213,22 @@ export default function SqlEditor({ api, tabId, initialSql, active, leading, onS
   )
   const saveButton = onSave && (
     <button type="button" className="btn btn-secondary btn-sm sql-save" onClick={() => onSave(sql)}
-            disabled={!sql.trim() || saveState === 'saving'} title={`Save query (${shortcut('S')})`}>
+            disabled={!sql.trim() || saveState === 'saving'} title={`Save query (${keyOf('saveQuery')})`}>
       {saveState === 'saving' ? <><Spinner /> Saving…</> : saveState === 'saved' ? 'Saved' : 'Save'}
     </button>
   )
   const explainButton = api.explain && !running && (
     <button type="button" className="btn btn-secondary btn-sm sql-explain" onClick={explain} disabled={!sql.trim()}
-            title={`Visual explain: draw how Postgres runs ${hasSelection ? 'the selected statement' : 'the statement at the cursor'} (${shortcut('E')})`}>
+            title={`Visual explain: draw how Postgres runs ${hasSelection ? 'the selected statement' : 'the statement at the cursor'} (${keyOf('explain')})`}>
       <ExplainIcon /> {layout === 'playground' ? 'Visual explain' : 'Explain'}
     </button>
   )
-  const explainHint = api.explain ? ` · ${shortcut('E')} visual explain` : ''
+  const explainHint = api.explain ? ` · ${keyOf('explain')} visual explain` : ''
   const runButton = running ? (
     <button type="button" className="btn btn-danger btn-sm" onClick={cancel}><Spinner /> Cancel</button>
   ) : (
     <button type="button" className="btn btn-primary btn-sm sql-run" onClick={run} disabled={!sql.trim()}
-            title={hasSelection ? `Run the selected text (${shortcut('↵')})` : `Run (${shortcut('↵')})`}>
+            title={hasSelection ? `Run the selected text (${keyOf('run')})` : `Run (${keyOf('run')})`}>
       <PlayIcon /> {hasSelection ? 'Run selection' : 'Run'}
     </button>
   )
@@ -237,7 +238,7 @@ export default function SqlEditor({ api, tabId, initialSql, active, leading, onS
       {codeEditor}
       <div className="sql-pane-bar">
         <p className="sql-pane-hint">
-          {running ? 'Esc to cancel' : `${shortcut('↵')} run · ${shortcut('⇧↵')} run the statement at the cursor${explainHint} · ${api.editorHint}`}
+          {running ? 'Esc to cancel' : `${keyOf('run')} run · ${keyOf('runCurrent')} run the statement at the cursor${explainHint} · ${api.editorHint}`}
         </p>
         {saveButton}
         {explainButton}
@@ -250,7 +251,7 @@ export default function SqlEditor({ api, tabId, initialSql, active, leading, onS
       <div className="sql-bar-main">
         {codeEditor}
         <p className="sql-bar-hint">
-          {running ? 'Esc to cancel' : `${shortcut('↵')} to run · ${shortcut('⇧↵')} runs the statement at the cursor${explainHint} · ${api.editorHint}`}
+          {running ? 'Esc to cancel' : `${keyOf('run')} to run · ${keyOf('runCurrent')} runs the statement at the cursor${explainHint} · ${api.editorHint}`}
         </p>
       </div>
       {saveButton}

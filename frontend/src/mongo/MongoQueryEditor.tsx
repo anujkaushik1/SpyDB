@@ -4,11 +4,11 @@ import { Service as Mongo, type QueryResult } from '../../bindings/github.com/an
 import Banner, { errorMessage } from '../Banner'
 import DataGrid from '../DataGrid'
 import { PlayIcon, Spinner } from '../icons'
-import { shortcut } from '../platform'
 import SqlCodeEditor, { type SqlCodeEditorHandle } from '../SqlCodeEditor'
 import { docColumns, docKeys, docRows, toDoc, withoutRepeats, type Doc, type NewField } from './docGrid'
 import { mongoStore, replaceDocs } from './mongoStore'
 import { commandAt, commandToRun, suggestions } from './shellText'
+import { useShortcuts } from '../shortcutsContext'
 
 // Go's SyntaxError arrives as err.cause.
 type SyntaxCause = Partial<{ message: string; line: number; column: number; offset: number }>
@@ -46,6 +46,7 @@ type Props = {
 // be edited there, as a collection tab's can (and deleted, when the find
 // has no projection: a delete checks the whole document).
 export default function MongoQueryEditor({ tabId, database, initialText, active, leading, layout = 'bar', collections, fields = [], onRan, onDirtyChange, onTextChange, children }: Props) {
+  const { keyOf } = useShortcuts() // the keys set in Keyboard shortcuts, for the hints
   const [text, setText] = useState(initialText)
   const [hasSelection, setHasSelection] = useState(false)
   const [outcome, setOutcome] = useState<Outcome>({ kind: 'idle' })
@@ -125,7 +126,7 @@ export default function MongoQueryEditor({ tabId, database, initialText, active,
       ref={code}
       className={layout === 'playground' ? 'sql-code-playground' : 'sql-code-bar'}
       initialValue={initialText}
-      placeholderText={`db.collection.find({})   ${shortcut('↵')} to run`}
+      placeholderText={`db.collection.find({})   ${keyOf('run')} to run`}
       completions={completions}
       label="MongoDB command"
       onChange={(t) => { setText(t); onTextChange?.(t) }}
@@ -143,12 +144,12 @@ export default function MongoQueryEditor({ tabId, database, initialText, active,
     <button type="button" className="btn btn-danger btn-sm" onClick={cancel}><Spinner /> Cancel</button>
   ) : (
     <button type="button" className="btn btn-primary btn-sm sql-run" onClick={run} disabled={!text.trim()}
-            title={hasSelection ? `Run the selected text (${shortcut('↵')})` : `Run (${shortcut('↵')})`}>
+            title={hasSelection ? `Run the selected text (${keyOf('run')})` : `Run (${keyOf('run')})`}>
       <PlayIcon /> {hasSelection ? 'Run selection' : 'Run'}
     </button>
   )
   const hint = isRunning ? 'Esc to cancel'
-    : `${shortcut('↵')} runs the command (the one at the cursor when there are several) · find, aggregate, countDocuments, distinct, insertOne, updateMany, deleteMany…`
+    : `${keyOf('run')} runs the command (the one at the cursor when there are several) · find, aggregate, countDocuments, distinct, insertOne, updateMany, deleteMany…`
 
   const editor = layout === 'playground' ? (
     <div className="sql-pane">

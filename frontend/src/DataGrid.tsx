@@ -16,6 +16,8 @@ import { arrayElement, arrayToJson, jsonToArray } from './pgArray'
 import { shortcut } from './platform'
 import { postgresWriter } from './sqlApi'
 import { useDismiss } from './useDismiss'
+import { useShortcuts } from './shortcutsContext'
+import { matches } from './shortcuts'
 
 // The JSON editor is 1.2 MB; load it the first time a json / jsonb / array cell is opened.
 const JsonEditorModal = lazy(() => import('./JsonEditorModal'))
@@ -163,6 +165,9 @@ type Link = { key: GridForeignKey; values: string[] }
 // DBService.SaveRows). With `store` instead, the same edits save to a
 // DynamoDB table.
 export default function DataGrid(props: Props) {
+  const { keyOf, bindings: keyBindings, mac } = useShortcuts() // the keys set in Keyboard shortcuts (Find in the rows), and the hints
+  const findKey = useRef(keyBindings.findRows)
+  findKey.current = keyBindings.findRows
   const { columns, rows, rowKeys, firstRowNumber, target, writer = postgresWriter, store, keepSavedValues, onSaved, onDirtyChange, sort, onSort } = props
   const [one, many] = store?.noun ?? ['row', 'rows']
   const count = (n: number) => (n === 1 ? `1 ${one}` : `${n.toLocaleString()} ${many}`)
@@ -573,13 +578,13 @@ export default function DataGrid(props: Props) {
     e.stopPropagation() // the grid's own keys (type to edit, arrows…) aren't for the find box
     if (e.key === 'Enter') { e.preventDefault(); stepFind(e.shiftKey ? -1 : 1) }
     else if (e.key === 'Escape') { e.preventDefault(); closeFind() }
-    else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'f') { e.preventDefault(); e.currentTarget.select() }
+    else if (matches(e, findKey.current, mac)) { e.preventDefault(); e.currentTarget.select() }
   }
   // ⌘F from anywhere in the tab (a filter box, a button) opens the find bar of
   // the grid on screen, unless an editor took it first (CodeMirror has its own).
   useEffect(() => {
     const onKey = (e: globalThis.KeyboardEvent) => {
-      if (!(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey || e.key.toLowerCase() !== 'f' || e.defaultPrevented) return
+      if (!matches(e, findKey.current, mac) || e.defaultPrevented) return
       const w = wrap.current
       if (!w || w.offsetParent === null) return
       // Two grids on screen (Compare): only the side last clicked or typed in.
@@ -998,7 +1003,7 @@ export default function DataGrid(props: Props) {
       save()
       return
     }
-    if (mod && e.key.toLowerCase() === 'f') {
+    if (matches(e, findKey.current, mac)) {
       e.preventDefault()
       openFind()
       return
@@ -1410,7 +1415,7 @@ export default function DataGrid(props: Props) {
             note={store ? store.where : `${columns.length} column${columns.length === 1 ? '' : 's'}`}
             value={store ? store.rowsJson(rowJson, editOf, false) : rowsAsJson(columns, shownRows(rowJson))}
             readOnly={!canEdit}
-            readOnlyNote={`This result can’t be edited${props.readOnlyReason ? ` (${props.readOnlyReason})` : ''}. ${shortcut('F')} to search; Copy still works.`}
+            readOnlyNote={`This result can’t be edited${props.readOnlyReason ? ` (${props.readOnlyReason})` : ''}. ${keyOf('findRows')} to search; Copy still works.`}
             hint={store
               ? `Apply keeps changes as unsaved edits until you save (${shortcut('S')}). Add a field to add it, delete one to remove it; the key can’t change.`
               : `Apply keeps changed fields as unsaved edits until you save (${shortcut('S')}). Keys and the primary key can’t change.`}

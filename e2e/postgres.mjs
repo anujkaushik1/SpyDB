@@ -1342,6 +1342,77 @@ await click(`[...document.querySelectorAll('.confirm-dialog button, [role="alert
 check('…confirmed: closed, nothing saved', await waitFor(`![...document.querySelectorAll('.tabbar .tab .tab-title')].some((t) => t.innerText === 'spydb_ui_pair')`) && sql(`select count(*) from spydb_ui_pair where note = 'unsaved'`) === '0', await titles())
 }
 
+// ===== Keyboard shortcuts: change a key (⌘P → ⌘K), a clash, a system key refused, the editor's Run key, kept on disk
+// (a reload keeps them), Reset all. =====
+{
+const dlg = `document.querySelector('.keys-dialog')`
+const rowOf = (id) => `${dlg}.querySelector('.keys-row[data-action="${id}"]')`
+const keyText = (id) => evaluate(`${rowOf(id)}?.querySelector('.keys-key')?.innerText ?? ''`)
+const mac = await evaluate(`/Mac/.test(navigator.platform)`)
+const lbl = (k) => (mac ? `⌘${k}` : `Ctrl+${k}`)
+const paletteOpen = `!!document.querySelector('.palette:not(.theme-picker) input[aria-label="Table name"]')`
+await evaluate(`document.activeElement?.blur()`)
+await key(',', MOD)
+check('⌘, (Ctrl+,) opens Keyboard shortcuts, every action with its key', await waitFor(`${dlg}?.querySelectorAll('.keys-row').length === 13`) && (await keyText('palette')) === lbl('P') && (await keyText('closeTab')) === lbl('W'),
+  [await keyText('palette'), await keyText('closeTab')])
+await click(`${rowOf('palette')}.querySelector('.keys-key')`)
+check('…click a key: it waits for the new keys', await waitFor(`${rowOf('palette')}.classList.contains('waiting') && ${rowOf('palette')}.innerText.includes('Press the keys')`), await evaluate(`${rowOf('palette')}?.innerText`))
+await key('c', MOD)
+check('a system key (⌘C, Copy) is refused, and it keeps waiting', await waitFor(`/Copy: pick another/.test(${rowOf('palette')}.querySelector('.keys-problem')?.innerText ?? '')`) && (await keyText('palette')).includes('Press the keys'), await evaluate(`${rowOf('palette')}?.innerText`))
+await key('k', MOD)
+check('⌘K: Go to a table now has ⌘K, kept at once', await waitFor(`${rowOf('palette')}.querySelector('.keys-key')?.innerText === ${JSON.stringify(lbl('K'))} && /Go to a table or collection: /.test(${dlg}.querySelector('.keys-saved')?.innerText ?? '')`), await keyText('palette'))
+await click(`${rowOf('newQuery')}.querySelector('.keys-key')`)
+await key('k', MOD)
+check('the same key for New query tab: it says whose key it is and asks', await waitFor(`/is Go to a table or collection’s key/.test((${rowOf('newQuery')}.querySelector('.keys-clash')?.innerText ?? '').replace(/\\s+/g, ' '))`), await evaluate(`${rowOf('newQuery')}?.innerText`))
+await click(`[...${rowOf('newQuery')}.querySelectorAll('button')].find((b) => b.innerText === 'Cancel')`)
+check('…Cancel: nothing changed', (await keyText('newQuery')) === lbl('T') && (await keyText('palette')) === lbl('K'), [await keyText('newQuery'), await keyText('palette')])
+await click(`${rowOf('run')}.querySelector('.keys-key')`)
+await key('j', MOD)
+check('Run in the SQL editor: ⌘J', await waitFor(`${rowOf('run')}.querySelector('.keys-key')?.innerText === ${JSON.stringify(lbl('J'))}`), await keyText('run'))
+await key('Escape')
+check('Esc closes the panel', await waitFor(`!${dlg}`), null)
+check('the sidebar’s hint says the new key', await waitFor(`document.querySelector('.sidebar-search .kbd-hint kbd')?.innerText === ${JSON.stringify(lbl('K'))}`), await evaluate(`document.querySelector('.sidebar-search .kbd-hint kbd')?.innerText`))
+await evaluate(`document.activeElement?.blur()`)
+await key('p', MOD)
+await sleep(300)
+check('⌘P no longer opens the table list', !(await evaluate(paletteOpen)), null)
+await key('k', MOD)
+check('⌘K opens it', await waitFor(paletteOpen), null)
+await key('Escape')
+await key('t', MOD)
+await waitFor(`document.querySelector('.tab.active .tab-title')?.innerText.startsWith('Query')`)
+await click(`__t.pane().querySelector('.cm-content')`); await type('SELECT 4242 AS shortcut_run')
+await key('Enter', MOD)
+await sleep(600)
+const ranCol = `[...__t.pane().querySelectorAll('.grid-col-name')].some((n) => n.innerText === 'shortcut_run')`
+check('in the SQL editor ⌘↵ no longer runs…', !(await evaluate(ranCol)), await evaluate(`__t.pane().querySelector('.tab-notice')?.innerText ?? ''`))
+check('…the hint says ⌘J', (await evaluate(`__t.pane().querySelector('.sql-pane-hint')?.innerText ?? ''`)).startsWith(`${lbl('J')} run`), await evaluate(`__t.pane().querySelector('.sql-pane-hint')?.innerText`))
+await key('j', MOD)
+check('…⌘J runs it: the result has its column', await waitFor(ranCol), await evaluate(`__t.pane().querySelector('.tab-notice')?.innerText ?? ''`))
+await click(`document.querySelector('.tab.active .tab-close')`)
+// Kept on disk: a reload (a restart of the window) keeps them.
+await evaluate(`location.reload()`)
+await sleep(1500)
+await waitFor(`!!document.querySelector('.rail')`, 20000)
+await sleep(800)
+await key(',', MOD)
+check('after a reload: ⌘K and ⌘J are still the keys (read back from shortcuts.json)', await waitFor(`${rowOf('palette')}?.querySelector('.keys-key')?.innerText === ${JSON.stringify(lbl('K'))} && ${rowOf('run')}?.querySelector('.keys-key')?.innerText === ${JSON.stringify(lbl('J'))}`, 10000),
+  [await keyText('palette'), await keyText('run')])
+await click(`[...${dlg}.querySelectorAll('.keys-tools button')].find((b) => b.innerText === 'Reset all')`)
+check('Reset all: every key back to its default', await waitFor(`${rowOf('palette')}.querySelector('.keys-key')?.innerText === ${JSON.stringify(lbl('P'))} && ${rowOf('run')}.querySelector('.keys-key')?.innerText === ${JSON.stringify(mac ? '⌘↵' : 'Ctrl+Enter')}`),
+  [await keyText('palette'), await keyText('run')])
+await key('Escape')
+// Connected again after the reload, as the suite was.
+await waitFor(`[...document.querySelectorAll('input')].some((i) => i.closest('label, .field')?.innerText.trim().startsWith('Database')) || !!document.querySelector('.tree-item')`, 20000)
+if (!(await evaluate(`!!document.querySelector('.tree-item')`))) {
+  for (const [l, v] of [['Host', 'localhost'], ['Port', '5432'], ['User', pg.user], ['Database', pg.db]]) await setField(l, v)
+  if (pg.password) await setField('Password', pg.password)
+  await click(`[...document.querySelectorAll('button')].find((b) => b.innerText.trim() === 'Connect')`)
+}
+check('…and connected again, with the tables', await waitFor(`[...document.querySelectorAll('.tree-item')].some((b) => b.innerText.includes('spydb_ui_test'))`, 20000), null)
+await evaluate(helpers)
+}
+
 // ===== Triggers (Postgres): a table's triggers, their function's code; enable, disable, edit, make, delete. Every change
 // shows its SQL first, runs in one transaction, and is refused (nothing changed) when what was loaded changed since. =====
 {

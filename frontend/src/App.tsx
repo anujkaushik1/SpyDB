@@ -1,6 +1,6 @@
 import { Events } from '@wailsio/runtime'
-import { FileService, ThemeService } from '../bindings/github.com/anujkaushik1/SpyDB'
-import { useCallback, useEffect, useRef, useState, type ChangeEvent } from 'react'
+import { FileService, ShortcutService, ThemeService } from '../bindings/github.com/anujkaushik1/SpyDB'
+import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react'
 import { DBService, type ConnectionInfo, type ConnectionLists, type SavedConnection, type SavedQuery, type SchemaInfo, type TableInfo } from '../bindings/github.com/anujkaushik1/SpyDB/postgres'
 import { Service as Dynamo, type AWSIdentity, type AWSProfile, type Connection as DynamoConnection, type SavedKeys, type TableSummary } from '../bindings/github.com/anujkaushik1/SpyDB/dynamo'
 import { Service as ClickHouse, type ConnectionInfo as ClickHouseConnection, type ConnectionLists as ClickHouseLists, type SavedConnection as ClickHouseSaved } from '../bindings/github.com/anujkaushik1/SpyDB/clickhouse'
@@ -12,7 +12,7 @@ import ConfirmDialog from './ConfirmDialog'
 import ContextMenu, { type MenuItem } from './ContextMenu'
 import { copyText } from './clipboard'
 import { connectionString, copyState, NO_PASSWORD, NOT_CONNECTED, type CopyTarget } from './connectionString'
-import { fileShortcut, isRepeat, readSqlFile, shortcutLabel, sqlFileTab, type FileAction, type ShownEngine, type SqlFile } from './fileActions'
+import { fileShortcut, isRepeat, readSqlFile, sqlFileTab, type FileAction, type ShownEngine, type SqlFile } from './fileActions'
 import ConnectionForm, { type FormRequest } from './ConnectionForm'
 import ConnectionsSidebar, { ENGINES, type Engine } from './ConnectionsSidebar'
 import DynamoSidebar from './dynamo/DynamoSidebar'
@@ -36,6 +36,9 @@ import ServerConnectionsPanel from './ServerConnectionsPanel'
 import TabBar, { type Tab } from './TabBar'
 import TablePalette from './TablePalette'
 import MonitorTab from './MonitorTab'
+import KeyboardShortcutsDialog from './KeyboardShortcutsDialog'
+import { ShortcutsContext } from './shortcutsContext'
+import { changes, DEFAULTS, label as keyLabel, matches, merged, type Bindings } from './shortcuts'
 import ThemePicker from './ThemePicker'
 import { applyTheme, DEFAULT_THEME, themeById } from './themes'
 import TableTab, { type FollowTarget } from './TableTab'
@@ -89,6 +92,22 @@ function App() {
   // theme was picked before it answered.
   const [theme, setTheme] = useState<string>(readTheme)
   const [themePickerOpen, setThemePickerOpen] = useState(false)
+  // Keyboard shortcuts: the keys in use (defaults, then the changes kept on
+  // disk by Go), the panel that changes them, and whether it is waiting for
+  // keys (no action runs then). keys is for the key handlers, set up once.
+  const [bindings, setBindings] = useState<Bindings>(DEFAULTS)
+  const [shortcutsOpen, setShortcutsOpen] = useState(false)
+  const recordingKeys = useRef(false)
+  const keys = useRef(bindings)
+  keys.current = bindings
+  useEffect(() => {
+    ShortcutService.Shortcuts().then((saved) => setBindings(merged(saved)), () => {})
+  }, [])
+  const changeBindings = (next: Bindings) => {
+    setBindings(next)
+    return ShortcutService.SetShortcuts(changes(next))
+  }
+  const shortcutsState = useMemo(() => ({ bindings, mac: isMac, recording: recordingKeys }), [bindings])
   const themePicked = useRef(false)
   useEffect(() => {
     applyTheme(themeById(theme))
@@ -357,25 +376,25 @@ function App() {
   useEffect(() => {
     if (!shownPostgres && !shownDynamo && !shownClickHouse && !shownMongo) return
     const onKeyDown = (e: KeyboardEvent) => {
+      if (recordingKeys.current) return
       if (isWindows && e.key === 'F5') {
         e.preventDefault()
         refreshActive.current()
         return
       }
-      if (!(e.metaKey || e.ctrlKey)) return
-      const key = e.key.toLowerCase()
-      if (key === 'r') {
+      const b = keys.current
+      if (matches(e, b.refresh, isMac)) {
         e.preventDefault()
         refreshActive.current()
-      } else if (key === 'p') {
+      } else if (matches(e, b.palette, isMac)) {
         e.preventDefault()
         setPaletteOpen(true)
-      } else if (key === 't') {
+      } else if (matches(e, b.newQuery, isMac)) {
         e.preventDefault()
         if (shownDynamo) newPartiqlTab()
         else if (shownMongo) newMongoQueryTab()
         else newQueryTab()
-      } else if (key === 'w' && !e.shiftKey && !e.altKey) {
+      } else if (matches(e, b.closeTab, isMac)) {
         e.preventDefault()
         closeActive.current()
       }
@@ -929,7 +948,7 @@ function App() {
   // counts once.
   refreshActive.current = () => {
     const now = Date.now()
-    if (now - lastRefresh.current < 300 || (active?.kind !== 'table' && active?.kind !== 'dynamo-table' && active?.kind !== 'compare' && active?.kind !== 'mongo-collection')) return
+    if (recordingKeys.current || now - lastRefresh.current < 300 || (active?.kind !== 'table' && active?.kind !== 'dynamo-table' && active?.kind !== 'compare' && active?.kind !== 'mongo-collection')) return
     lastRefresh.current = now
     setRefreshes((current) => ({ ...current, [active.id]: (current[active.id] ?? 0) + 1 }))
   }
@@ -940,11 +959,23 @@ function App() {
   // The key and the menu both firing for one press counts once.
   closeActive.current = () => {
     const now = Date.now()
-    if (now - lastClose.current < 250 || !activeTab || closing) return
+    if (recordingKeys.current || now - lastClose.current < 250 || !activeTab || closing) return
     lastClose.current = now
     requestClose(activeTab, 'close')
   }
   useEffect(() => Events.On('spydb:close-tab', () => closeActive.current()), [])
+
+  // The Keyboard shortcuts panel's own key (⌘/ by default): anywhere, connected or not.
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (!recordingKeys.current && matches(e, keys.current.shortcuts, isMac)) {
+        e.preventDefault()
+        setShortcutsOpen(true)
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [])
 
   // ----- The File actions: the rail's More menu, the macOS File menu
   // (fileActionEvent in Go) and ⌘⇧N / ⌘O (Ctrl+Shift+N / Ctrl+O). Each one
@@ -1022,11 +1053,13 @@ function App() {
     else if (action === 'copy-connection-password') copyConnection(true)
   }
   useEffect(() => Events.On('spydb:file-action', (ev) => {
+    if (recordingKeys.current) return // the Keyboard shortcuts panel is waiting for keys: a menu key is for it
     if (typeof ev.data === 'string' && FILE_ACTIONS.includes(ev.data as FileAction)) fileActionRef.current(ev.data as FileAction)
   }), [])
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      const action = fileShortcut(e)
+      if (recordingKeys.current) return
+      const action = fileShortcut(e, { newWindow: keys.current.newWindow, importSql: keys.current.importSql, mac: isMac })
       if (!action || e.defaultPrevented) return // an editor used the key itself (Ctrl+O in CodeMirror on macOS)
       e.preventDefault()
       fileActionRef.current(action)
@@ -1043,8 +1076,9 @@ function App() {
   // DynamoDB shows both copy items off; a connection without a password, only the first.
   const showPasswordItem = copy.password || copyTarget?.engine === 'dynamo'
   const moreItems: MenuItem[] = [
-    { label: 'New window', shortcut: shortcutLabel('N', true, isMac), onClick: () => fileActionRef.current('new-window') },
-    { label: 'Import SQL file…', shortcut: shortcutLabel('O', false, isMac), onClick: () => fileActionRef.current('import-sql') },
+    { label: 'New window', shortcut: keyLabel(bindings.newWindow, isMac), onClick: () => fileActionRef.current('new-window') },
+    { label: 'Import SQL file…', shortcut: keyLabel(bindings.importSql, isMac), onClick: () => fileActionRef.current('import-sql') },
+    { label: 'Keyboard shortcuts…', shortcut: keyLabel(bindings.shortcuts, isMac), onClick: () => { setMoreMenu(null); setShortcutsOpen(true) } },
     'separator',
     { label: 'Copy connection string', onClick: () => fileActionRef.current('copy-connection'), disabled: !!copy.off, note: showPasswordItem ? undefined : copy.off ?? undefined },
     ...(showPasswordItem ? [{ label: 'Copy connection string with password', onClick: () => fileActionRef.current('copy-connection-password'), disabled: !!copy.off, note: copy.off ?? undefined }] : []),
@@ -1067,7 +1101,7 @@ function App() {
   useEffect(() => {
     if (!workspace) return
     const onKeyDown = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.shiftKey && !e.altKey && e.key.toLowerCase() === 'f') {
+      if (!recordingKeys.current && matches(e, keys.current.findValue, isMac)) {
         e.preventDefault()
         setFinder({ workspace, shown: true })
       }
@@ -1098,6 +1132,7 @@ function App() {
   }
 
   return (
+    <ShortcutsContext.Provider value={shortcutsState}>
     <div className="app">
       {/* Sits under the macOS traffic lights; drags the window. */}
       <header className="titlebar">
@@ -1318,8 +1353,8 @@ function App() {
               <p className="workspace-empty-title">DynamoDB · {shownDynamo.connection.region}</p>
               <p className="workspace-empty-text">
                 Signed in as {shownDynamo.identity.arn.split('/').pop()} (account {shownDynamo.identity.account}) with the profile “{shownDynamo.connection.profile}”.
-                Pick a table on the left to see its items, or <button type="button" className="link-btn" onClick={() => setPaletteOpen(true)}>search tables</button> with <span className="keys"><kbd>Ctrl</kbd> <kbd>P</kbd></span>.
-                Press <span className="keys"><kbd>Ctrl</kbd> <kbd>T</kbd></span> for a PartiQL tab, or click <kbd>&lt;/&gt;</kbd> in a table.
+                Pick a table on the left to see its items, or <button type="button" className="link-btn" onClick={() => setPaletteOpen(true)}>search tables</button> with <span className="keys"><kbd>{keyLabel(bindings.palette, isMac)}</kbd></span>.
+                Press <span className="keys"><kbd>{keyLabel(bindings.newQuery, isMac)}</kbd></span> for a PartiQL tab, or click <kbd>&lt;/&gt;</kbd> in a table.
               </p>
             </div>
           )}
@@ -1329,8 +1364,8 @@ function App() {
               <p className="workspace-empty-title">MongoDB · {shownMongo.database}</p>
               <p className="workspace-empty-text">
                 Connected to {shownMongo.host}{shownMongo.user ? ` as ${shownMongo.user}` : ''} (MongoDB {shownMongo.serverVersion}, {shownMongo.topology}).
-                Pick a collection on the left, or <button type="button" className="link-btn" onClick={() => setPaletteOpen(true)}>search collections</button> with <span className="keys"><kbd>Ctrl</kbd> <kbd>P</kbd></span>.
-                Press <span className="keys"><kbd>Ctrl</kbd> <kbd>T</kbd></span> for a query tab, or click <kbd>&lt;/&gt;</kbd> in a collection.
+                Pick a collection on the left, or <button type="button" className="link-btn" onClick={() => setPaletteOpen(true)}>search collections</button> with <span className="keys"><kbd>{keyLabel(bindings.palette, isMac)}</kbd></span>.
+                Press <span className="keys"><kbd>{keyLabel(bindings.newQuery, isMac)}</kbd></span> for a query tab, or click <kbd>&lt;/&gt;</kbd> in a collection.
               </p>
             </div>
           )}
@@ -1339,8 +1374,8 @@ function App() {
               <span className="workspace-empty-icon"><TableIcon /></span>
               <p className="workspace-empty-title">Open a table</p>
               <p className="workspace-empty-text">
-                Pick one from the sidebar, or <button type="button" className="link-btn" onClick={() => setPaletteOpen(true)}>search tables</button> with <span className="keys"><kbd>Ctrl</kbd> <kbd>P</kbd></span>.
-                Press <span className="keys"><kbd>Ctrl</kbd> <kbd>T</kbd></span> for a new query, or click <kbd>&lt;/&gt;</kbd> in a table to write SQL.
+                Pick one from the sidebar, or <button type="button" className="link-btn" onClick={() => setPaletteOpen(true)}>search tables</button> with <span className="keys"><kbd>{keyLabel(bindings.palette, isMac)}</kbd></span>.
+                Press <span className="keys"><kbd>{keyLabel(bindings.newQuery, isMac)}</kbd></span> for a new query, or click <kbd>&lt;/&gt;</kbd> in a table to write SQL.
               </p>
             </div>
           )}
@@ -1503,7 +1538,11 @@ function App() {
           onClose={() => setPaletteOpen(false)}
         />
       )}
+      {shortcutsOpen && (
+        <KeyboardShortcutsDialog bindings={bindings} onChange={changeBindings} recording={recordingKeys} onClose={() => setShortcutsOpen(false)} />
+      )}
     </div>
+    </ShortcutsContext.Provider>
   )
 }
 

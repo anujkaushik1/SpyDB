@@ -5,8 +5,8 @@ import { SidebarResizer, useSidebarWidth } from './resize'
 import { compactCount, Highlight, KindIcon, kindClass, tableTooltip } from './tableMeta'
 import ContextMenu from './ContextMenu'
 import { copyText } from './clipboard'
-import { isMac } from './platform'
 import { FindValueIcon, findValueKeys } from './FindValueDialog'
+import { useShortcuts } from './shortcutsContext'
 
 type Props = {
   databasePicker: ReactNode // shown at the very top
@@ -35,6 +35,7 @@ type Props = {
 // ClickHouse's databases are shown the same way: the engine decides which
 // buttons there are.
 export default function SchemaSidebar(props: Props) {
+  const { keyOf } = useShortcuts() // the keys set in Keyboard shortcuts, for the hints
   const [menu, setMenu] = useState<{ x: number; y: number; table: TableInfo } | null>(null)
   const { schemas, loading, error, onRefresh, activeTable, onOpenTable, onOpenPalette, connection, onTableDetails, server = { label: 'PostgreSQL', short: 'PG' } } = props
   const [filter, setFilter] = useState('')
@@ -155,8 +156,8 @@ export default function SchemaSidebar(props: Props) {
           autoCorrect="off"
           autoComplete="off"
         />
-        <button type="button" className="kbd-hint" onClick={onOpenPalette} title={isMac ? 'Go to table (Ctrl+P or ⌘P)' : 'Go to table (Ctrl+P)'}>
-          <kbd>Ctrl P</kbd>
+        <button type="button" className="kbd-hint" onClick={onOpenPalette} title={`Go to table (${keyOf('palette') || 'no key'})`}>
+          <kbd>{keyOf('palette') || '—'}</kbd>
         </button>
       </div>
 

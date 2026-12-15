@@ -3,7 +3,6 @@ import { Service as Dynamo, type PartiQLResult, type TableDetails } from '../../
 import Banner, { errorMessage } from '../Banner'
 import DataGrid from '../DataGrid'
 import { PlayIcon, Spinner } from '../icons'
-import { shortcut } from '../platform'
 import SqlCodeEditor, { type SqlCodeEditorHandle } from '../SqlCodeEditor'
 import { splitStatements, statementAt } from '../sqlStatements'
 import { itemColumns, itemRows, type Item, type NewField } from './itemGrid'
@@ -11,6 +10,7 @@ import { itemKey } from './itemStore'
 import { useItemStore } from './useItemStore'
 import { firstLine, partiqlRunRows } from '../history'
 import { HistoryContext } from '../historyContext'
+import { useShortcuts } from '../shortcutsContext'
 
 // What the table tab (or a PartiQL tab) places on screen, as with SqlEditor:
 // the editor, a strip above the grid, and the results (null: none to show).
@@ -43,6 +43,7 @@ type Props = {
 // stops one running. A SELECT shows 50 items at a time (Load more for the
 // next), editable like the table's when it read a table rather than an index.
 export default function PartiqlEditor({ initialStatement, active, leading, layout = 'bar', onStatementChange, onChanged, onDirtyChange, children }: Props) {
+  const { keyOf } = useShortcuts() // the keys set in Keyboard shortcuts, for the hints
   const [text, setText] = useState(initialStatement)
   const [hasSelection, setHasSelection] = useState(false)
   const [outcome, setOutcome] = useState<Outcome>({ kind: 'idle' })
@@ -126,7 +127,7 @@ export default function PartiqlEditor({ initialStatement, active, leading, layou
       ref={code}
       className={layout === 'playground' ? 'sql-code-playground' : 'sql-code-bar'}
       initialValue={initialStatement}
-      placeholderText={`Write PartiQL…   ${shortcut('↵')} to run`}
+      placeholderText={`Write PartiQL…   ${keyOf('run')} to run`}
       onChange={(t) => { setText(t); onStatementChange?.(t) }}
       onSelectionChange={setHasSelection}
       onRun={run}
@@ -142,12 +143,12 @@ export default function PartiqlEditor({ initialStatement, active, leading, layou
     <button type="button" className="btn btn-danger btn-sm" onClick={cancel}><Spinner /> Cancel</button>
   ) : (
     <button type="button" className="btn btn-primary btn-sm sql-run" onClick={run} disabled={!text.trim()}
-            title={hasSelection ? `Run the selected text (${shortcut('↵')})` : `Run (${shortcut('↵')})`}>
+            title={hasSelection ? `Run the selected text (${keyOf('run')})` : `Run (${keyOf('run')})`}>
       <PlayIcon /> {hasSelection ? 'Run selection' : 'Run'}
     </button>
   )
   const hint = busy ? 'Esc to cancel'
-    : `${shortcut('↵')} to run · ${shortcut('⇧↵')} runs the statement at the cursor · a SELECT reads 50 items at a time · UPDATE and DELETE need the whole key in WHERE`
+    : `${keyOf('run')} to run · ${keyOf('runCurrent')} runs the statement at the cursor · a SELECT reads 50 items at a time · UPDATE and DELETE need the whole key in WHERE`
   const editor = layout === 'playground' ? (
     <div className="sql-pane">
       {codeEditor}

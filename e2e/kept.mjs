@@ -144,7 +144,7 @@ export async function postgresKept(p, { shots, pg, sql }) {
   await s.searchHistory('HIST_big')
   check('search “HIST_big” narrows the list to that query (any case)', await waitFor(`document.querySelectorAll('.hist-item').length === 1`) && (await s.items())[0].sql.startsWith('SELECT id AS hist_big FROM spydb_ui_big'), await s.items())
   await s.searchHistory('hist_one')
-  await waitFor(`document.querySelectorAll('.hist-item').length === 1`)
+  await waitFor(`document.querySelectorAll('.hist-item').length === 1 && document.querySelector('.hist-item .hist-line')?.innerText === 'SELECT 1 AS hist_one'`)
   const tabsBefore = await evaluate(`document.querySelectorAll('.tabbar .tab').length`)
   await click(`document.querySelector('.hist-item .hist-open')`)
   check('a click opens a new query tab with that SQL', await waitFor(`document.querySelectorAll('.tabbar .tab').length === ${tabsBefore + 1} && document.querySelector('.tab.active .tab-title')?.innerText.startsWith('Query')`) && (await s.editorText()) === 'SELECT 1 AS hist_one', [await s.activeTitle(), await s.editorText()])

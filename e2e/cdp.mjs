@@ -42,6 +42,7 @@ export async function open(debugPort, appUrl, { width = 1280, height = 860 } = {
   }
   const KEYS = {
     Enter: ['Enter', 13, '\r'], Escape: ['Escape', 27], Tab: ['Tab', 9], Backspace: ['Backspace', 8], ArrowDown: ['ArrowDown', 40], ArrowUp: ['ArrowUp', 38],
+    ',': ['Comma', 188], '/': ['Slash', 191],
   }
   // key('s', META) / key('Enter') …; modifiers: 1 Alt, 2 Ctrl, 4 Meta, 8 Shift.
   const key = async (k, modifiers = 0) => {

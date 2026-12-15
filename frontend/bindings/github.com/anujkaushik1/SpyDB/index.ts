@@ -4,12 +4,14 @@
 import * as FileService from "./fileservice.js";
 import * as HistoryService from "./historyservice.js";
 import * as SessionService from "./sessionservice.js";
+import * as ShortcutService from "./shortcutservice.js";
 import * as ThemeService from "./themeservice.js";
 import * as ZoomService from "./zoomservice.js";
 export {
     FileService,
     HistoryService,
     SessionService,
+    ShortcutService,
     ThemeService,
     ZoomService
 };

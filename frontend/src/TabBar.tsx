@@ -10,8 +10,8 @@ import type { FilterPreset } from './TableTab'
 import type { DynamoPreset } from './dynamo/DynamoTableTab'
 import type { SqlEngine } from './sqlApi'
 import ContextMenu from './ContextMenu'
-import { shortcut } from './platform'
 import type { MongoPreset } from './mongo/MongoCollectionTab'
+import { useShortcuts } from './shortcutsContext'
 
 // workspace: the connection the tab belongs to (targetKey); other
 // connections' tabs stay open but hidden. engine: which SQL database a
@@ -52,6 +52,7 @@ const SETTLE_MS = 130 // the slide into the slot when a dragged tab is let go
 // Right-click a tab for Close / Close Others / Close Tabs to Right / Close
 // All, Duplicate, and (table tabs) Copy Name.
 export default function TabBar({ tabs, activeId, onSelect, onClose, onDuplicate, onReorder, dirtyIds, onNewQuery, onCompare }: Props) {
+  const { keyOf } = useShortcuts() // the keys set in Keyboard shortcuts, for the hints
   // Dragging a tab: it follows the mouse while the tabs it passes slide
   // aside; letting go slides it into its slot, and then the order changes
   // for real (in the same render as the slide's end, so nothing jumps).
@@ -219,7 +220,7 @@ export default function TabBar({ tabs, activeId, onSelect, onClose, onDuplicate,
         )
       })}
       {onNewQuery && (
-        <button type="button" className="tab-add" onClick={onNewQuery} aria-label="New query tab" title={`New query (${shortcut('T')})`}>
+        <button type="button" className="tab-add" onClick={onNewQuery} aria-label="New query tab" title={`New query (${keyOf('newQuery')})`}>
           <PlusIcon />
         </button>
       )}
