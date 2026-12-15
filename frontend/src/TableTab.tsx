@@ -13,6 +13,7 @@ import { LIST_OPERATORS, linesAsList } from './filterList'
 import ColumnsPicker from './ColumnsPicker'
 import { cleanHidden, shownCount } from './columnsView'
 import { useShortcuts } from './shortcutsContext'
+import { keepResultExport, setResultMode } from './resultExports'
 
 const PAGE_SIZE = 100
 
@@ -77,6 +78,9 @@ export default function TableTab({ api, table, tabId, preset, onSchemaChange, on
   const reload = () => setReloadSignal((n) => n + 1)
   useEffect(() => { if (refreshSignal) reload() }, [refreshSignal])
 
+  // The Files sidebar's Save: the editor's result in SQL mode, else the rows (resultExports.ts).
+  useEffect(() => setResultMode(tabId, sqlMode ? 'sql' : 'table'), [tabId, sqlMode])
+
   const toggleSql = () => {
     if (sqlMode) reload()
     setSqlMode((on) => !on)
@@ -97,6 +101,7 @@ export default function TableTab({ api, table, tabId, preset, onSchemaChange, on
         <TableView
           api={api}
           table={table}
+          tabId={tabId}
           preset={preset}
           onFollow={onFollow}
           onFiltersChange={onFiltersChange}
@@ -120,6 +125,7 @@ export default function TableTab({ api, table, tabId, preset, onSchemaChange, on
 type TableViewProps = {
   api: SqlApi
   table: TableInfo
+  tabId: string
   preset?: FilterPreset
   onFollow: (target: FollowTarget) => void
   onFiltersChange?: (filters: TableFilter[]) => void
@@ -136,7 +142,7 @@ type TableViewProps = {
   marks?: GridMarks
 }
 
-function TableView({ api, table, preset, onFollow, onFiltersChange, onViewChange, onImported, toggle, reloadSignal, top, notice, results, showResults, onDirtyChange, onView, marks }: TableViewProps) {
+function TableView({ api, table, tabId, preset, onFollow, onFiltersChange, onViewChange, onImported, toggle, reloadSignal, top, notice, results, showResults, onDirtyChange, onView, marks }: TableViewProps) {
   const { keyOf } = useShortcuts() // the keys set in Keyboard shortcuts, for the hints
   const [importOpen, setImportOpen] = useState(false)
   const [page, setPage] = useState(0)
@@ -335,6 +341,14 @@ function TableView({ api, table, preset, onFollow, onFiltersChange, onViewChange
       run: (path: string, format: string) => api.ExportTable({ ...exportOrder, filters: [] }, path, format),
     },
   ]
+
+  // The Files sidebar's Save offers what the tab shows (resultExports.ts): the filtered rows, or the whole table.
+  const appliedKey = JSON.stringify(applied)
+  useEffect(() => keepResultExport(tabId, 'table', {
+    label: filtered ? `Filtered rows of ${table.name}` : `All rows of ${table.name}`,
+    fileName: filtered ? `${table.name}_filtered` : table.name,
+    run: (path, format) => api.ExportTable({ schema: table.schema, table: table.name, sortBy: sort?.column ?? '', sortDesc: sort?.desc ?? false, filters: filtered ? applied : [] }, path, format),
+  }), [tabId, table.schema, table.name, filtered, appliedKey, sort?.column, sort?.desc, api])
 
   const estimate = !filtered ? table.estimatedRows : null
   const totalPages = estimate != null ? Math.max(1, Math.ceil(estimate / PAGE_SIZE)) : null

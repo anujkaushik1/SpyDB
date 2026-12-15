@@ -68,6 +68,8 @@ const fileHas = async (path, test) => {
   return false
 }
 const fileText = (path) => (existsSync(path) ? readFileSync(path, 'utf8').replace(/\r\n/g, '\n') : '(no file)')
+const saveButton = `document.querySelector('.sidebar-footer [aria-label="Save"]')`
+const saveMenuItems = () => evaluate(`[...document.querySelectorAll('.row-menu button')].map((b) => b.firstChild?.textContent.trim()).join(' | ')`)
 const savePath = `document.querySelector('[role="dialog"][aria-label="Save sales to a file"] [aria-label="Table file"]')`
 
 await evaluate(helpers)
@@ -182,6 +184,15 @@ await runSql('SELECT count(*) AS n FROM picked')
 check('…the temporary table is still there in the next run', await waitFor(`(${'__t.grid()'})?.querySelector('tbody tr td[data-col="0"]')?.innerText === '3'`), await results())
 await runSql(`SELECT kind, count(*) AS n FROM '${file('events.parquet').replace(/'/g, "''")}' GROUP BY kind ORDER BY kind`)
 check('a Parquet file read by its path in SQL', await waitFor(`__t.grid()?.querySelectorAll('tbody tr').length === 3`) && (await results()) === 'kind 0|833\nkind 1|834\nkind 2|833', await results())
+// The sidebar's Save, with a query result shown: the result as CSV or Excel, or the whole workspace.
+await click(saveButton)
+check('Save with a query result: the result as CSV or Excel, or the whole workspace as a DuckDB database', await waitFor(`!!${menuItem('Query result (3 rows) as CSV…')}`) && await evaluate(`!!${menuItem('Query result (3 rows) as Excel…')} && !!${menuItem('Whole workspace as DuckDB database…')}`), await saveMenuItems())
+await click(menuItem('Query result (3 rows) as CSV…'))
+await waitFor(`document.querySelector('[aria-label="Result file"]')`)
+await typeInto(`document.querySelector('[aria-label="Result file"]')`, file('kinds.csv'))
+await click(`[...document.querySelectorAll('[role="dialog"] .btn-primary')].find((b) => b.innerText === 'Save')`)
+check('saved: kinds.csv holds the 3 rows of the result, the message says where', await waitFor(`(${appToast}).includes('Saved 3 rows to') && (${appToast}).includes('kinds.csv')`, 15000)
+  && await fileHas(file('kinds.csv'), (t) => t.trim().split('\n').length === 4 && t.includes('kind 1,834')), [await evaluate(appToast), fileText(file('kinds.csv'))])
 await runSql('SELECT *\nFROMM sales')
 check('a syntax error: DuckDB’s message, and where (line 2)', await waitFor(`__t.pane().innerText.includes('Query failed') && /syntax error/i.test(__t.pane().innerText) && __t.pane().innerText.includes('Line 2')`), await evaluate(`__t.pane().querySelector('.tab-notice-banner')?.innerText`))
 await runSql("SELECT id FROM sales ORDER BY 'name'")
@@ -242,14 +253,18 @@ await shot(`${shots}/f4-files.png`)
 
 // ----- 5. Save as DuckDB database: the workspace goes into a file, the tabs stay -----
 const tabsBefore = await evaluate(`[...document.querySelectorAll('.tabbar .tab-title')].map((t) => t.innerText).join(',')`)
-await click(`document.querySelector('.sidebar-footer [aria-label="Save as DuckDB database"]')`)
+await click(saveButton)
+check('Save with a table shown: its rows as CSV or Excel, or the whole workspace', await waitFor(`!!${menuItem('Whole workspace as DuckDB database…')}`) && /All rows of \w+ as CSV…/.test(await saveMenuItems()), await saveMenuItems())
+await click(menuItem('Whole workspace as DuckDB database…'))
 await waitFor(`document.querySelector('[aria-label="New database file"]')`)
 await typeInto(`document.querySelector('[aria-label="New database file"]')`, file('work'))
 await click(`[...document.querySelectorAll('[aria-label="Save as DuckDB database"] .btn-primary')].find((b) => b.innerText === 'Save')`)
 check('saved as work.duckdb: the message, the strip says DuckDB file, the title bar work.duckdb', await waitFor(`(${appToast}).includes('Saved as') && document.querySelector('.sidebar-footer-host')?.innerText.startsWith('DuckDB file') && document.querySelector('.titlebar-status')?.innerText.includes('work.duckdb')`, 15000),
   [await evaluate(appToast), await evaluate(`document.querySelector('.sidebar-footer')?.innerText`)])
 check('the tabs stay open, the same ones', (await evaluate(`[...document.querySelectorAll('.tabbar .tab-title')].map((t) => t.innerText).join(',')`)) === tabsBefore, [tabsBefore, await evaluate(`[...document.querySelectorAll('.tabbar .tab-title')].map((t) => t.innerText).join(',')`)])
-check('no Save as button for a database file', await evaluate(`!document.querySelector('.sidebar-footer [aria-label="Save as DuckDB database"]')`), null)
+await click(saveButton)
+check('a database file: Save offers the rows shown, not Save as DuckDB database', await waitFor(`/as CSV…/.test([...document.querySelectorAll('.row-menu button')].map((b) => b.innerText).join(' '))`) && await evaluate(`!${menuItem('Whole workspace as DuckDB database…')}`), await saveMenuItems())
+await key('Escape')
 await click(`[...document.querySelectorAll('.tabbar .tab')].find((t) => t.querySelector('.tab-title')?.innerText === 'sales')`)
 await waitFor(loaded('sales')); await evaluate(helpers)
 await editRow('3', 'amount', '33')

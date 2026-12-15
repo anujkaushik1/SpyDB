@@ -12,6 +12,7 @@ import { statementAt } from './sqlStatements'
 import { firstLine, sqlRunRows } from './history'
 import { HistoryContext } from './historyContext'
 import { useShortcuts } from './shortcutsContext'
+import { keepResultExport } from './resultExports'
 
 type QueryFailure = { message: string; hint?: string; detail?: string; line?: number; column?: number; title?: string }
 
@@ -387,6 +388,17 @@ function StatementOutput({ api, tabId, runId, index, pageSize, result, bleed, on
         api.ExportTable({ schema: target.schema, table: target.table, sortBy: '', sortDesc: false, filters: [] }, path, format),
     }] : []),
   ]
+
+  // The Files sidebar's Save offers this result as a file (resultExports.ts).
+  const hasColumns = columns.length > 0
+  useEffect(() => {
+    if (!hasColumns) return
+    return keepResultExport(tabId, 'sql', {
+      label: `Query result (${result.rowCount.toLocaleString()} row${result.rowCount === 1 ? '' : 's'})`,
+      fileName: target?.table ?? 'query',
+      run: (path, format) => api.ExportResult(tabId, runId, index, path, format),
+    })
+  }, [tabId, runId, index, hasColumns, result.rowCount, target?.table, api])
 
   // Later pages come from rows Go already holds (api.FetchRows).
   const goToPage = async (next: number) => {

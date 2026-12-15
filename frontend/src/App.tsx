@@ -58,6 +58,7 @@ import { isMac, isWindows } from './platform'
 import { upsertQuery } from './savedQueries'
 import { activeAfterClose, tabsToClose, type CloseCommand } from './tabActions'
 import { apiFor, clickhouseApi, duckdbApi, onDuckDBSaved, type SqlEngine } from './sqlApi'
+import { resultExport, type ResultExport, type ResultFormat } from './resultExports'
 import { completionSchema, type CompletionSchema } from './sqlCompletion'
 import { SqlSchemaContext } from './sqlSchema'
 // The query history and the tabs kept for the next start.
@@ -245,6 +246,8 @@ function App() {
   // The File actions (see below): the rail's More menu, a short message after
   // one, and the page's own file input for a SQL file where Go has no dialog.
   const [moreMenu, setMoreMenu] = useState<{ x: number; y: number } | null>(null)
+  const [saveMenu, setSaveMenu] = useState<{ x: number; y: number; items: MenuItem[] } | null>(null) // the Files sidebar's Save
+  const [saveResultAsk, setSaveResultAsk] = useState<ResultExport | null>(null) // its path box, in the browser build
   const [notice, setNotice] = useState<{ text: string; error: boolean } | null>(null)
   const desktop = useRef<boolean | null>(null) // FileService.Desktop(): null until it answers
   const sqlInput = useRef<HTMLInputElement>(null)
@@ -901,6 +904,32 @@ function App() {
     const ws = filesRef.current
     if (ws && !ws.path && !ws.readOnly && t.conn === ws.conn) saveTableFileAskRef.current(t.schema, t.table, true)
   }), [])
+  // The Files sidebar's Save: what the active tab shows (a query's result, a
+  // table's rows) as CSV or Excel, or, for a workspace in memory, the whole
+  // workspace as a DuckDB database.
+  const saveResult = async (ex: ResultExport, format: ResultFormat, typed?: string) => {
+    let path = typed
+    if (path === undefined) {
+      if (desktop.current === false) return setSaveResultAsk(ex)
+      path = await DBService.ChooseExportFile(ex.fileName, format)
+      if (!path) return
+    }
+    const rows = await ex.run(path, format)
+    setSaveResultAsk(null)
+    say(`Saved ${rows.toLocaleString()} row${rows === 1 ? '' : 's'} to ${path}.`)
+  }
+  const openFilesSaveMenu = (e: React.MouseEvent<HTMLButtonElement>) => {
+    const ex = resultExport(activeTab)
+    const inMemory = !!files && !files.path
+    if (!ex && inMemory) return saveFilesAsAsk()
+    const run = (format: ResultFormat) => () => { saveResult(ex!, format).catch((err) => say(errorMessage(err), true)) }
+    const items: MenuItem[] = ex
+      ? [{ label: `${ex.label} as CSV…`, onClick: run('csv') }, { label: `${ex.label} as Excel…`, onClick: run('xlsx') }]
+      : [{ label: 'Nothing to save here', onClick: () => {}, disabled: true, note: 'run a query or open a table first' }]
+    if (inMemory) items.push('separator', { label: 'Whole workspace as DuckDB database…', onClick: saveFilesAsAsk, note: 'every table and file, in one .duckdb file' })
+    const r = e.currentTarget.getBoundingClientRect()
+    setSaveMenu({ x: r.left, y: r.top - 4, items })
+  }
   const saveFilesAsAsk = async () => {
     if (desktop.current === false) return setSaveAsOpen(true)
     try {
@@ -1645,9 +1674,9 @@ function App() {
               text: `${shownFiles.path ? 'DuckDB file' : 'Not saved to a file'}${shownFiles.readOnly ? ' · read-only' : ''} · DuckDB ${shownFiles.serverVersion}`,
               title: shownFiles.path ? `${shownFiles.path}${shownFiles.readOnly ? ' (read-only: the file can’t be written)' : ''}` : 'A workspace in memory: its tables go when it closes, unless saved as a DuckDB database',
             }}
-            footerButtons={!shownFiles.path && (
-              <button type="button" className="sidebar-icon-btn" onClick={saveFilesAsAsk}
-                      aria-label="Save as DuckDB database" title="Save as DuckDB database…: keep this workspace’s tables in a file">
+            footerButtons={(
+              <button type="button" className="sidebar-icon-btn" onClick={openFilesSaveMenu}
+                      aria-label="Save" title={shownFiles.path ? 'Save the rows shown (a query result, a table) as CSV or Excel' : 'Save the rows shown as CSV or Excel, or the whole workspace as a DuckDB database'}>
                 <SaveIcon />
               </button>
             )}
@@ -1884,6 +1913,14 @@ function App() {
         />
       )}
       {details && <TableDetails target={details} onClose={() => setDetails(null)} />}
+      {saveMenu && <ContextMenu x={saveMenu.x} y={saveMenu.y} items={saveMenu.items} onClose={() => setSaveMenu(null)} />}
+      {files && saveResultAsk && (
+        <SaveAsDialog title={`Save ${saveResultAsk.label.charAt(0).toLowerCase()}${saveResultAsk.label.slice(1)}`}
+                      note="Type the file’s full path, ending in .csv or .xlsx. A file there is replaced."
+                      placeholder="/path/to/result.csv" label="Result file"
+                      onSave={(p) => saveResult(saveResultAsk, /\.xlsx$/i.test(p) ? 'xlsx' : 'csv', /\.(csv|xlsx)$/i.test(p) ? p : `${p}.csv`)}
+                      onClose={() => setSaveResultAsk(null)} />
+      )}
       {moreMenu && <ContextMenu x={moreMenu.x} y={moreMenu.y} items={moreItems} onClose={() => setMoreMenu(null)} />}
       <input ref={sqlInput} type="file" accept=".sql,.txt,text/plain" className="sql-file-input" hidden
              aria-label="SQL file to import" onChange={onSqlFilePicked} />
