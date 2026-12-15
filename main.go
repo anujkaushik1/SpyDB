@@ -39,6 +39,7 @@ const closeTabEvent = "spydb:close-tab"
 const openFilesEvent = "spydb:open-files"
 
 func main() {
+	keepLog()
 	zoom := &ZoomService{} // gets the window below
 
 	// Files the system asked SpyDB to open: on Linux (spydb %F in the

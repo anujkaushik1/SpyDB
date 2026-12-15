@@ -217,7 +217,11 @@ jobs:
           $spydb = Start-Process cmd.exe -ArgumentList '/c', "start `"`" $cmd" -PassThru -WindowStyle Hidden
           $recent = "$env:APPDATA\SpyDB\files-recent.json"
           for ($i = 0; $i -lt 30 -and -not ((Test-Path $recent) -and (Get-Content -Raw $recent).Contains('sales 2024.csv')); $i++) { Start-Sleep -Seconds 1 }
-          if (-not ((Test-Path $recent) -and (Get-Content -Raw $recent).Contains('sales 2024.csv'))) { throw "Open in SpyDB didn't open the file" }
+          if (-not ((Test-Path $recent) -and (Get-Content -Raw $recent).Contains('sales 2024.csv'))) {
+            Write-Host "--- the command: $cmd"; Write-Host '--- the app''s log (spydb.log)'; Get-Content "$env:APPDATA\SpyDB\spydb.log" -ErrorAction SilentlyContinue
+            Get-Process -Name SpyDB -ErrorAction SilentlyContinue | Format-Table Id, Path, StartTime | Out-String | Write-Host
+            throw "Open in SpyDB didn't open the file"
+          }
           Get-Process -Name SpyDB -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $exe } | ForEach-Object { [void]$_.CloseMainWindow(); if (-not $_.WaitForExit(20000)) { Stop-Process -Id $_.Id } }
           Write-Host 'Open in SpyDB: on the menu of CSV, TSV, Parquet, JSON, JSON Lines, Excel and DuckDB files; a CSV opened'
 
