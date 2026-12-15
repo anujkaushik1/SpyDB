@@ -6,6 +6,7 @@ import { CAPTURE_COPIES, check, MOD, SHIFT, sleep } from './cdp.mjs'
 import { postgresKept } from './kept.mjs'
 import { appToast, editorText, importSqlFile, moreMenu, noToast, pick, sqlFiles, withBOM } from './files.mjs'
 import { findValuePostgres } from './findvalue.mjs'
+import { spawn } from 'node:child_process'
 
 export default async function postgres(p, { shots, pg, sql }) {
 const { evaluate, click, clickWith, dblclick, rightClick, key, type, waitFor, shot } = p
@@ -1262,6 +1263,84 @@ await click(diffToggle)
 check('Hide differences: no marks, no summary', await waitFor(`!document.querySelector('.tab-panel:not([hidden]) .compare-diff-summary') && !${cmpGrid('left')}.querySelector('tr.diff-only, tr.diff-changed, td.cell-diff')`), await diffBar())
 sql(`update spydb_ui_test set name = 'name ${d1}' where id = ${d1}`)
 await click(`document.querySelector('.tab.active .tab-close')`)
+
+// ===== Monitor (Postgres): figures, graphs, top queries, sessions (cancel a query, end a session), tables. It reads only
+// statistics views; Cancel and End act only on the session shown. Two psql processes make a real lock wait. =====
+{
+const psql = (script) => {
+  const child = spawn(process.env.E2E_PSQL ?? 'psql', ['-h', 'localhost', '-U', pg.user, '-d', pg.db, '-v', 'ON_ERROR_STOP=1', '-X', '-q'],
+    { env: { ...process.env, PGPASSWORD: pg.password ?? '' }, stdio: ['pipe', 'pipe', 'pipe'] })
+  let out = ''
+  child.stdout.on('data', (d) => { out += d }); child.stderr.on('data', (d) => { out += d })
+  const done = new Promise((resolve) => child.on('exit', (code) => resolve({ code, out })))
+  child.stdin.end(script)
+  return { child, done, output: () => out }
+}
+const mon = `[...document.querySelectorAll('.tab-panel')].find((e) => !e.hidden)?.querySelector('.mon')`
+await click(`document.querySelector('.sidebar-footer [aria-label="Monitor"]')`)
+check('the sidebar’s Monitor button opens the Monitor tab', await waitFor(`document.querySelector('.tab.active .tab-title')?.innerText === 'Monitor' && !!${mon}`), await evaluate(`document.querySelector('.tab.active .tab-title')?.innerText`))
+await evaluate(`(() => { const s = [...${mon}.querySelectorAll('.mon-select select')][1]; const set = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set; set.call(s, '2'); s.dispatchEvent(new Event('change', { bubbles: true })) })()`)
+check('the figures: connections out of max, the database’s size', await waitFor(`(() => { const t = [...${mon}.querySelectorAll('.mon-tile')].map((x) => x.innerText.replace(/\\s+/g, ' ')); return t.some((x) => /^CONNECTIONS \\d+ \\/ \\d+/.test(x)) && t.some((x) => /^DATABASE SIZE [\\d.]+ (kB|MB|GB)/.test(x)) })()`, 15000),
+  await evaluate(`[...${mon}.querySelectorAll('.mon-tile')].map((x) => x.innerText)`))
+sql(`insert into spydb_ui_big select g, 'M', g from generate_series(100000, 100999) g`)
+check('graphs: 8, and after the next samples the rows inserted show', await waitFor(`${mon}.querySelectorAll('.mon-chart').length === 8 && [...${mon}.querySelectorAll('.mon-chart')].find((c) => c.getAttribute('aria-label') === 'Rows / s')?.querySelectorAll('polyline').length > 0`, 20000),
+  await evaluate(`${mon}.querySelectorAll('.mon-chart polyline').length`))
+check('…transactions per second is a number', await waitFor(`/^TRANSACTIONS \\/ S [\\d.]+k?/.test([...${mon}.querySelectorAll('.mon-tile')][1]?.innerText.replace(/\\s+/g, ' ') ?? '')`, 10000), await evaluate(`[...${mon}.querySelectorAll('.mon-tile')][1]?.innerText`))
+sql(`delete from spydb_ui_big where id >= 100000`)
+const hasStatements = sql(`select count(*) from pg_extension where extname = 'pg_stat_statements'`) === '1'
+check(hasStatements ? 'top queries: listed' : 'top queries: without pg_stat_statements, it says how to add it',
+  await waitFor(hasStatements ? `${mon}.querySelectorAll('.mon-queries tbody tr').length > 0` : `/CREATE EXTENSION pg_stat_statements/.test(${mon}.querySelector('[aria-label="Top queries"] .mon-panel-note')?.innerText ?? '')`, 10000),
+  await evaluate(`${mon}.querySelector('[aria-label="Top queries"]')?.innerText`))
+check('tables: spydb_ui_big among the tables, with its size', await waitFor(`[...${mon}.querySelectorAll('[aria-label="Tables"] tbody tr')].some((r) => r.innerText.includes('public.spydb_ui_big'))`, 35000),
+  await evaluate(`[...${mon}.querySelectorAll('[aria-label="Tables"] tbody tr')].map((r) => r.innerText.split('\\t')[0]).slice(0, 8)`))
+
+// A real lock wait: the holder updates a row and keeps its transaction open; the waiter updates the same row.
+const lockId = sql(`select min(id) from spydb_ui_test`)
+const holder = psql(`BEGIN;\nUPDATE spydb_ui_test SET name = 'monitor holds' WHERE id = ${lockId};\nSELECT 'monitor holds', pg_sleep(60);\n`)
+await sleep(800)
+const waiter = psql(`UPDATE spydb_ui_test SET name = 'monitor waits' WHERE id = ${lockId};\n`)
+const row = (part) => `[...${mon}.querySelectorAll('.mon-sessions tbody tr')].find((r) => r.innerText.includes(${JSON.stringify(part)}))`
+check('sessions: the waiting one says which session locks it, and the holder that it blocks others',
+  await waitFor(`!!${row('monitor waits')}?.innerText.match(/locked by \\d+/) && !!${row('monitor holds')}?.innerText.includes('blocks others')`, 15000),
+  await evaluate(`[...${mon}.querySelectorAll('.mon-sessions tbody tr')].map((r) => r.innerText.replace(/\\s+/g, ' ').slice(0, 160))`))
+check('…and the figure counts 1 session waiting on locks', await waitFor(`/^WAITING ON LOCKS [1-9]/.test([...${mon}.querySelectorAll('.mon-tile')][4]?.innerText.replace(/\\s+/g, ' ') ?? '')`), await evaluate(`[...${mon}.querySelectorAll('.mon-tile')][4]?.innerText`))
+await shot(`${shots}/p-monitor.png`)
+await click(`[...${row('monitor waits')}.querySelectorAll('button')].find((b) => b.innerText === 'Cancel query')`)
+check('Cancel query asks first, naming the session and its query', await waitFor(`/Cancel the query of session \\d+/.test(document.querySelector('[role="alertdialog"]')?.innerText ?? '') && document.querySelector('[role="alertdialog"]')?.innerText.includes('monitor waits')`), await evaluate(`document.querySelector('[role="alertdialog"]')?.innerText`))
+await click(`[...document.querySelectorAll('[role="alertdialog"] button')].find((b) => b.innerText === 'Cancel query')`)
+const w = await Promise.race([waiter.done, sleep(8000).then(() => null)])
+check('…confirmed: Postgres cancelled the waiting statement (its psql says so), and the row is unchanged', w !== null && /canceling statement due to user request/.test(w.out) && sql(`select name from spydb_ui_test where id = ${lockId}`) !== 'monitor waits',
+  [w, sql(`select name from spydb_ui_test where id = ${lockId}`)])
+await click(`[...${row('monitor holds')}.querySelectorAll('button')].find((b) => b.innerText === 'End session')`)
+await click(`[...document.querySelectorAll('[role="alertdialog"] button')].find((b) => b.innerText === 'End session')`)
+const h = await Promise.race([holder.done, sleep(8000).then(() => null)])
+check('End session: Postgres closed that connection; its open transaction rolled back (the row isn’t "monitor holds")', h !== null && /terminat/i.test(h.out) && sql(`select name from spydb_ui_test where id = ${lockId}`) !== 'monitor holds',
+  [h, sql(`select name from spydb_ui_test where id = ${lockId}`)])
+check('…and both are gone from the sessions', await waitFor(`!${row('monitor holds')} && !${row('monitor waits')}`, 10000), null)
+await click(`[...document.querySelectorAll('.tabbar .tab')].find((t) => t.querySelector('.tab-title')?.innerText === 'Monitor').querySelector('.tab-close')`)
+}
+
+// ===== ⌘W / Ctrl+W: closes the active tab, one per press; a tab with unsaved edits asks first =====
+{
+await openTable('spydb_ui_big')
+await openTable('spydb_ui_pair')
+const titles = () => evaluate(`[...document.querySelectorAll('.tabbar .tab .tab-title')].map((t) => t.innerText)`)
+const n0 = (await titles()).length
+await evaluate(`document.activeElement?.blur()`)
+await key('w', MOD)
+check('⌘W closes the active tab (spydb_ui_pair), and only it', await waitFor(`document.querySelectorAll('.tabbar .tab').length === ${n0 - 1} && ![...document.querySelectorAll('.tabbar .tab .tab-title')].some((t) => t.innerText === 'spydb_ui_pair')`), await titles())
+const nextActive = await evaluate(`document.querySelector('.tab.active .tab-title')?.innerText`)
+await key('w', MOD)
+check('⌘W again closes the next one, one per press', await waitFor(`document.querySelectorAll('.tabbar .tab').length === ${n0 - 2} && ![...document.querySelectorAll('.tabbar .tab .tab-title')].some((t) => t.innerText === ${JSON.stringify(nextActive)})`), [nextActive, await titles()])
+await openTable('spydb_ui_pair')
+await dblclick(`__t.grid().querySelector('tbody tr td[data-col="2"]')`); await key('a', MOD); await type('unsaved'); await key('Enter')
+await waitFor(`!!document.querySelector('.tab.active .tab-dirty')`)
+await evaluate(`document.activeElement?.blur()`)
+await key('w', MOD)
+check('⌘W on a tab with unsaved edits: it asks first, and the tab stays', await waitFor(`!!document.querySelector('.confirm-dialog, [role="alertdialog"], .modal')`) && (await titles()).includes('spydb_ui_pair'), await evaluate(`document.querySelector('.confirm-dialog, [role="alertdialog"], .modal')?.innerText`))
+await click(`[...document.querySelectorAll('.confirm-dialog button, [role="alertdialog"] button, .modal button')].find((b) => /close|discard/i.test(b.innerText))`)
+check('…confirmed: closed, nothing saved', await waitFor(`![...document.querySelectorAll('.tabbar .tab .tab-title')].some((t) => t.innerText === 'spydb_ui_pair')`) && sql(`select count(*) from spydb_ui_pair where note = 'unsaved'`) === '0', await titles())
+}
 
 // ===== Triggers (Postgres): a table's triggers, their function's code; enable, disable, edit, make, delete. Every change
 // shows its SQL first, runs in one transaction, and is refused (nothing changed) when what was loaded changed since. =====

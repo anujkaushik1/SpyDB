@@ -15,6 +15,9 @@ import "github.com/wailsapp/wails/v3/pkg/application"
 //     asks the window to do it (fileActionEvent), for the database on
 //     screen, as the rail's More menu does. The page also catches ⇧⌘N and
 //     ⌘O; it does one action once when the key and the menu both fire.
+//   - File → Close (⌘W), which closed the whole window, is Close Tab: it asks
+//     the window to close its active tab (closeTabEvent), as in a browser.
+//     Close Window moves to ⇧⌘W.
 //
 // Everything else (zoom, Edit, Window…) is as it was.
 func setMenu(app *application.App) {
@@ -27,6 +30,15 @@ func setMenu(app *application.App) {
 	}
 	if file := menu.FindByRole(application.FileMenu); file != nil && file.GetSubmenu() != nil {
 		file.GetSubmenu().Prepend(fileMenuItems(app))
+		if closer := file.GetSubmenu().FindByLabel("Close"); closer != nil {
+			closer.SetLabel("Close Tab").SetAccelerator("CmdOrCtrl+W").
+				OnClick(func(*application.Context) { app.Event.Emit(closeTabEvent) })
+			file.GetSubmenu().Add("Close Window").SetAccelerator("CmdOrCtrl+Shift+W").OnClick(func(*application.Context) {
+				if w := app.Window.Current(); w != nil {
+					w.Close()
+				}
+			})
+		}
 	}
 	app.Menu.Set(menu)
 }

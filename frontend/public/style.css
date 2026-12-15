@@ -3225,3 +3225,86 @@ body.resizing-rows * { cursor: row-resize !important; user-select: none !importa
 .trg-warnings { margin: 0; padding-left: 18px; font-size: 12.5px; color: var(--warn); display: flex; flex-direction: column; gap: 4px; }
 .trg-confirm-actions { display: flex; justify-content: flex-end; gap: 8px; }
 @media (max-width: 760px) { .trg-body { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); } .trg-list { border-right: 0; border-bottom: 1px solid var(--border); max-height: 30vh; } }
+
+/* ----- Monitor (MonitorTab.tsx, LineChart.tsx): a Postgres server's graphs, top queries, sessions and tables ----- */
+.tab-panel-monitor { overflow-y: auto; }
+.mon { padding: 16px 20px 28px; display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.mon-head { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 10px 20px; }
+.mon-head-title { display: flex; flex-direction: column; gap: 2px; }
+.mon-head h2 { margin: 0; font-size: 18px; font-weight: 650; }
+.mon-sub { font-size: 12px; color: var(--text-muted); }
+.mon-controls { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.mon-select { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text-muted); }
+.mon-select select { background: var(--btn-bg); color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 4px 6px; font: inherit; font-size: 12px; }
+.mon-live { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text-muted); }
+.mon-live::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--ok); animation: mon-pulse 2s ease-in-out infinite; }
+.mon-live.paused::before { background: var(--text-subtle); animation: none; }
+@keyframes mon-pulse { 50% { opacity: .35; } }
+@media (prefers-reduced-motion: reduce) { .mon-live::before { animation: none; } }
+.mon-banner .banner { margin: 0; }
+.mon-notice { margin: 0; font-size: 12.5px; color: var(--ok); }
+.mon-notice.error { color: var(--error); }
+
+.mon-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(138px, 1fr)); gap: 10px; }
+.mon-tile-value { font-size: 20px !important; }
+.mon-tile { display: flex; flex-direction: column; gap: 4px; padding: 12px 14px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); min-width: 0; }
+.mon-tile.bad { border-color: color-mix(in srgb, var(--error) 50%, var(--border)); }
+.mon-tile-label { font-size: 10.5px; letter-spacing: .07em; text-transform: uppercase; color: var(--text-subtle); }
+.mon-tile-value { font-family: var(--font-mono); font-size: 22px; font-variant-numeric: tabular-nums; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mon-tile.bad .mon-tile-value { color: var(--error); }
+.mon-tile-sub { font-size: 11.5px; color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mon-bar { display: block; height: 5px; border-radius: 3px; background: var(--grid-line); overflow: hidden; }
+.mon-bar > span { display: block; height: 100%; background: var(--focus); border-radius: 3px; }
+.mon-tile.bad .mon-bar > span { background: var(--error); }
+
+.mon-charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 10px; }
+.mon-chart { min-width: 0; padding: 10px 12px 4px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); overflow: hidden; }
+.mon-chart-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 12px; }
+.mon-chart-title { font-size: 13px; font-weight: 600; color: var(--text); }
+.mon-chart-note { margin: 2px 0 0; font-size: 11px; color: var(--text-subtle); }
+.mon-legend { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 11.5px; color: var(--text-muted); }
+.mon-legend-item { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+.mon-legend-item i { width: 9px; height: 9px; border-radius: 2px; display: inline-block; }
+.mon-legend-item b { font-family: var(--font-mono); font-weight: 500; color: var(--text); font-variant-numeric: tabular-nums; }
+.mon-chart svg { display: block; touch-action: none; }
+.mon-grid { stroke: var(--grid-line); stroke-width: 1; }
+.mon-axis { fill: var(--text-subtle); font-size: 10px; font-family: var(--font-mono); }
+.mon-line { stroke-width: 1.6; stroke-linejoin: round; stroke-linecap: round; }
+.mon-fill { opacity: .12; }
+.mon-cross { stroke: var(--text-subtle); stroke-dasharray: 3 3; }
+.mon-dot { stroke: var(--surface); stroke-width: 1.5; }
+.mon-cross-time { fill: var(--text-muted); }
+
+.mon-panel { border: 1px solid var(--border); border-radius: 10px; background: var(--surface); min-width: 0; }
+.mon-panel-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; padding: 10px 14px; border-bottom: 1px solid var(--border); }
+.mon-panel-head h3 { margin: 0; font-size: 14px; font-weight: 600; }
+.mon-panel-note { margin: 0; padding: 10px 14px; font-size: 12.5px; color: var(--text-muted); }
+.mon-tabs { display: inline-flex; gap: 3px; flex-wrap: wrap; }
+.mon-tab { border: 1px solid transparent; background: transparent; color: var(--text-muted); padding: 3px 9px; border-radius: 6px; font: inherit; font-size: 12px; cursor: pointer; }
+.mon-tab:hover { color: var(--text); }
+.mon-tab[aria-selected="true"] { background: var(--accent-bg); border-color: var(--accent-bg-strong); color: var(--text); }
+.mon-table-box { overflow-x: auto; }
+.mon-table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+.mon-table th { text-align: left; font-weight: 600; font-size: 11px; color: var(--text-subtle); padding: 7px 10px; border-bottom: 1px solid var(--grid-line); white-space: nowrap; }
+.mon-table td { padding: 6px 10px; border-bottom: 1px solid var(--grid-line); vertical-align: top; white-space: nowrap; }
+.mon-table td.num, .mon-table th:not(:first-child) { text-align: right; font-variant-numeric: tabular-nums; }
+.mon-table td code { font-family: var(--font-mono); font-size: 12px; }
+.mon-table .bad, .mon-table td.bad { color: var(--error); }
+.mon-queries tbody tr:not(.mon-query-open) { cursor: pointer; }
+.mon-queries tbody tr:not(.mon-query-open):hover, .mon-queries tr.open { background: var(--hover-weak); }
+.mon-query-cell { white-space: normal !important; min-width: 260px; max-width: 640px; text-align: left !important; }
+.mon-query-cell code { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+.mon-user { margin-left: 8px; font-size: 11px; color: var(--text-subtle); }
+.mon-queries td.num .mon-bar { display: inline-block; width: 48px; margin-right: 6px; vertical-align: middle; }
+.mon-query-open td { background: var(--surface-sunken); white-space: normal; }
+.mon-query-open pre { margin: 0 0 8px; padding: 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); font-family: var(--font-mono); font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 320px; overflow-y: auto; color: var(--text); }
+.mon-query-actions { display: flex; align-items: center; gap: 8px; justify-content: flex-end; font-size: 12px; color: var(--text-muted); }
+.mon-query-actions span { margin-right: auto; }
+.mon-sessions tr.blocked td { background: color-mix(in srgb, var(--error) 7%, transparent); }
+.mon-sessions tr.blocker td { background: color-mix(in srgb, var(--warn) 9%, transparent); }
+.mon-state { display: inline-block; padding: 1px 8px; border-radius: 999px; border: 1px solid var(--border); font-size: 11px; color: var(--text-muted); }
+.mon-state.active { color: var(--focus); border-color: color-mix(in srgb, var(--focus) 40%, transparent); }
+.mon-state.warn { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 40%, transparent); }
+.mon-row-actions { display: flex; gap: 6px; justify-content: flex-end; }
+.mon-confirm-query { margin: 8px 0; padding: 8px 10px; border-radius: 6px; background: var(--surface-sunken); font-family: var(--font-mono); font-size: 11.5px; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 160px; overflow-y: auto; }
+@media (max-width: 700px) { .mon-charts { grid-template-columns: minmax(0, 1fr); } }

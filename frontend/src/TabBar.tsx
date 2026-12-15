@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, ty
 import type { DBConfig, TableInfo } from '../bindings/github.com/anujkaushik1/SpyDB/postgres'
 import { errorMessage } from './Banner'
 import { copyText } from './clipboard'
-import { ActivityIcon, CodeIcon, CompareIcon, PlusIcon, TableIcon, XIcon } from './icons'
+import { ActivityIcon, ChartIcon, CodeIcon, CompareIcon, PlusIcon, TableIcon, XIcon } from './icons'
 import { compareTooltip, type Side } from './compare'
 import { KindIcon, kindClass, tableTooltip } from './tableMeta'
 import type { CloseCommand } from './tabActions'
@@ -19,6 +19,7 @@ import type { MongoPreset } from './mongo/MongoCollectionTab'
 export type Tab =
   | { id: string; workspace: string; kind: 'query'; engine: SqlEngine; title: string; savedQueryId?: string; initialSql?: string }
   | { id: string; workspace: string; kind: 'connections'; title: string; config: DBConfig }
+  | { id: string; workspace: string; kind: 'monitor'; title: string } // Postgres: the server's Monitor (MonitorTab.tsx)
   | { id: string; workspace: string; kind: 'table'; engine: SqlEngine; title: string; table: TableInfo; preset?: FilterPreset }
   | { id: string; workspace: string; kind: 'dynamo-table'; title: string; table: string; preset?: DynamoPreset } // table: its name
   | { id: string; workspace: string; kind: 'dynamo-query'; title: string; initialStatement?: string } // a PartiQL tab
@@ -198,6 +199,7 @@ export default function TabBar({ tabs, activeId, onSelect, onClose, onDuplicate,
             <span className="tab-icon">
               {(tab.kind === 'query' || tab.kind === 'dynamo-query') && <CodeIcon />}
               {tab.kind === 'connections' && <ActivityIcon />}
+              {tab.kind === 'monitor' && <ChartIcon />}
               {tab.kind === 'table' && <KindIcon kind={tab.table.kind} />}
               {(tab.kind === 'dynamo-table' || tab.kind === 'mongo-collection') && <TableIcon />}
               {tab.kind === 'compare' && <CompareIcon />}
@@ -232,7 +234,7 @@ export default function TabBar({ tabs, activeId, onSelect, onClose, onDuplicate,
             { label: 'Close Tabs to Right', onClick: run(() => onClose(id, 'right')), disabled: at === tabs.length - 1 },
             { label: 'Close All', onClick: run(() => onClose(id, 'all')) },
             'separator',
-            ...(menu.tab.kind === 'connections' ? [] : [{ label: 'Duplicate', onClick: run(() => onDuplicate(id)) }]),
+            ...(menu.tab.kind === 'connections' || menu.tab.kind === 'monitor' ? [] : [{ label: 'Duplicate', onClick: run(() => onDuplicate(id)) }]),
             ...((menu.tab.kind === 'table' || menu.tab.kind === 'dynamo-table' || menu.tab.kind === 'mongo-collection') && onCompare ? [{ label: 'Compare', onClick: run(() => onCompare(id)) }] : []),
             ...(tableName(menu.tab) !== null ? [{ label: 'Copy Name', onClick: run(() => copyName(menu.tab)) }] : []),
           ]} />

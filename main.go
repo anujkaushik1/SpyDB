@@ -26,6 +26,10 @@ var assets embed.FS
 // its ↻ button does: View → Reload (⌘R) in the macOS menu sends it.
 const refreshTabEvent = "spydb:refresh-tab"
 
+// closeTabEvent asks the window to close its active tab (asking first when
+// it has unsaved edits): File → Close Tab (⌘W) in the macOS menu sends it.
+const closeTabEvent = "spydb:close-tab"
+
 func main() {
 	zoom := &ZoomService{} // gets the window below
 

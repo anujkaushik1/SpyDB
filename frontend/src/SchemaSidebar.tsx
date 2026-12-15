@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import type { ConnectionInfo, SchemaInfo, TableInfo } from '../bindings/github.com/anujkaushik1/SpyDB/postgres'
-import { ActivityIcon, ChevronIcon, PlusIcon, PowerIcon, RefreshIcon, SearchIcon, Spinner, UploadIcon } from './icons'
+import { ActivityIcon, ChartIcon, ChevronIcon, PlusIcon, PowerIcon, RefreshIcon, SearchIcon, Spinner, UploadIcon } from './icons'
 import { SidebarResizer, useSidebarWidth } from './resize'
 import { compactCount, Highlight, KindIcon, kindClass, tableTooltip } from './tableMeta'
 import ContextMenu from './ContextMenu'
@@ -26,6 +26,7 @@ type Props = {
   connection: ConnectionInfo
   server?: { label: string; short: string } // the product, for the strip at the bottom: PostgreSQL / PG unless given
   onShowConnections?: () => void // the server's client connections (Postgres); none: no button
+  onShowMonitor?: () => void // the server's Monitor (Postgres); none: no button
   onDisconnect: () => void
   disconnecting: boolean
 }
@@ -218,6 +219,12 @@ export default function SchemaSidebar(props: Props) {
             {connection.host}:{connection.port} · {server.short} {connection.serverVersion.split(' ')[0]}
           </p>
         </div>
+        {props.onShowMonitor && (
+          <button type="button" className="sidebar-icon-btn" onClick={props.onShowMonitor}
+                  aria-label="Monitor" title="Monitor: graphs, slow queries, sessions">
+            <ChartIcon />
+          </button>
+        )}
         {props.onShowConnections && (
           <button type="button" className="sidebar-icon-btn" onClick={props.onShowConnections}
                   aria-label="Active connections" title="Active connections">

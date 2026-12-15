@@ -170,6 +170,17 @@ export function Disconnect(): $CancellablePromise<void> {
 }
 
 /**
+ * EndSession cancels a session's running statement (terminate false:
+ * pg_cancel_backend), or ends the session (pg_terminate_backend). It acts
+ * only on the session that was shown: the same pid AND the same start time,
+ * so a pid that a new connection has taken since is never touched; and never
+ * on the monitor's own connection.
+ */
+export function EndSession(pid: number, backendStart: string, terminate: boolean): $CancellablePromise<void> {
+    return $Call.ByID(2393238388, pid, backendStart, terminate);
+}
+
+/**
  * ExplainQuery draws the plan of one statement for Visual explain. It never
  * uses the editor's connection, where your SET and open transaction live:
  * it copies that session's settings (role, search_path, …) to a separate
@@ -255,6 +266,13 @@ export function ListDatabases(): $CancellablePromise<string[] | null> {
  */
 export function ListTables(): $CancellablePromise<$models.SchemaInfo[] | null> {
     return $Call.ByID(3190087810);
+}
+
+/**
+ * MonitorSample reads one sample of the server's statistics.
+ */
+export function MonitorSample(req: $models.MonitorRequest): $CancellablePromise<$models.MonitorSample> {
+    return $Call.ByID(3735083633, req);
 }
 
 /**

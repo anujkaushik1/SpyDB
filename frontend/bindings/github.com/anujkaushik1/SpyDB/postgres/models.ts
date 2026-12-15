@@ -461,6 +461,101 @@ export interface IndexDescription {
 }
 
 /**
+ * MonitorRequest says which of the heavier parts a sample reads: the top
+ * queries (pg_stat_statements) and the tables' sizes are read less often.
+ */
+export interface MonitorRequest {
+    "statements": boolean;
+    "tables": boolean;
+}
+
+/**
+ * MonitorSample is one moment of the server, as Postgres's statistics show
+ * it. The counters only grow (since the server started, or the statistics
+ * were reset): the graphs use the difference between two samples.
+ */
+export interface MonitorSample {
+    /**
+     * the server's clock, Unix milliseconds
+     */
+    "at": number;
+    "database": string;
+    "version": string;
+    "uptimeS": number;
+
+    /**
+     * in recovery: a standby
+     */
+    "replica": boolean;
+
+    /**
+     * This database's counters (pg_stat_database).
+     */
+    "commits": number;
+    "rollbacks": number;
+
+    /**
+     * read from disk (or the OS cache)
+     */
+    "blocksRead": number;
+
+    /**
+     * found in Postgres's shared buffers
+     */
+    "blocksHit": number;
+    "rowsReturned": number;
+    "rowsFetched": number;
+    "rowsInserted": number;
+    "rowsUpdated": number;
+    "rowsDeleted": number;
+    "tempFiles": number;
+    "tempBytes": number;
+    "deadlocks": number;
+
+    /**
+     * with Tables only
+     */
+    "sizeBytes": number | null;
+
+    /**
+     * The server's sessions now (pg_stat_activity).
+     * client connections, every database
+     */
+    "connections": number;
+    "maxConnections": number;
+    "active": number;
+    "idle": number;
+    "idleInTx": number;
+    "waitingOnLock": number;
+
+    /**
+     * the longest running statement, seconds
+     */
+    "longestQueryS": number;
+
+    /**
+     * the oldest open transaction, seconds
+     */
+    "longestTxS": number;
+    "sessions": Session[] | null;
+
+    /**
+     * with Statements, when pg_stat_statements can be read
+     */
+    "statements": StatementStat[] | null;
+
+    /**
+     * why there are none
+     */
+    "statementsNote": string;
+
+    /**
+     * with Tables
+     */
+    "tables": TableStat[] | null;
+}
+
+/**
  * NewColumn is one column of the table to make.
  */
 export interface NewColumn {
@@ -771,6 +866,50 @@ export interface ServerConnections {
 }
 
 /**
+ * Session is one client connection and what it does now.
+ */
+export interface Session {
+    "pid": number;
+    "database": string;
+    "user": string;
+    "application": string;
+    "client": string;
+
+    /**
+     * active, idle, idle in transaction…
+     */
+    "state": string;
+    "waitType": string;
+    "wait": string;
+
+    /**
+     * since its statement started
+     */
+    "queryS": number | null;
+
+    /**
+     * since its transaction started
+     */
+    "txS": number | null;
+    "connectedS": number;
+
+    /**
+     * its statement (the last one, when idle), at most 4,000 characters
+     */
+    "query": string;
+
+    /**
+     * the sessions it waits for (a lock)
+     */
+    "blockedBy": number[] | null;
+
+    /**
+     * to tell this session from a later one with the same pid (EndSession)
+     */
+    "backendStart": string;
+}
+
+/**
  * StatementResult is one statement's output. Statements that return no rows
  * (INSERT, CREATE TABLE, ...) have no columns and only a command tag.
  */
@@ -816,6 +955,27 @@ export interface StatementResult {
      * e.g. "SELECT 3", "UPDATE 1", "CREATE TABLE"
      */
     "command": string;
+}
+
+/**
+ * StatementStat is one normalized statement of pg_stat_statements, with
+ * its totals since the statistics were reset.
+ */
+export interface StatementStat {
+    /**
+     * queryid (with the user, as pg_stat_statements keys it)
+     */
+    "id": string;
+    "query": string;
+    "user": string;
+    "calls": number;
+    "totalMs": number;
+    "meanMs": number;
+    "maxMs": number;
+    "rows": number;
+    "blocksHit": number;
+    "blocksRead": number;
+    "tempBlocks": number;
 }
 
 /**
@@ -1074,6 +1234,33 @@ export interface TableSearch {
      */
     "timeLimitMs": number;
     "durationMs": number;
+}
+
+/**
+ * TableStat is one table's activity (pg_stat_user_tables).
+ */
+export interface TableStat {
+    "schema": string;
+    "name": string;
+    "seqScans": number;
+
+    /**
+     * rows read by full reads
+     */
+    "seqRows": number;
+    "indexScans": number;
+    "liveRows": number;
+    "deadRows": number;
+    "inserted": number;
+    "updated": number;
+    "deleted": number;
+
+    /**
+     * since the last (auto)vacuum
+     */
+    "vacuumedS": number | null;
+    "analyzedS": number | null;
+    "sizeBytes": number;
 }
 
 /**

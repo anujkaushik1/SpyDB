@@ -383,13 +383,32 @@ export default function DataGrid(props: Props) {
     })]
   }
   // Before the first paint of a set of columns, and again when the rows
-  // change while no column was resized by hand.
+  // change while no column was resized by hand. A grid that isn't on screen
+  // (a tab in the background: hidden, so nothing in it is laid out and every
+  // cell measures 0) isn't measured: it would get the narrowest width in
+  // every column, and keep it. It is measured when it comes on screen
+  // (shownTick).
+  const [shownTick, setShownTick] = useState(0)
+  const onScreen = () => (table.current?.getClientRects().length ?? 0) > 0 && (table.current?.getBoundingClientRect().width ?? 0) > 0
+  useEffect(() => {
+    const el = wrap.current
+    if (!el || typeof ResizeObserver === 'undefined') return
+    let was = el.getBoundingClientRect().width > 0
+    const watch = new ResizeObserver(() => {
+      const now = el.getBoundingClientRect().width > 0
+      if (now && !was) setShownTick((t) => t + 1)
+      was = now
+    })
+    watch.observe(el)
+    return () => watch.disconnect()
+  }, [])
   useLayoutEffect(() => {
     if (columns.length === 0 || (sizing?.key === columnKey && !sizing.auto)) return
+    if (!onScreen()) return
     const previous = sizing?.key === columnKey ? sizing.widths : null
     const fitted = autoWidths(previous)
     if (!previous || fitted.some((w, i) => w !== previous[i])) setSizing({ key: columnKey, widths: fitted, auto: true })
-  }, [columnKey, rows])
+  }, [columnKey, rows, shownTick])
 
   const startResize = (e: PointerEvent<HTMLSpanElement>, col: number) => {
     const base = currentWidths()

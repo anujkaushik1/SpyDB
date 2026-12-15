@@ -347,3 +347,11 @@ export const BoltIcon = () => (
     <path d="M13 2 4.5 13.5H11L10 22l8.5-11.5H12L13 2z"/>
   </Icon>
 )
+
+// The Monitor: a line going up and down over bars.
+export const ChartIcon = () => (
+  <Icon>
+    <path d="M3 3v18h18"/>
+    <path d="m7 15 4-5 3 3 5-7"/>
+  </Icon>
+)

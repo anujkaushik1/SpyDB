@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"slices"
+	"strconv"
 	"testing"
 )
 
@@ -21,8 +22,12 @@ func connectForTest(t *testing.T) *DBService {
 	if host == "" {
 		host = "localhost"
 	}
+	port := 5432
+	if v, err := strconv.Atoi(os.Getenv("SPYDB_TEST_PORT")); err == nil && v > 0 {
+		port = v
+	}
 	s := &DBService{}
-	if _, err := s.Connect(DBConfig{Host: host, Port: 5432, User: os.Getenv("SPYDB_TEST_USER"), Database: database}); err != nil {
+	if _, err := s.Connect(DBConfig{Host: host, Port: port, User: os.Getenv("SPYDB_TEST_USER"), Database: database}); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(s.Disconnect)

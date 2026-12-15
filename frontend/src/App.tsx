@@ -35,6 +35,7 @@ import SchemaSidebar from './SchemaSidebar'
 import ServerConnectionsPanel from './ServerConnectionsPanel'
 import TabBar, { type Tab } from './TabBar'
 import TablePalette from './TablePalette'
+import MonitorTab from './MonitorTab'
 import ThemePicker from './ThemePicker'
 import { applyTheme, DEFAULT_THEME, themeById } from './themes'
 import TableTab, { type FollowTarget } from './TableTab'
@@ -172,6 +173,8 @@ function App() {
   const [refreshes, setRefreshes] = useState<Record<string, number>>({})
   const refreshActive = useRef(() => {}) // set below, once tabs and the active tab are known
   const lastRefresh = useRef(0)
+  const closeActive = useRef(() => {}) // ⌘W: set below, like refreshActive
+  const lastClose = useRef(0)
   // Disconnected screen: saved + recent connections, and what the form should load.
   const [lists, setLists] = useState<ConnectionLists | null>(null)
   const [listsError, setListsError] = useState<string | null>(null)
@@ -372,6 +375,9 @@ function App() {
         if (shownDynamo) newPartiqlTab()
         else if (shownMongo) newMongoQueryTab()
         else newQueryTab()
+      } else if (key === 'w' && !e.shiftKey && !e.altKey) {
+        e.preventDefault()
+        closeActive.current()
       }
     }
     window.addEventListener('keydown', onKeyDown)
@@ -653,6 +659,15 @@ function App() {
     queryNumber.current += 1
     openTab({ id: `query-${queryNumber.current}`, workspace, kind: 'query', engine: sqlEngine, title: `Query ${queryNumber.current}` })
   }
+  const openMonitor = () => {
+    if (workspace && shownPostgres) openTab({ id: `${workspace}|monitor`, workspace, kind: 'monitor', title: 'Monitor' })
+  }
+  // A query's text (the Monitor's top queries) in a new query tab.
+  const openSqlInTab = (sql: string) => {
+    if (!workspace || !sqlEngine) return
+    queryNumber.current += 1
+    openTab({ id: `query-${queryNumber.current}`, workspace, kind: 'query', engine: sqlEngine, title: `Query ${queryNumber.current}`, initialSql: sql })
+  }
   // A collection of the sidebar's database, or (from ⌘P) of another one: it
   // opens in this window, reading from its own database; its title names
   // that database when it isn't the sidebar's.
@@ -919,6 +934,17 @@ function App() {
     setRefreshes((current) => ({ ...current, [active.id]: (current[active.id] ?? 0) + 1 }))
   }
   useEffect(() => Events.On('spydb:refresh-tab', () => refreshActive.current()), [])
+
+  // ⌘W / Ctrl+W (and the macOS menu's File → Close Tab): close the active
+  // tab, one per press; a tab with unsaved edits asks first (requestClose).
+  // The key and the menu both firing for one press counts once.
+  closeActive.current = () => {
+    const now = Date.now()
+    if (now - lastClose.current < 250 || !activeTab || closing) return
+    lastClose.current = now
+    requestClose(activeTab, 'close')
+  }
+  useEffect(() => Events.On('spydb:close-tab', () => closeActive.current()), [])
 
   // ----- The File actions: the rail's More menu, the macOS File menu
   // (fileActionEvent in Go) and ⌘⇧N / ⌘O (Ctrl+Shift+N / Ctrl+O). Each one
@@ -1190,6 +1216,7 @@ function App() {
             onFindValue={openFinder}
             connection={shownPostgres}
             onShowConnections={openConnections}
+            onShowMonitor={openMonitor}
             onDisconnect={disconnect}
             disconnecting={disconnecting}
           />
@@ -1348,6 +1375,7 @@ function App() {
                 {tab.kind === 'connections' && (
                   <ServerConnectionsPanel config={tab.config} temporary={false} />
                 )}
+                {tab.kind === 'monitor' && <MonitorTab shown={shown} onOpenSql={openSqlInTab} />}
                 {tab.kind === 'dynamo-table' && (
                   <DynamoTableTab table={tab.table} preset={tab.preset} refreshSignal={refreshes[tab.id]} onDirtyChange={(dirty) => setTabDirty(tab.id, dirty)} />
                 )}

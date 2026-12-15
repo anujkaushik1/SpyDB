@@ -22,6 +22,7 @@ export type StoredTab =
   | { kind: 'dynamo-table'; table: string }
   | { kind: 'dynamo-query'; title: string; statement: string }
   | { kind: 'connections' }
+  | { kind: 'monitor' }
 
 // A connection's tabs, in their order, and the index of the active one (-1: none).
 export type StoredSession = { tabs: StoredTab[]; active: number }
@@ -57,6 +58,9 @@ export function toStored(tabs: readonly Tab[], activeId: string, state: Readonly
         break
       case 'connections':
         stored = { kind: 'connections' }
+        break
+      case 'monitor':
+        stored = { kind: 'monitor' }
         break
       default:
         continue
@@ -173,6 +177,8 @@ export function fromStored(raw: unknown, ctx: RestoreContext): Restored {
       state[tab.id] = { sql: text(t.statement) }
     } else if (t.kind === 'connections' && ctx.engine === 'postgres' && ctx.config) {
       tab = { id: unique(`${ws}|connections`), workspace: ws, kind: 'connections', title: 'Connections', config: { ...ctx.config, password: '' } }
+    } else if (t.kind === 'monitor' && ctx.engine === 'postgres') {
+      tab = { id: unique(`${ws}|monitor`), workspace: ws, kind: 'monitor', title: 'Monitor' }
     }
     if (!tab) return
     if (i === active) activeId = tab.id

@@ -91,6 +91,19 @@ export async function postgresKept(p, { shots, pg, sql }) {
   check('History · after a restart SpyDB shows the connect form and doesn’t connect by itself', await waitFor(formReady, 20000) && !(await evaluate(`!!document.querySelector('.tabbar') || !!document.querySelector('.rail-engine-dot')`)), null)
   check('History · connected again with the form', await connect(), null)
   check('…the tabs open when this suite disconnected come back (spydb_ui_test among them)', await waitFor(`[...document.querySelectorAll('.tabbar .tab .tab-title')].some((t) => t.innerText === 'spydb_ui_test')`), await s.tabTitles())
+  // A tab restored in the background loads its rows while hidden: its columns are measured when it comes on screen,
+  // not then (every cell measures 0 while hidden, which made every column the narrowest, 56 px, its header and values cut).
+  { const background = await evaluate(`[...document.querySelectorAll('.tabbar .tab')].filter((t) => !t.classList.contains('active') && /^spydb_ui_[a-z_]+$/.test(t.querySelector('.tab-title')?.innerText ?? '')).map((t) => t.querySelector('.tab-title').innerText)`)
+    const cut = `[...${gridOf(s)}?.querySelectorAll('thead th .grid-col-name') ?? []].filter((n) => n.scrollWidth > n.clientWidth + 1).map((n) => n.innerText)`
+    const widths = `[...${gridOf(s)}?.querySelectorAll('thead th[data-col]') ?? []].map((th) => Math.round(th.getBoundingClientRect().width))`
+    check('…some restored table tabs loaded in the background', background.length > 0, await s.tabTitles())
+    for (const title of background) {
+      await click(`[...document.querySelectorAll('.tabbar .tab')].find((t) => t.querySelector('.tab-title')?.innerText === ${JSON.stringify(title)})`)
+      check(`restored ${title}, loaded in the background: no column header cut, not every column the narrowest`,
+        await waitFor(`${gridOf(s)}?.querySelectorAll('thead th[data-col]').length > 0 && ${cut}.length === 0 && ${widths}.some((w) => w > 60)`, 10000),
+        await evaluate(`({ cut: ${cut}, widths: ${widths} })`))
+    }
+  }
   await s.closeAll()
 
   // ----- History: what ran, newest first -----
