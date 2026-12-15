@@ -38,6 +38,14 @@ export function AddPending(...paths: string[]): $CancellablePromise<void> {
 }
 
 /**
+ * CanSearchFiles: ⌘P can search files here. The desktop app can; the
+ * browser build only with SPYDB_SEARCH_ROOTS set.
+ */
+export function CanSearchFiles(): $CancellablePromise<boolean> {
+    return $Call.ByID(1395863456);
+}
+
+/**
  * ChooseFiles shows the Open dialog for data files and DuckDB databases;
  * several can be chosen. Empty if cancelled.
  */
@@ -51,6 +59,16 @@ export function ChooseFiles(): $CancellablePromise<string[] | null> {
  */
 export function ChooseNewDatabase(title: string): $CancellablePromise<string> {
     return $Call.ByID(3280855367, title);
+}
+
+/**
+ * ChooseTableFile shows the Save dialog for a table's rows (Save to file):
+ * Excel, CSV or Parquet, or a DuckDB database (the whole workspace). It
+ * starts at the table's own file; the system asks before replacing one.
+ * "" if cancelled. The name gets the extension of the kind chosen.
+ */
+export function ChooseTableFile(schema: string, table: string): $CancellablePromise<string> {
+    return $Call.ByID(2232400934, schema, table);
 }
 
 /**
@@ -221,9 +239,43 @@ export function SaveRows(target: $models.EditTarget, edits: $models.RowEdit[] | 
 }
 
 /**
+ * SaveTableFile writes every row of a table (or view) to path: CSV, Excel
+ * (.xlsx) or Parquet, by its extension. It writes a file beside it first,
+ * then puts it in place, so a file being replaced (the table's own, say)
+ * is never left half written. path becomes the table's file (TableFile).
+ */
+export function SaveTableFile(schema: string, table: string, path: string): $CancellablePromise<$models.SavedFile> {
+    return $Call.ByID(4048115126, schema, table, path);
+}
+
+/**
+ * SearchFiles finds data files whose path holds every word of query, in
+ * any order (on a Mac, from Spotlight: whose name does). An empty query
+ * finds nothing.
+ */
+export function SearchFiles(query: string): $CancellablePromise<$models.FileSearch> {
+    return $Call.ByID(772018736, query);
+}
+
+/**
+ * SuggestedTableFile is where Save to file starts, as a full path when the
+ * table has a file of its own (the browser build's path box shows it).
+ */
+export function SuggestedTableFile(schema: string, table: string): $CancellablePromise<string> {
+    return $Call.ByID(114508146, schema, table);
+}
+
+/**
  * TableData returns one page of a table or view, sorted and filtered.
  * Wails cancels ctx when the frontend cancels the call.
  */
 export function TableData(q: $models.TableQuery): $CancellablePromise<$models.TablePage> {
     return $Call.ByID(2761209179, q);
+}
+
+/**
+ * TableFile is the file the table was last saved to in this workspace, or "".
+ */
+export function TableFile(schema: string, table: string): $CancellablePromise<string> {
+    return $Call.ByID(195124557, schema, table);
 }

@@ -7,7 +7,7 @@
 // doesn't open), Save as DuckDB database, the database read back outside the
 // app, recent files, a DuckDB database opened from the list, and closing a
 // workspace in memory. Only files in the test's own folder (filesDir).
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { CAPTURE_COPIES, check, MOD, sleep } from './cdp.mjs'
 import { appToast, noToast } from './files.mjs'
@@ -59,6 +59,16 @@ const addFile = async (path) => {
   await click(`[...document.querySelectorAll('[aria-label="Add files"] .btn-primary')].find((b) => b.innerText === 'Add')`)
 }
 const csvOnDisk = readFileSync(file('sales.csv'), 'utf8')
+// A file the app writes: true once test(its text) holds (it is written before the message shows, but give it time).
+const fileHas = async (path, test) => {
+  for (let i = 0; i < 50; i++) {
+    if (existsSync(path) && test(readFileSync(path, 'utf8').replace(/\r\n/g, '\n'))) return true
+    await sleep(200)
+  }
+  return false
+}
+const fileText = (path) => (existsSync(path) ? readFileSync(path, 'utf8').replace(/\r\n/g, '\n') : '(no file)')
+const savePath = `document.querySelector('[role="dialog"][aria-label="Save sales to a file"] [aria-label="Table file"]')`
 
 await evaluate(helpers)
 // ----- 1. Started with sales.csv (Open with SpyDB): the Files engine, the file open, read-only -----
@@ -107,6 +117,16 @@ await editRow('2', 'amount', '15.25')
 check('2 unsaved changes in 2 rows', (await evaluate(`__t.bar()`)).includes('2 unsaved changes in 2 rows'), await evaluate(`__t.bar()`))
 await key('s', MOD)
 check('⌘S: saved 2 rows', await waitFor(`__t.bar().includes('Saved 2 rows')`), [await evaluate(`__t.bar()`), await errorText()])
+// Save to file: the workspace is in memory, so the first save asks where the table's file goes (here a path box:
+// the browser build has no Save dialog), starting at the file it came from.
+check('…then it asks where to save the table on disk, starting at sales.csv', await waitFor(`${savePath}?.value === ${JSON.stringify(file('sales.csv'))}`), await evaluate(`${savePath}?.value ?? document.querySelector('[role="dialog"]')?.innerText`))
+await typeInto(savePath, file('sales-edited.csv'))
+await click(`[...document.querySelectorAll('[aria-label="Save sales to a file"] .btn-primary')].find((b) => b.innerText === 'Save')`)
+check('saved to sales-edited.csv: the message names it; the file has the edits; sales.csv unchanged', await waitFor(`(${appToast}).includes('sales-edited.csv') && !document.querySelector('[aria-label="Save sales to a file"]')`, 15000)
+  && await fileHas(file('sales-edited.csv'), (t) => t.startsWith('id,name,amount,day\n') && t.includes('1,Ann Lee,10.5') && t.includes('2,Bob,15.25') && t.trim().split('\n').length === 13)
+  && readFileSync(file('sales.csv'), 'utf8') === csvOnDisk,
+  [await evaluate(appToast), fileText(file('sales-edited.csv')).slice(0, 200)])
+await evaluate(helpers)
 await editRow('4', 'amount', 'lots')
 await key('s', MOD)
 check('text into a number: DuckDB’s own error, nothing saved', await waitFor(`/Could not convert|Conversion Error/i.test(__t.pane().querySelector('.changes-error')?.innerText ?? '') && /Nothing was saved/.test(__t.pane().querySelector('.changes-error')?.innerText ?? '')`), await errorText())
@@ -143,6 +163,8 @@ await waitFor(`!document.querySelector('.delete-rows .btn-danger')?.disabled`)
 await click(`document.querySelector('.delete-rows .btn-danger')`)
 check('deleted: row 7 gone, 12 rows left', await waitFor(`__t.bar().includes('Deleted 1') && !__t.row('7') && __t.rows().length === 12`), [await evaluate(`__t.bar()`), await ids()])
 check('the CSV file on disk is exactly as it was', readFileSync(file('sales.csv'), 'utf8') === csvOnDisk, null)
+check('each later save went to sales-edited.csv without asking: NULL, Max added, row 7 gone', await fileHas(file('sales-edited.csv'), (t) => t.includes('5,Eve,,') && t.includes('13,Max,120.5') && !/^7,/m.test(t) && t.trim().split('\n').length === 13)
+  && await evaluate(`!document.querySelector('[aria-label="Save sales to a file"]')`), fileText(file('sales-edited.csv')))
 await shot(`${shots}/f2-edits.png`)
 
 // ----- 3. The query editor: one connection (SET, temp tables carry over), files read by SQL, errors, paging -----
@@ -162,6 +184,9 @@ await runSql(`SELECT kind, count(*) AS n FROM '${file('events.parquet').replace(
 check('a Parquet file read by its path in SQL', await waitFor(`__t.grid()?.querySelectorAll('tbody tr').length === 3`) && (await results()) === 'kind 0|833\nkind 1|834\nkind 2|833', await results())
 await runSql('SELECT *\nFROMM sales')
 check('a syntax error: DuckDB’s message, and where (line 2)', await waitFor(`__t.pane().innerText.includes('Query failed') && /syntax error/i.test(__t.pane().innerText) && __t.pane().innerText.includes('Line 2')`), await evaluate(`__t.pane().querySelector('.tab-notice-banner')?.innerText`))
+await runSql("SELECT id FROM sales ORDER BY 'name'")
+check('a column in single quotes: DuckDB’s error, and a hint that it is text, with the column as it should be written', await waitFor(`/non-integer literal/.test(__t.pane().querySelector('.tab-notice-banner')?.textContent ?? '') && __t.pane().querySelector('.tab-notice-banner')?.textContent.includes("'name' in single quotes is text, not a column")`),
+  await evaluate(`__t.pane().querySelector('.tab-notice-banner')?.textContent`))
 await runSql('SELECT 1 AS a;\nSELECT nope FROM sales')
 check('the second statement fails: named, with the first said to have run (in its details)', await waitFor(`/nope/.test(__t.pane().innerText) && __t.pane().querySelector('.tab-notice-banner')?.textContent.includes('The statement before it ran.')`), await evaluate(`__t.pane().querySelector('.tab-notice-banner')?.textContent`))
 await runSql('SELECT range AS n FROM range(2500)')
@@ -289,6 +314,33 @@ await click(`document.querySelector('.sidebar-footer [aria-label="Close workspac
 await waitFor(`document.querySelector('[role="alertdialog"]')`)
 await click(`document.querySelector('[role="alertdialog"] .btn-danger')`)
 check('closed: the Files screen, the tabs of the workspace gone', await waitFor(`document.querySelector('.files-start') && document.querySelectorAll('.tabbar .tab').length === 0`), await evaluate(`document.querySelectorAll('.tabbar .tab').length`))
-check('no errors in the page', p.errors.length === 0, p.errors)
 await shot(`${shots}/f5-closed.png`)
+
+// ----- 7. ⌘P on the Files screen: search the computer's data files (here SPYDB_SEARCH_ROOTS: the test's folder) -----
+check('the Files screen offers search files with ⌘P', await evaluate(`!!${button('search files')}`), await evaluate(`document.querySelector('.files-start')?.innerText`))
+await key('p', MOD)
+const paletteInput = `document.querySelector('.palette input')`
+check('⌘P: the palette, to search files', await waitFor(`${paletteInput}?.placeholder.startsWith('Search files on')`), await evaluate(`${paletteInput}?.placeholder`))
+const foundList = () => evaluate(`[...document.querySelectorAll('.palette-file')].map((li) => li.title).join(',')`)
+await setValue(paletteInput, 'EDITED sales')
+check('words in any order, any case: sales-edited.csv, with its folder (a long one by its end)', await waitFor(`[...document.querySelectorAll('.palette-file')].map((li) => li.title).join(',') === ${JSON.stringify(file('sales-edited.csv'))}`, 15000)
+  && await evaluate(`${JSON.stringify(filesDir)}.endsWith(document.querySelector('.palette-file .palette-folder')?.innerText.replace(/^…/, '') || '-')`), await foundList())
+await setValue(paletteInput, 'sales')
+check('“sales”: both CSVs, sales.csv and sales-edited.csv', await waitFor(`document.querySelectorAll('.palette-file').length === 2`), await foundList())
+await setValue(paletteInput, 'zz-nothing')
+check('no match: said so', await waitFor(`document.querySelector('.palette .palette-empty')?.innerText.includes('No ')`), await evaluate(`document.querySelector('.palette')?.innerText`))
+await setValue(paletteInput, 'edited')
+await waitFor(`document.querySelectorAll('.palette-file').length === 1`)
+await key('Enter')
+check('Enter opens it: a workspace in memory, its tab', await waitFor(`!document.querySelector('.palette') && document.querySelector('.tab.active .tab-title')?.innerText.startsWith('sales') && document.querySelector('.titlebar-status')?.innerText.includes('In memory')`, 15000),
+  [await activeTitle(), await evaluate(`document.querySelector('.titlebar-status')?.innerText`), await evaluate(appToast)])
+await evaluate(helpers)
+await key('p', MOD)
+await waitFor(`${paletteInput}`)
+check('in a workspace, ⌘P names tables and files', await evaluate(`${paletteInput}?.placeholder.includes('or search files')`), await evaluate(`${paletteInput}?.placeholder`))
+await setValue(paletteInput, 'edited')
+check('…the table first, then the file', await waitFor(`document.querySelectorAll('.palette-item:not(.palette-file)').length === 1 && document.querySelectorAll('.palette-file').length === 1`), await evaluate(`document.querySelector('.palette')?.innerText`))
+await shot(`${shots}/f6-search.png`)
+await key('Escape')
+check('no errors in the page', p.errors.length === 0, p.errors)
 }

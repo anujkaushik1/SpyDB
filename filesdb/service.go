@@ -50,6 +50,9 @@ type Service struct {
 	cancelQuery context.CancelFunc
 	runs        map[string]*storedRun // latest RunQuery rows per query tab, for FetchRows
 	runSeq      int
+	renames     map[string]string // headers renamed in this workspace (lower case) → their names, for quoteHint
+	origins     map[string]string // schema.table → the file its rows came from (savefile.go)
+	links       map[string]string // schema.table → the file it was saved to (savefile.go)
 
 	fileMu sync.Mutex // guards files-recent.json (recent.go)
 
@@ -133,6 +136,7 @@ func (s *Service) open(path string) (ConnectionInfo, error) {
 	defer s.mu.Unlock()
 	s.generation++
 	s.db, s.editor = db, editor
+	s.renames, s.origins, s.links = nil, nil, nil
 	s.info = &ConnectionInfo{Database: name, ServerVersion: version, Path: path, ReadOnly: readOnly, Conn: s.generation}
 	return *s.info, nil
 }

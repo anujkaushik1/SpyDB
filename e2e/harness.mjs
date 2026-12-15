@@ -30,17 +30,19 @@ writeFileSync(join(work, 'aws', 'config'), '[profile demo]\nregion = ap-south-1\
 writeFileSync(join(work, 'aws', 'credentials'), '[demo]\naws_access_key_id = AKIADEMOEXAMPLE\naws_secret_access_key = demo-secret\n')
 
 // args: what the app is started with (files to open, as the system passes them for Open with SpyDB).
-export function startServer(name, args = []) {
+export function startServer(name, args = [], extraEnv = {}) {
   const home = join(work, name, 'home')
   mkdirSync(home, { recursive: true })
-  const appEnv = Object.fromEntries(Object.entries(env).filter(([k]) => !/^AWS_/.test(k)))
+  // AWS_* go (the fake CLI's profile only); so do HOME and the settings folders' variables, set below: on
+  // Windows APPDATA and AppData are one variable, and an inherited APPDATA would win over the AppData set here.
+  const appEnv = Object.fromEntries(Object.entries(env).filter(([k]) => !/^AWS_/.test(k) && !/^(home|userprofile|xdg_config_home|appdata)$/i.test(k)))
   Object.assign(appEnv, {
     PATH: fakeBin + delimiter + (env.PATH ?? env.Path ?? ''),
     HOME: home, USERPROFILE: home, XDG_CONFIG_HOME: join(home, '.config'), AppData: join(home, 'AppData'), // settings stay in here
     AWS_CONFIG_FILE: join(work, 'aws', 'config'), AWS_SHARED_CREDENTIALS_FILE: join(work, 'aws', 'credentials'),
     AWS_EC2_METADATA_DISABLED: 'true', AWS_ENDPOINT_URL_DYNAMODB: env.E2E_DDB ?? 'http://127.0.0.1:8000',
     WAILS_SERVER_PORT: String(port),
-  })
+  }, extraEnv)
   if (windows) delete appEnv.Path // one PATH
   const log = openSync(join(work, name, 'app.log'), 'w') // shown if the test fails
   return spawn(server, args, { cwd: root, env: appEnv, stdio: ['ignore', log, log] })

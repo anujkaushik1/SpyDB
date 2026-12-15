@@ -89,6 +89,7 @@ END $fn$;
       filesseed('make', filesDir)
     },
     args: () => [join(filesDir, 'sales.csv')],
+    env: () => ({ SPYDB_SEARCH_ROOTS: filesDir }), // ⌘P's file search: this folder only (and on in the browser build)
     after: () => rmSync(filesDir, { recursive: true, force: true, maxRetries: 5 }),
   },
 }
@@ -118,7 +119,7 @@ for (const name of picked) {
   if (!suite) throw new Error(`no test named ${name}; there are: ${Object.keys(suites).join(', ')}`)
   console.log(`\n=== ${name} (${process.platform})`)
   await suite.before()
-  const app = startServer(name, suite.args?.() ?? [])
+  const app = startServer(name, suite.args?.() ?? [], suite.env?.() ?? {})
   const browser = startChrome(name)
   const before = failures()
   let stopped = false

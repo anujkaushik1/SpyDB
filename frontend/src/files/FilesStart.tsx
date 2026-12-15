@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { Service as Files, type Opened } from '../../bindings/github.com/anujkaushik1/SpyDB/filesdb'
 import Banner, { errorMessage, type Notice } from '../Banner'
+import { thisComputer } from './useFileSearch'
 import { DatabaseIcon, FilesLogo, FolderOpenIcon, PlusIcon, Spinner } from '../icons'
 
 type Props = {
@@ -8,13 +9,15 @@ type Props = {
   desktop: boolean | null // the build has file dialogs (FileService.Desktop); null until known
   path: string | null // a recent file picked in the sidebar: put in the path box
   onOpened: (opened: Opened) => void
+  onSearch?: () => void // ⌘P: search this computer's data files
+  searchKeys?: string // its keys' label, e.g. "⌘P"
 }
 
 // The Files screen before anything is open: open data files (each becomes a
 // table of a DuckDB workspace in memory), make or open a DuckDB database, or
 // start an empty workspace for SQL alone. A path can be typed too: the
 // browser build has no file dialogs.
-export default function FilesStart({ hidden, desktop, path, onOpened }: Props) {
+export default function FilesStart({ hidden, desktop, path, onOpened, onSearch, searchKeys }: Props) {
   const [typed, setTyped] = useState('')
   const [busy, setBusy] = useState<string | null>(null)
   const [notice, setNotice] = useState<Notice | null>(null)
@@ -76,8 +79,14 @@ export default function FilesStart({ hidden, desktop, path, onOpened }: Props) {
         </button>
       </div>
       <p className="files-kinds">
-        Files open read-only, as they are on disk: right-click one in the sidebar → Import as table to edit its rows. Nothing is written back to the file.
+        Files open read-only, as they are on disk: right-click one in the sidebar → Import as table to edit its rows. A file changes only when you save to it.
       </p>
+      {onSearch && (
+        <p className="files-kinds">
+          Find a data file anywhere on {thisComputer()}: <button type="button" className="link-btn" onClick={onSearch}>search files</button>
+          {searchKeys && <> with <span className="keys"><kbd>{searchKeys}</kbd></span></>}.
+        </p>
+      )}
       <form className="files-path" onSubmit={openTyped}>
         <label className="label" htmlFor="files-path">Or open a file by its path</label>
         <div className="files-path-row">

@@ -7,8 +7,10 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -590,7 +592,8 @@ func TestExcelSheetsBecomeTables(t *testing.T) {
 	for _, tr := range o.Tables {
 		names = append(names, tr.Name)
 	}
-	if strings.Join(names, ",") != "report_q1_sales,report_q1_notes" || len(o.Notes) != 1 {
+	if strings.Join(names, ",") != "report_q1_sales,report_q1_notes" || len(o.Notes) != 2 ||
+		o.Notes[0] != "Report Q1.xlsx, sheet Sales: columns renamed to need no quotes in SQL (sold on → sold_on). The file is unchanged." {
 		t.Fatalf("tables %v notes %v", names, o.Notes)
 	}
 	p := page0(t, s, "main", "report_q1_sales")
@@ -599,6 +602,9 @@ func TestExcelSheetsBecomeTables(t *testing.T) {
 	}
 	if got := rowsText(p.Rows); got != "1|pen|2.5|2024-03-01\n2|ink, blue|10.0|NULL" {
 		t.Errorf("sales rows %q", got)
+	}
+	if names := strings.Join(columnNames(p.Columns), ","); !strings.HasSuffix(names, "sold_on") {
+		t.Errorf("sales columns %s", names)
 	}
 }
 
@@ -879,5 +885,224 @@ func TestOpenDatabaseOverMemory(t *testing.T) {
 	}
 	if got := rowsText(page0(t, s, "main", "items").Rows); got != "1" {
 		t.Errorf("items %q", got)
+	}
+}
+
+// Headers with spaces or symbols get names SQL takes without quotes, as the
+// Postgres importer names columns; a column written in single quotes in a
+// failed query gets a hint saying how to write it.
+func TestFriendlyColumnNames(t *testing.T) {
+	dir := t.TempDir()
+	path := writeFile(t, dir, "bajaj fd.csv", "CUSTOMER ID,Customer Name,DEPOSIT_ID,Amount (₹),order,2024 total,customer_id\n7,Ann,70,1.5,1,9,x\n12,Bob,120,2.5,2,8,y\n")
+	s := newService(t)
+	o, err := s.OpenFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cols, _ := s.ListColumns()
+	var names []string
+	for _, tb := range cols {
+		names = append(names, tb.Columns...)
+	}
+	if got := strings.Join(names, ","); got != "customer_id_2,customer_name,DEPOSIT_ID,amount,order_,c_2024_total,customer_id" {
+		t.Errorf("names %s", got)
+	}
+	if len(o.Notes) != 1 || !strings.Contains(o.Notes[0], "CUSTOMER ID → customer_id_2") || !strings.Contains(o.Notes[0], "and 1 more") || !strings.Contains(o.Notes[0], "The file is unchanged") {
+		t.Errorf("notes %v", o.Notes)
+	}
+	// As in Postgres: no quotes needed.
+	r := run(t, s, "t", "SELECT customer_name FROM bajaj_fd WHERE customer_id_2 > 10 ORDER BY deposit_id")
+	if got := rowsText(r.Results[0].Rows); got != "Bob" {
+		t.Errorf("query %q", got)
+	}
+	// A column in single quotes: the hint names it as it is here.
+	_, err = s.RunQuery(context.Background(), "t", "SELECT * FROM bajaj_fd WHERE customer_name > 10 ORDER BY 'DEPOSIT_ID'")
+	var qe *QueryError
+	if !errors.As(err, &qe) || !strings.Contains(qe.Hint, "'DEPOSIT_ID' in single quotes is text, not a column") || !strings.Contains(qe.Hint, "DEPOSIT_ID.") {
+		t.Errorf("hint for a column: %v / %q", err, hintOf(err))
+	}
+	_, err = s.RunQuery(context.Background(), "t", "SELECT * FROM bajaj_fd ORDER BY 'CUSTOMER ID'")
+	if !strings.Contains(hintOf(err), "Here that column is customer_id_2") {
+		t.Errorf("hint for a renamed header: %v / %q", err, hintOf(err))
+	}
+	_, err = s.RunQuery(context.Background(), "t", "SELECT nope FROM bajaj_fd WHERE customer_name = 'Ann'")
+	if hintOf(err) != "" {
+		t.Errorf("no hint for a plain value: %q", hintOf(err))
+	}
+	if got := strings.Join(singleQuoted(`SELECT 'a''b', "x'y", 'c' -- 'd'`+"\n/* 'e' */ 'f'"), "|"); got != "a'b|c|f" {
+		t.Errorf("singleQuoted %q", got)
+	}
+}
+
+func hintOf(err error) string {
+	var qe *QueryError
+	if errors.As(err, &qe) {
+		return qe.Hint
+	}
+	return ""
+}
+
+func columnNames(cols []TableColumn) []string {
+	out := []string{}
+	for _, c := range cols {
+		out = append(out, c.Name)
+	}
+	return out
+}
+
+// Save to file: a table's rows written to CSV, Excel or Parquet; the file it
+// came from is where the Save dialog starts; it can replace that file; the
+// next save goes to the same file.
+func TestSaveTableFile(t *testing.T) {
+	dir := t.TempDir()
+	path := writeFile(t, dir, "fd list.csv", "CUSTOMER ID,name\n1,Ann\n2,Bob\n")
+	s := newService(t)
+	if _, err := s.OpenFile(path); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.SuggestedTableFile("main", "fd_list"); got != path {
+		t.Errorf("a view's suggested file %q", got)
+	}
+	if _, err := s.ImportAsTable("main", "fd_list"); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.SuggestedTableFile("main", "fd_list"); got != path {
+		t.Errorf("an imported table's suggested file %q", got)
+	}
+	if s.TableFile("main", "fd_list") != "" {
+		t.Error("a table not saved yet has a file")
+	}
+	run(t, s, "t", "UPDATE fd_list SET name = 'Ann Lee' WHERE customer_id = 1")
+
+	// Replacing its own CSV: the file holds the edit, nothing left beside it.
+	saved, err := s.SaveTableFile("main", "fd_list", path)
+	if err != nil || saved.Rows != 2 || saved.Path != path {
+		t.Fatalf("save over the CSV: %+v %v", saved, err)
+	}
+	if b, _ := os.ReadFile(path); string(b) != "customer_id,name\n1,Ann Lee\n2,Bob\n" {
+		t.Errorf("csv %q", b)
+	}
+	if left, _ := filepath.Glob(filepath.Join(dir, ".*spydb-saving*")); len(left) != 0 {
+		t.Errorf("left beside it: %v", left)
+	}
+	if s.TableFile("main", "fd_list") != path {
+		t.Errorf("linked file %q", s.TableFile("main", "fd_list"))
+	}
+
+	// Excel and Parquet, read back.
+	xlsx := filepath.Join(dir, "out.xlsx")
+	if _, err := s.SaveTableFile("main", "fd_list", xlsx); err != nil {
+		t.Fatal(err)
+	}
+	pq := filepath.Join(dir, "out.parquet")
+	if saved, err := s.SaveTableFile("main", "fd_list", pq); err != nil || saved.Rows != 2 {
+		t.Fatalf("parquet %+v %v", saved, err)
+	}
+	if s.TableFile("main", "fd_list") != pq {
+		t.Error("the last file saved to is the table's file")
+	}
+	for _, f := range []string{xlsx, pq} {
+		o, err := s.OpenFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := rowsText(page0(t, s, "main", o.Tables[0].Name).Rows); !strings.HasPrefix(got, "1|Ann Lee\n2|Bob") {
+			t.Errorf("%s read back %q", filepath.Base(f), got)
+		}
+	}
+	// Refused: another kind, a DuckDB database, a missing folder.
+	for p, want := range map[string]string{
+		filepath.Join(dir, "x.json"):        "not .json",
+		filepath.Join(dir, "x.duckdb"):      "Save as DuckDB database",
+		filepath.Join(dir, "nope", "x.csv"): "no folder",
+	} {
+		if _, err := s.SaveTableFile("main", "fd_list", p); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: %v", filepath.Base(p), err)
+		}
+	}
+	// A new workspace forgets the files.
+	s.Close()
+	if _, err := s.OpenMemory(); err != nil {
+		t.Fatal(err)
+	}
+	if s.TableFile("main", "fd_list") != "" {
+		t.Error("a new workspace kept the old one's files")
+	}
+}
+
+// The index (Linux, Windows, a Mac without Spotlight): data files found
+// at any depth; hidden folders, node_modules and a disk's system folders
+// left out; a project's own "lib" folder kept; words in any order.
+func TestFileIndex(t *testing.T) {
+	root := t.TempDir()
+	put := func(rel string) string {
+		p := filepath.Join(root, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte("a\n1\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	sales := put("work/reports/Sales 2024.csv")
+	put("work/reports/notes.txt")
+	put("work/.git/sales_old.csv")
+	put("work/app/node_modules/pkg/sales.json")
+	put("usr/share/sales.csv")                   // a system folder at the top: skipped
+	lib := put("work/app/lib/sales_lib.parquet") // a project's lib: kept
+	put("work/reports/q1.xlsx")
+
+	var x fileIndex
+	x.building = true
+	x.build(true, []string{root})
+	if x.building || x.built.IsZero() {
+		t.Fatal("the build didn't finish")
+	}
+	search := func(q string) []string {
+		words := strings.Fields(strings.ToLower(q))
+		var got []string
+		for _, f := range rank(matchIndex(x.files, words), words) {
+			got = append(got, f.Path)
+		}
+		return got
+	}
+	if got := search("sales"); len(got) != 2 || !slices.Contains(got, sales) || !slices.Contains(got, lib) {
+		t.Fatalf("sales: %v", got)
+	}
+	if got := search("2024 SALES"); len(got) != 1 || got[0] != sales {
+		t.Fatalf("words in any order: %v", got)
+	}
+	if got := search("reports"); len(got) != 2 { // the folder's name matches too
+		t.Fatalf("reports: %v", got)
+	}
+	if got := search("notes"); len(got) != 0 {
+		t.Fatalf(".txt is not listed: %v", got)
+	}
+	if x.count.Load() != 3 {
+		t.Fatalf("indexed %d, want 3", x.count.Load())
+	}
+	// A name hit ranks over a folder hit.
+	put("sales/x.csv")
+	x.building = true
+	x.build(false, []string{root})
+	if got := search("sales"); len(got) != 3 || filepath.Base(got[2]) != "x.csv" {
+		t.Fatalf("rank: %v", got)
+	}
+}
+
+// Spotlight (macOS only): a file just written is found by its name.
+func TestSpotlightSearch(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("Spotlight is macOS only")
+	}
+	if _, err := exec.LookPath("mdfind"); err != nil {
+		t.Skip("no mdfind")
+	}
+	if _, err := spotlight([]string{"zz-no-such-spydb-file-name"}); err != nil {
+		t.Fatalf("mdfind: %v", err)
+	}
+	if !hiddenPath("/Users/a/Library/x/y.csv") || !hiddenPath("/a/.cache/y.csv") || hiddenPath("/Users/a/Downloads/y.csv") {
+		t.Fatal("hiddenPath")
 	}
 }

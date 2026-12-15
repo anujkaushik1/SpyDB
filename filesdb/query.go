@@ -104,6 +104,9 @@ func (s *Service) RunQuery(ctx context.Context, tab string, sql string) (QueryRe
 		if err != nil {
 			qe := queryError(err)
 			qe.placeIn(sql, st)
+			if qe.Hint == "" && ctx.Err() == nil {
+				qe.Hint = s.quoteHint(ctx, st.text)
+			}
 			if len(statements) > 1 && len(results) > 0 {
 				ran := "The statement before it ran."
 				if len(results) > 1 {

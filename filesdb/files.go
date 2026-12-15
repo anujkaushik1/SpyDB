@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -178,7 +179,12 @@ func (s *Service) addFile(path, kind string) ([]TableRef, []string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
 	if kind == kindExcel {
-		return addExcel(ctx, db, path)
+		tables, notes, renamed, err := addExcel(ctx, db, path)
+		s.keepRenames(renamed)
+		for _, t := range tables {
+			s.keepOrigin(t.Schema, t.Name, path)
+		}
+		return tables, notes, err
 	}
 	reader, notes, err := readerFor(ctx, db, path, kind)
 	if err != nil {
@@ -188,8 +194,16 @@ func (s *Service) addFile(path, kind string) ([]TableRef, []string, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	if _, err := db.ExecContext(ctx, "CREATE VIEW "+quoteIdent(name)+" AS SELECT * FROM "+reader); err != nil {
+	cols, renamed, err := friendlyColumns(ctx, db, reader)
+	if err != nil {
 		return nil, nil, queryError(err)
+	}
+	if _, err := db.ExecContext(ctx, "CREATE VIEW "+quoteIdent(name)+" AS SELECT "+cols+" FROM "+reader); err != nil {
+		return nil, nil, queryError(err)
+	}
+	if len(renamed) > 0 {
+		s.keepRenames(renamed)
+		notes = append(notes, renamedNote(filepath.Base(path), renamed))
 	}
 	return []TableRef{tableRef("main", name, "file")}, notes, nil
 }
@@ -227,10 +241,11 @@ func readerFor(ctx context.Context, db *sql.DB, path, kind string) (string, []st
 // addExcel makes a table of each sheet that has rows: the sheet goes
 // through a CSV file of its own (cells as sheetfile reads them: raw
 // numbers, ISO dates), which DuckDB's CSV reader types, header and all.
-func addExcel(ctx context.Context, db *sql.DB, path string) ([]TableRef, []string, error) {
+func addExcel(ctx context.Context, db *sql.DB, path string) ([]TableRef, []string, [][2]string, error) {
+	var allRenamed [][2]string
 	first, err := sheetfile.Open(path, "")
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	sheets := first.Sheets()
 	first.Close()
@@ -240,7 +255,7 @@ func addExcel(ctx context.Context, db *sql.DB, path string) ([]TableRef, []strin
 	for _, sheet := range sheets {
 		x, err := sheetfile.Open(path, sheet)
 		if err != nil {
-			return tables, notes, err
+			return tables, notes, allRenamed, err
 		}
 		if x.Rows() == 0 {
 			x.Close()
@@ -250,26 +265,40 @@ func addExcel(ctx context.Context, db *sql.DB, path string) ([]TableRef, []strin
 		tmp, err := sheetToCSV(x)
 		x.Close()
 		if err != nil {
-			return tables, notes, err
+			return tables, notes, allRenamed, err
 		}
 		want := base
 		if len(sheets) > 1 {
 			want = base + "_" + sheet
 		}
 		name, err := freeName(ctx, db, cleanName(want))
+		reader := "read_csv(" + quoteLiteral(tmp) + ", all_varchar = false, null_padding = true)"
+		var cols string
+		var renamed [][2]string
 		if err == nil {
-			_, err = db.ExecContext(ctx, "CREATE TABLE "+quoteIdent(name)+" AS SELECT * FROM read_csv("+quoteLiteral(tmp)+", all_varchar = false, null_padding = true)")
+			cols, renamed, err = friendlyColumns(ctx, db, reader)
+		}
+		if err == nil {
+			_, err = db.ExecContext(ctx, "CREATE TABLE "+quoteIdent(name)+" AS SELECT "+cols+" FROM "+reader)
 		}
 		os.Remove(tmp)
 		if err != nil {
-			return tables, notes, fmt.Errorf("Sheet %q: %s", sheet, queryError(err).Error())
+			return tables, notes, allRenamed, fmt.Errorf("Sheet %q: %s", sheet, queryError(err).Error())
+		}
+		if len(renamed) > 0 {
+			allRenamed = append(allRenamed, renamed...)
+			label := filepath.Base(path)
+			if len(sheets) > 1 {
+				label += ", sheet " + sheet
+			}
+			notes = append(notes, renamedNote(label, renamed))
 		}
 		tables = append(tables, tableRef("main", name, "table"))
 	}
 	if len(tables) == 0 {
-		return nil, nil, fmt.Errorf("%s has no rows in any sheet.", filepath.Base(path))
+		return nil, nil, allRenamed, fmt.Errorf("%s has no rows in any sheet.", filepath.Base(path))
 	}
-	return tables, notes, nil
+	return tables, notes, allRenamed, nil
 }
 
 // sheetToCSV writes a sheet to a temporary CSV file, every row as wide as
@@ -352,6 +381,7 @@ func (s *Service) AddFiles(paths []string) (Opened, error) {
 		o, err := s.OpenFile(p)
 		if err != nil {
 			lastErr = err
+			log.Printf("SpyDB: couldn't open %s: %v", p, err) // in the app's log too, for a file the system passed
 			msg := err.Error()
 			if name := filepath.Base(p); !strings.Contains(msg, name) {
 				msg = name + ": " + msg
@@ -389,6 +419,7 @@ func (s *Service) ImportAsTable(schema, view string) (TableRef, error) {
 	if !isView {
 		return TableRef{}, fmt.Errorf("%s isn't a view (any more): it may be a table already. Refresh the sidebar.", view)
 	}
+	origin := s.originOf(ctx, db, schema, view)
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return TableRef{}, queryError(err)
@@ -406,6 +437,9 @@ func (s *Service) ImportAsTable(schema, view string) (TableRef, error) {
 	}
 	if err := tx.Commit(); err != nil {
 		return TableRef{}, queryError(err)
+	}
+	if origin != "" {
+		s.keepOrigin(schema, view, origin)
 	}
 	return tableRef(schema, view, "table"), nil
 }
@@ -484,6 +518,9 @@ func (s *Service) PendingFiles() []string {
 	defer s.pendingMu.Unlock()
 	out := s.pending
 	s.pending = nil
+	if len(out) > 0 {
+		log.Printf("SpyDB: %d file(s) to open: %v", len(out), out)
+	}
 	if out == nil {
 		out = []string{}
 	}

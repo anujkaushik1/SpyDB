@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { detectMac, detectWindows, fileManager, modKey, shortcut } from '../src/platform'
+import { detectMac, detectWindows, fileManager, modKey, shortcut, thisComputer } from '../src/platform'
 
 test('detectMac: macOS WebKit vs Ubuntu WebKitGTK', () => {
   assert.equal(detectMac('MacIntel'), true)
@@ -28,4 +28,10 @@ test('labels: ⌘ and Finder on macOS, Ctrl and folder elsewhere', () => {
   assert.equal(fileManager(true), 'Finder')
   assert.equal(fileManager(false, false), 'folder')
   assert.equal(fileManager(false, true), 'File Explorer')
+})
+
+test('the file search names the computer as each OS does', () => {
+  assert.equal(thisComputer(true, false), 'this Mac')
+  assert.equal(thisComputer(false, true), 'this PC')
+  assert.equal(thisComputer(false, false), 'this computer')
 })

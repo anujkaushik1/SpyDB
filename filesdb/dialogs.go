@@ -13,6 +13,9 @@ import (
 // The system's file dialogs. The browser build (server tag) has none: its
 // screen takes a path typed in (dialogs_server.go).
 
+// canSearch: ⌘P searches this computer's disks (search.go).
+const canSearch = true
+
 // filePattern is every kind SpyDB opens, as a dialog filter.
 func filePattern() string {
 	parts := make([]string, len(Extensions))
@@ -77,6 +80,37 @@ func (s *Service) ChooseNewDatabase(title string) (string, error) {
 	}
 	if ext := strings.ToLower(filepath.Ext(path)); ext != ".duckdb" && ext != ".ddb" {
 		path += ".duckdb"
+	}
+	return path, nil
+}
+
+// ChooseTableFile shows the Save dialog for a table's rows (Save to file):
+// Excel, CSV or Parquet, or a DuckDB database (the whole workspace). It
+// starts at the table's own file; the system asks before replacing one.
+// "" if cancelled. The name gets the extension of the kind chosen.
+func (s *Service) ChooseTableFile(schema, table string) (string, error) {
+	dir, name := s.suggestedFile(schema, table)
+	dialog := application.Get().Dialog.SaveFile().
+		SetFilename(name).
+		AddFilter("Excel workbook", "*.xlsx").
+		AddFilter("CSV", "*.csv").
+		AddFilter("Parquet", "*.parquet").
+		AddFilter("DuckDB database (the whole workspace)", "*.duckdb").
+		CanCreateDirectories(true)
+	if dir == "" {
+		dir = startDir()
+	}
+	if dir != "" {
+		dialog.SetDirectory(dir)
+	}
+	path, err := dialog.PromptForSingleSelection()
+	if err != nil || path == "" {
+		return "", err
+	}
+	switch strings.ToLower(filepath.Ext(path)) {
+	case ".xlsx", ".csv", ".parquet", ".duckdb", ".ddb":
+	default:
+		path += filepath.Ext(name) // no kind typed: the suggested one
 	}
 	return path, nil
 }

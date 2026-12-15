@@ -76,11 +76,25 @@ const clickhouseWriter: GridWriter = {
 
 // DuckDB finds rows by rowid and checks each one still holds what the grid
 // showed; edits, new rows and deletes are each one transaction.
+// A table's rows saved in the Files workspace: App writes them to the
+// table's file too, when the workspace is in memory (Save to file).
+type DuckDBSaved = (target: DuckDBTarget) => void
+const duckdbSavedListeners = new Set<DuckDBSaved>()
+export function onDuckDBSaved(fn: DuckDBSaved) {
+  duckdbSavedListeners.add(fn)
+  return () => { duckdbSavedListeners.delete(fn) }
+}
+// The promise itself is returned, so it keeps cancel().
+function told<P extends Promise<unknown>>(target: DuckDBTarget, p: P): P {
+  p.then(() => duckdbSavedListeners.forEach((fn) => fn(target)), () => {})
+  return p
+}
+
 const duckdbWriter: GridWriter = {
-  save: (target, edits) => DuckDB.SaveRows(target as DuckDBTarget, edits),
-  delete: (target, rows) => DuckDB.DeleteRows(target as DuckDBTarget, rows),
+  save: (target, edits) => told(target as DuckDBTarget, DuckDB.SaveRows(target as DuckDBTarget, edits)),
+  delete: (target, rows) => told(target as DuckDBTarget, DuckDB.DeleteRows(target as DuckDBTarget, rows)),
   checksEffects: false, // no foreign key actions or triggers to warn about
-  apply: (target, edits, inserts) => DuckDB.SaveChanges(target as DuckDBTarget, edits, inserts),
+  apply: (target, edits, inserts) => told(target as DuckDBTarget, DuckDB.SaveChanges(target as DuckDBTarget, edits, inserts)),
 }
 
 export const postgresApi: SqlApi = {

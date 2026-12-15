@@ -1610,6 +1610,9 @@ kbd {
 .palette-schema { color: var(--text-subtle); }
 .palette-name mark { color: var(--text); font-weight: 700; background: none; }
 .palette-kind { font-size: 11px; color: var(--text-subtle); }
+/* ⌘P in Files: a file on this computer, its folder after the name. */
+.palette-folder { margin-left: 8px; font-size: 11.5px; color: var(--text-subtle); }
+.palette-file .tree-rows { flex: 0 0 auto; }
 .palette-empty { padding: 14px 10px; font-size: 13px; color: var(--text-subtle); }
 .palette-note { flex: 0 0 auto; margin: 0; padding: 7px 16px; border-top: 1px solid var(--border); font-size: 11.5px; color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* Theme…: the same palette, each theme with a swatch of its colours. */

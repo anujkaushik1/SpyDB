@@ -24,3 +24,6 @@ export const shortcut = (key: string, mac = isMac) => (mac ? `⌘${key}` : `Ctrl
 
 // Where "Show in …" opens a file.
 export const fileManager = (mac = isMac, windows = isWindows) => (mac ? 'Finder' : windows ? 'File Explorer' : 'folder')
+
+// Where ⌘P's file search (Files) looks: "this Mac", "this PC" or "this computer".
+export const thisComputer = (mac = isMac, windows = isWindows) => (mac ? 'this Mac' : windows ? 'this PC' : 'this computer')

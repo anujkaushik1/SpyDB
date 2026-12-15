@@ -57,7 +57,7 @@ import { CodeIcon, MoreIcon, PaletteIcon, SaveIcon, TableIcon } from './icons'
 import { isMac, isWindows } from './platform'
 import { upsertQuery } from './savedQueries'
 import { activeAfterClose, tabsToClose, type CloseCommand } from './tabActions'
-import { apiFor, clickhouseApi, duckdbApi, type SqlEngine } from './sqlApi'
+import { apiFor, clickhouseApi, duckdbApi, onDuckDBSaved, type SqlEngine } from './sqlApi'
 import { completionSchema, type CompletionSchema } from './sqlCompletion'
 import { SqlSchemaContext } from './sqlSchema'
 // The query history and the tabs kept for the next start.
@@ -173,6 +173,7 @@ function App() {
   // to save a workspace in memory as a database file.
   const [files, setFiles] = useState<FilesConnection | null>(null)
   const shownFiles = engine === 'files' ? files : null
+  const filesScreen = engine === 'files' // the Files screen, with a workspace open or not
   const [fileSchemas, setFileSchemas] = useState<SchemaInfo[] | null>(null)
   const [fileSchemasLoading, setFileSchemasLoading] = useState(false)
   const [fileSchemasError, setFileSchemasError] = useState<string | null>(null)
@@ -182,8 +183,10 @@ function App() {
   const [pickedFile, setPickedFile] = useState<string | null>(null)
   const [addFilesOpen, setAddFilesOpen] = useState(false)
   const [saveAsOpen, setSaveAsOpen] = useState(false)
+  const [saveFileAsk, setSaveFileAsk] = useState<{ schema: string; table: string; initial: string } | null>(null) // Save to file… in the browser build: a path typed in
   const [closeFilesAsk, setCloseFilesAsk] = useState(false)
   const [desktopBuild, setDesktopBuild] = useState<boolean | null>(null) // FileService.Desktop(), for the Files screen's dialogs
+  const [canSearchFiles, setCanSearchFiles] = useState(false) // ⌘P in Files searches this computer's files (not in the browser build)
   const redisTools = useRef(redisWs.openTool)
   redisTools.current = redisWs.openTool
   // The SQL engine shown, for the table and query tabs opened now.
@@ -251,6 +254,7 @@ function App() {
   const dialogOpen = useRef(false) // the Open dialog for a SQL file is on screen
   useEffect(() => {
     FileService.Desktop().then((yes) => { desktop.current = yes; setDesktopBuild(yes) }, () => { desktop.current = false; setDesktopBuild(false) })
+    Files.CanSearchFiles().then(setCanSearchFiles, () => setCanSearchFiles(false))
   }, [])
 
   const loadSavedQueries = useCallback(async () => {
@@ -438,7 +442,7 @@ function App() {
   // of the whole window; so does F5 on Windows, where that's the key for it
   // (the window itself never reloads: Wails turns WebView2's off).
   useEffect(() => {
-    if (!shownPostgres && !shownDynamo && !shownClickHouse && !shownMongo && !shownRedis && !shownFiles) return
+    if (!shownPostgres && !shownDynamo && !shownClickHouse && !shownMongo && !shownRedis && !filesScreen) return
     const onKeyDown = (e: KeyboardEvent) => {
       if (recordingKeys.current) return
       if (isWindows && e.key === 'F5') {
@@ -454,6 +458,8 @@ function App() {
         if (shownRedis) return // Redis's sidebar puts the cursor in its key search
         e.preventDefault()
         setPaletteOpen(true)
+      } else if (!shownFiles && filesScreen) {
+        return // the Files screen without a workspace: only ⌘P (its file search)
       } else if (matches(e, b.newQuery, isMac)) {
         e.preventDefault()
         if (shownRedis) redisTools.current('console')
@@ -467,7 +473,7 @@ function App() {
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [shownPostgres, shownDynamo, shownClickHouse, shownMongo, shownRedis, shownFiles])
+  }, [shownPostgres, shownDynamo, shownClickHouse, shownMongo, shownRedis, shownFiles, filesScreen])
 
   // The shown engine's tabs. DynamoDB's belong to the profile and region they
   // were opened in; ClickHouse's are named apart from a Postgres server on
@@ -773,6 +779,15 @@ function App() {
     const table = { schema: t.schema, name: t.name, kind: t.kind, qualifiedName: t.qualifiedName, estimatedRows: null } as TableInfo
     return { id: `${ws}|table:${table.qualifiedName}`, workspace: ws, kind: 'table', engine: 'duckdb', title: table.name, table }
   }
+  // ⌘P's file search: the file picked opens in the workspace (or one in memory).
+  const openFoundFile = async (f: { path: string }) => {
+    setPaletteOpen(false)
+    try {
+      filesOpened(await Files.OpenFile(f.path))
+    } catch (err) {
+      say(errorMessage(err), true)
+    }
+  }
   // The rail's Open files… on the Files screen (and New connection there).
   const chooseFiles = async () => {
     if (desktop.current === false) return say('Type the file’s full path in the box, then click Open.')
@@ -821,8 +836,10 @@ function App() {
   }
   const fileTableMenu = (t: TableInfo): MenuItem[] => {
     const file = (t as TableInfo & { file?: string }).file
-    if (t.kind !== 'file') return []
+    const toFile = { label: 'Save to file…', onClick: () => saveTableFileAsk(t.schema, t.name), note: 'CSV, Excel or Parquet' }
+    if (t.kind !== 'file') return [toFile]
     return [
+      toFile,
       { label: 'Import as table', onClick: () => importFileAsTable(t), disabled: !!files?.readOnly, note: files?.readOnly ? 'the database file is read-only' : 'copies the rows in, to edit them' },
       ...(file ? [{ label: 'Copy file path', onClick: () => { copyText(file).catch(() => {}) } }] : []),
     ]
@@ -846,6 +863,44 @@ function App() {
     setSaveAsOpen(false)
     say(`Saved as ${info.path}. This workspace is that file now: changes stay in it.`)
   }
+  // Save to file… (the table menu), and each save of a table's rows in a
+  // workspace in memory: the rows go to a CSV, Excel or Parquet file. The
+  // first time, the system's Save dialog asks where (a path typed in, in the
+  // browser build); later saves go to the same file without asking. A
+  // .duckdb file saves the whole workspace instead (Save as DuckDB database).
+  const saveTableToFile = async (schema: string, table: string, path: string) => {
+    if (/\.(duckdb|ddb)$/i.test(path)) {
+      setSaveFileAsk(null)
+      return saveFilesAs(path)
+    }
+    const r = await Files.SaveTableFile(schema, table, path)
+    setSaveFileAsk(null)
+    say(`Saved ${table} to ${r.path} (${r.rows.toLocaleString()} row${r.rows === 1 ? '' : 's'}).`)
+  }
+  const saveTableFileAsk = async (schema: string, table: string, afterEdit = false) => {
+    try {
+      if (afterEdit) {
+        const linked = await Files.TableFile(schema, table)
+        if (linked) return await saveTableToFile(schema, table, linked)
+      }
+      if (desktop.current === false) {
+        return setSaveFileAsk({ schema, table, initial: await Files.SuggestedTableFile(schema, table) })
+      }
+      const path = await Files.ChooseTableFile(schema, table)
+      if (path) await saveTableToFile(schema, table, path)
+      else if (afterEdit) say(`Saved in this workspace only, which is in memory. To keep ${table} on disk, right-click it in the sidebar → Save to file…`)
+    } catch (err) {
+      say(errorMessage(err), true)
+    }
+  }
+  const saveTableFileAskRef = useRef(saveTableFileAsk)
+  saveTableFileAskRef.current = saveTableFileAsk
+  const filesRef = useRef(files)
+  filesRef.current = files
+  useEffect(() => onDuckDBSaved((t) => {
+    const ws = filesRef.current
+    if (ws && !ws.path && !ws.readOnly && t.conn === ws.conn) saveTableFileAskRef.current(t.schema, t.table, true)
+  }), [])
   const saveFilesAsAsk = async () => {
     if (desktop.current === false) return setSaveAsOpen(true)
     try {
@@ -1653,7 +1708,8 @@ function App() {
             hidden={engine !== 'redis'}
           />
           {shownRedis && <RedisMain ws={redisWs} />}
-          <FilesStart hidden={engine !== 'files' || !!files} desktop={desktopBuild} path={pickedFile} onOpened={filesOpened} />
+          <FilesStart hidden={engine !== 'files' || !!files} desktop={desktopBuild} path={pickedFile} onOpened={filesOpened}
+                      onSearch={canSearchFiles ? () => setPaletteOpen(true) : undefined} searchKeys={keyLabel(bindings.palette, isMac)} />
           {/* Mounted whenever DynamoDB is signed out (hidden behind another database's form), so the
               sidebar's DynamoDB list has its profiles and a pick there lands in it. */}
           {!dynamo && (
@@ -1855,10 +1911,11 @@ function App() {
           onClose={() => setPaletteOpen(false)}
         />
       )}
-      {shownFiles && paletteOpen && (
+      {filesScreen && paletteOpen && (
         <TablePalette
-          schemas={fileSchemas ?? []}
+          schemas={shownFiles ? fileSchemas ?? [] : []}
           onOpen={(table) => { openTable(table); setPaletteOpen(false) }}
+          onOpenFile={canSearchFiles ? openFoundFile : undefined}
           onClose={() => setPaletteOpen(false)}
         />
       )}
@@ -1867,6 +1924,12 @@ function App() {
                         onAdded={(o) => { setAddFilesOpen(false); filesOpened(o) }} />
       )}
       {files && saveAsOpen && <SaveAsDialog onSave={saveFilesAs} onClose={() => setSaveAsOpen(false)} />}
+      {files && saveFileAsk && (
+        <SaveAsDialog key={`${saveFileAsk.schema}.${saveFileAsk.table}`} title={`Save ${saveFileAsk.table} to a file`}
+                      note="Type the file’s full path: .csv, .xlsx or .parquet. A file there is replaced. A path ending in .duckdb saves the whole workspace instead."
+                      placeholder="/path/to/table.csv" label="Table file" initial={saveFileAsk.initial}
+                      onSave={(p) => saveTableToFile(saveFileAsk.schema, saveFileAsk.table, p)} onClose={() => setSaveFileAsk(null)} />
+      )}
       {files && closeFilesAsk && (
         <ConfirmDialog
           title="Close the workspace?"

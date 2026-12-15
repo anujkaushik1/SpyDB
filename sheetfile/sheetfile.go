@@ -198,3 +198,23 @@ func FormatKind(id int, custom string) Kind {
 	}
 	return Plain
 }
+
+// SnakeName turns a header into a column name: lower case, words joined by _
+// ("CUSTOMER ID" → customer_id, "Amount (₹)" → amount). The Postgres
+// importer and the Files workspace name columns so, to need no quotes in SQL.
+func SnakeName(s string) string {
+	var b strings.Builder
+	underscore := false
+	for _, r := range strings.TrimSpace(s) {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) || unicode.IsMark(r) { // marks: vowel signs, accents
+			if underscore && b.Len() > 0 {
+				b.WriteByte('_')
+			}
+			underscore = false
+			b.WriteRune(unicode.ToLower(r))
+		} else {
+			underscore = true
+		}
+	}
+	return b.String()
+}

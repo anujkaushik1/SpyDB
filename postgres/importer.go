@@ -14,7 +14,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode"
 	"unicode/utf8"
 
 	"github.com/anujkaushik1/SpyDB/sheetfile"
@@ -821,23 +820,9 @@ func (c columnStats) pgType() string {
 	return "text"
 }
 
-// snakeName turns a header into a column name: lower case, words joined by _.
-func snakeName(s string) string {
-	var b strings.Builder
-	underscore := false
-	for _, r := range strings.TrimSpace(s) {
-		if unicode.IsLetter(r) || unicode.IsDigit(r) || unicode.IsMark(r) { // marks: vowel signs, accents
-			if underscore && b.Len() > 0 {
-				b.WriteByte('_')
-			}
-			underscore = false
-			b.WriteRune(unicode.ToLower(r))
-		} else {
-			underscore = true
-		}
-	}
-	return b.String()
-}
+// snakeName turns a header into a column name: lower case, words joined by _
+// (sheetfile.SnakeName: the Files workspace names columns the same way).
+var snakeName = sheetfile.SnakeName
 
 // uniqueName is name (or fallback when empty), with _2, _3… if already used.
 func uniqueName(name, fallback string, used map[string]bool) string {

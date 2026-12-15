@@ -110,6 +110,43 @@ export interface EditTarget {
 }
 
 /**
+ * FileSearch is what SearchFiles found, and how.
+ */
+export interface FileSearch {
+    "files": FoundFile[] | null;
+
+    /**
+     * "spotlight" or "index"
+     */
+    "source": string;
+
+    /**
+     * the index is still being built: more may come
+     */
+    "indexing": boolean;
+
+    /**
+     * data files in the index so far
+     */
+    "indexed": number;
+}
+
+/**
+ * FoundFile is one file a search found.
+ */
+export interface FoundFile {
+    "path": string;
+    "name": string;
+    "folder": string;
+    "size": number;
+
+    /**
+     * Unix milliseconds
+     */
+    "modified": number;
+}
+
+/**
  * Opened is what OpenFile did: the workspace it is in (opened for it when
  * none was), and the tables or views it made (none for a DuckDB database:
  * its own tables are in the sidebar).
@@ -224,6 +261,14 @@ export interface RowEdit {
  */
 export interface RowInsert {
     "values": { [_ in string]?: string | null } | null;
+}
+
+/**
+ * SavedFile is where SaveTableFile wrote a table.
+ */
+export interface SavedFile {
+    "path": string;
+    "rows": number;
 }
 
 /**
