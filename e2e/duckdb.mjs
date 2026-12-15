@@ -177,6 +177,12 @@ check('⌘T: a DuckDB query tab, the hint says what carries over', await waitFor
 await runSql('SELECT id, name, amount FROM sales WHERE id IN (1, 2, 5, 13) ORDER BY id')
 check('the edits are in the table: Ann Lee, 15.25, NULL, and Max (13)', await waitFor(`__t.grid()?.querySelectorAll('tbody tr').length === 4`) && (await results()) === '1|Ann Lee|10.50\n2|Bob|15.25\n5|Eve|NULL\n13|Max|120.50' || (await results()) === '1|Ann Lee|10.5\n2|Bob|15.25\n5|Eve|NULL\n13|Max|120.5',
   await results())
+// A plain SELECT from one table: its rows are editable, as in the table tab; a save goes to the table (and its file).
+check('…and editable there: the footer names the table', await evaluate(`__t.pane().querySelector('.grid-footer .grid-status')?.innerText.includes('editable (main.sales')`), await evaluate(`__t.pane().querySelector('.grid-footer .grid-status')?.innerText`))
+await editRow('2', 'name', 'Bobby')
+await key('s', MOD)
+check('an edit in the query result: saved to sales, and to sales-edited.csv without asking', await waitFor(`__t.bar().includes('Saved 1 row')`) && await fileHas(file('sales-edited.csv'), (t) => t.includes('2,Bobby,15.25')),
+  [await evaluate(`__t.bar()`), await errorText(), fileText(file('sales-edited.csv')).slice(0, 120)])
 await runSql(`CREATE TEMP TABLE picked AS SELECT * FROM read_json_auto('${file('people.json').replace(/'/g, "''")}'); SELECT name, tags, addr FROM picked ORDER BY id`)
 check('two statements on one connection: CREATE TABLE, then the JSON’s rows with lists and structs as DuckDB writes them', await waitFor(`__t.pane().innerText.includes('2 statements') && __t.pane().innerText.includes('✓ CREATE TABLE')`) && await waitFor(`[...__t.pane().querySelectorAll('.sql-results-stack td[data-col]')].some((td) => td.innerText === "{'city': Pune}")`),
   await evaluate(`__t.pane().innerText.slice(0, 400)`))
@@ -275,7 +281,7 @@ check('an edit after the save: saved in the file', await waitFor(`__t.bar().incl
 await click(`document.querySelector('.sidebar-footer [aria-label="Close workspace"]')`)
 check('closed: the Files screen again (a database file asks nothing)', await waitFor(`document.querySelector('.files-start')`), null)
 const saved = filesseed('query', file('work.duckdb'), 'SELECT id, name, amount FROM sales ORDER BY id')
-check('work.duckdb holds the edits: Ann Lee, 15.25, NULL, 33, row 7 gone, Max added', saved === ['1 | Ann Lee | 10.5', '2 | Bob | 15.25', '3 | Cy, Jr | 33.0', '4 | Dee | 40.5', '5 | Eve | NULL', '6 | Fay | 60.5', '8 | Hal | 80.5', '9 | Ivy | 90.5', '10 | Jon | 100.5', '11 | Kim | 110.5', '12 | Lou | 120.5', '13 | Max | 120.5'].join('\n'), saved)
+check('work.duckdb holds the edits: Ann Lee, Bobby 15.25, NULL, 33, row 7 gone, Max added', saved === ['1 | Ann Lee | 10.5', '2 | Bobby | 15.25', '3 | Cy, Jr | 33.0', '4 | Dee | 40.5', '5 | Eve | NULL', '6 | Fay | 60.5', '8 | Hal | 80.5', '9 | Ivy | 90.5', '10 | Jon | 100.5', '11 | Kim | 110.5', '12 | Lou | 120.5', '13 | Max | 120.5'].join('\n'), saved)
 const savedViews = filesseed('query', file('work.duckdb'), `SELECT string_agg(table_name || ':' || table_type, ',' ORDER BY table_name) FROM information_schema.tables WHERE table_schema = 'main'`)
 check('…and every table and file of the workspace (the files as views, the temp table not)', savedViews === 'book_q1:BASE TABLE,book_q2:BASE TABLE,data:VIEW,events:VIEW,latin1:VIEW,made:BASE TABLE,people:VIEW,sales:BASE TABLE', savedViews)
 const recentGroup = `[...document.querySelectorAll('.conn-group')].find((g) => g.getAttribute('aria-label') === 'Recent files')`

@@ -89,7 +89,9 @@ END $fn$;
       filesseed('make', filesDir)
     },
     args: () => [join(filesDir, 'sales.csv')],
-    env: () => ({ SPYDB_SEARCH_ROOTS: filesDir }), // ⌘P's file search: this folder only (and on in the browser build)
+    // ⌘P's file search: this folder only (and on in the browser build). Files open as views, read from
+    // disk, as a file over 256 MB does (a small one is copied in as a table: the Go tests check that).
+    env: () => ({ SPYDB_SEARCH_ROOTS: filesDir, SPYDB_FILES_COPY_LIMIT: '0' }),
     after: () => rmSync(filesDir, { recursive: true, force: true, maxRetries: 5 }),
   },
 }

@@ -942,8 +942,7 @@ function App() {
   // Close workspace: a workspace in memory with tables of its own asks
   // first, as they go with it.
   const closeFiles = async (asked = false) => {
-    const ownTables = (fileSchemas ?? []).some((sc) => (sc.tables ?? []).some((t) => t.kind === 'table'))
-    if (!asked && files && !files.path && ownTables) return setCloseFilesAsk(true)
+    if (!asked && files && !files.path && (await Files.UnsavedTables().catch(() => 0)) > 0) return setCloseFilesAsk(true)
     setCloseFilesAsk(false)
     setDisconnecting(true)
     try {
@@ -1970,7 +1969,7 @@ function App() {
       {files && closeFilesAsk && (
         <ConfirmDialog
           title="Close the workspace?"
-          message={<>Its tables are in memory: they go when it closes. The files you opened stay as they are. To keep the tables, cancel and click Save as DuckDB database.</>}
+          message={<>Some tables are in memory only (made in SQL, or changed since they were read from a file): they go when it closes. The files you opened stay as they were last saved. To keep the tables, cancel and save them: the Save button at the bottom of the sidebar.</>}
           confirmLabel="Close and lose its tables"
           onConfirm={() => closeFiles(true)}
           onCancel={() => setCloseFilesAsk(false)}

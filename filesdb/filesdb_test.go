@@ -312,6 +312,7 @@ func TestBigResultPagingAndExport(t *testing.T) {
 }
 
 func TestOpenCSVViewThenImportAndEdit(t *testing.T) {
+	t.Setenv("SPYDB_FILES_COPY_LIMIT", "0") // files open as views, read from disk
 	dir := t.TempDir()
 	path := writeFile(t, dir, "Sales 2024.csv", "id,name,amount,day\n1,Ann,10.5,2024-01-02\n2,Bob,,2024-01-03\n3,\"Cy, Jr\",7,2024-01-04\n")
 	s := &Service{}
@@ -507,6 +508,7 @@ func TestEditGuards(t *testing.T) {
 }
 
 func TestOtherFileKinds(t *testing.T) {
+	t.Setenv("SPYDB_FILES_COPY_LIMIT", "0") // files open as views, read from disk
 	dir := t.TempDir()
 	s := newService(t)
 	// Parquet and compressed CSV, written by DuckDB itself.
@@ -609,6 +611,7 @@ func TestExcelSheetsBecomeTables(t *testing.T) {
 }
 
 func TestDuckDBDatabaseFiles(t *testing.T) {
+	t.Setenv("SPYDB_FILES_COPY_LIMIT", "0") // files open as views, read from disk
 	dir := t.TempDir()
 	csvPath := writeFile(t, dir, "it's.csv", "a\n1\n")
 	s := newService(t)
@@ -954,6 +957,7 @@ func columnNames(cols []TableColumn) []string {
 // came from is where the Save dialog starts; it can replace that file; the
 // next save goes to the same file.
 func TestSaveTableFile(t *testing.T) {
+	t.Setenv("SPYDB_FILES_COPY_LIMIT", "0") // files open as views, read from disk
 	dir := t.TempDir()
 	path := writeFile(t, dir, "fd list.csv", "CUSTOMER ID,name\n1,Ann\n2,Bob\n")
 	s := newService(t)
@@ -1104,5 +1108,105 @@ func TestSpotlightSearch(t *testing.T) {
 	}
 	if !hiddenPath("/Users/a/Library/x/y.csv") || !hiddenPath("/a/.cache/y.csv") || hiddenPath("/Users/a/Downloads/y.csv") {
 		t.Fatal("hiddenPath")
+	}
+}
+
+// A small file opens as a table, copied in: editable at once, in a table
+// tab and in a plain SELECT's results; unchanged, it isn't "unsaved" (the
+// file has its rows); edited, it is, until saved to a file.
+func TestFilesOpenEditable(t *testing.T) {
+	dir := t.TempDir()
+	path := writeFile(t, dir, "clients.csv", "id,client name,code\n1,Ann,5\n2,Bob,0\n3,Cy,9\n")
+	s := &Service{}
+	t.Cleanup(s.Close)
+	o, err := s.OpenFile(path)
+	if err != nil || len(o.Tables) != 1 || o.Tables[0].Kind != "table" {
+		t.Fatalf("opened %+v %v", o, err)
+	}
+	if p := page0(t, s, "main", "clients"); p.Target == nil || p.ReadOnly != "" {
+		t.Fatalf("the table tab: target %v, read-only %q", p.Target, p.ReadOnly)
+	}
+	if n := s.UnsavedTables(); n != 0 {
+		t.Fatalf("unchanged copy counted unsaved: %d", n)
+	}
+	if got := s.SuggestedTableFile("main", "clients"); got != path {
+		t.Fatalf("Save to file starts at %q, want %q", got, path)
+	}
+
+	// A plain SELECT's rows: editable, each with its rowid; the column list maps to the table's columns.
+	r := run(t, s, "q", "SELECT client_name, code FROM Clients WHERE code > 1 ORDER BY id;").Results[0]
+	if r.Target == nil || r.Target.Table != "clients" || r.ReadOnly != "" || len(r.Keys) != 2 || r.RowCount != 2 {
+		t.Fatalf("plain SELECT: %+v", r)
+	}
+	if r.Columns[0].Source != "client_name" || r.Columns[1].Source != "code" || len(r.Rows[0]) != 2 || *r.Rows[0][0] != "Ann" {
+		t.Fatalf("columns %+v rows %v", r.Columns, r.Rows)
+	}
+	saved, err := s.SaveRows(context.Background(), *r.Target, []RowEdit{{
+		Key: map[string]*string{"rowid": r.Keys[1][0]}, Old: map[string]*string{"client_name": r.Rows[1][0]}, Values: map[string]*string{"client_name": str("Cyra")},
+	}})
+	if err != nil || len(saved) != 1 {
+		t.Fatalf("save from a result: %v %v", saved, err)
+	}
+	if got := run(t, s, "q", "SELECT string_agg(client_name, ',' ORDER BY id) FROM clients").Results[0].Rows[0][0]; *got != "Ann,Bob,Cyra" {
+		t.Fatalf("after the save: %s", *got)
+	}
+	if n := s.UnsavedTables(); n != 1 {
+		t.Fatalf("edited copy not unsaved: %d", n)
+	}
+	if _, err := s.SaveTableFile("main", "clients", filepath.Join(dir, "clients-out.csv")); err != nil {
+		t.Fatal(err)
+	}
+	if n := s.UnsavedTables(); n != 0 {
+		t.Fatalf("saved to a file, still unsaved: %d", n)
+	}
+	run(t, s, "q", "UPDATE clients SET code = 1")
+	if n := s.UnsavedTables(); n != 1 {
+		t.Fatalf("an UPDATE in SQL: unsaved %d", n)
+	}
+
+	// Not one table's rows: read-only.
+	for _, q := range []string{
+		"SELECT code + 1 FROM clients",
+		"SELECT count(*) FROM clients",
+		"SELECT DISTINCT code FROM clients",
+		"SELECT a.id FROM clients a JOIN clients b ON a.id = b.id",
+		"SELECT * FROM clients, clients c2",
+		"SELECT * FROM (SELECT * FROM clients)",
+		"SELECT * FROM clients UNION ALL SELECT * FROM clients",
+		"WITH x AS (SELECT * FROM clients) SELECT * FROM x",
+	} {
+		if r := run(t, s, "q", q).Results[0]; r.Target != nil || len(r.Keys) != 0 {
+			t.Errorf("%s: editable %+v", q, r.Target)
+		}
+	}
+	// An alias, a schema, quotes, LIMIT: still one table.
+	for _, q := range []string{`SELECT * FROM main.clients c WHERE c.code >= 0 LIMIT 2`, `select "client_name" from "clients" order by 1 desc`} {
+		if r := run(t, s, "q", q).Results[0]; r.Target == nil || len(r.Keys) != len(r.Rows) {
+			t.Errorf("%s: not editable (%q)", q, r.ReadOnly)
+		}
+	}
+	// Later pages bring their keys too.
+	run(t, s, "q", "CREATE TABLE big AS SELECT range AS n FROM range(2500)")
+	big := run(t, s, "q", "SELECT * FROM big")
+	pg, err := s.FetchRows("q", big.RunID, 0, 1000)
+	if err != nil || len(pg.Keys) != 1000 || *pg.Keys[0][0] != *pg.Rows[0][0] {
+		t.Fatalf("page 2 keys: %d %v", len(pg.Keys), err)
+	}
+}
+
+// A file view's query results: read-only, saying why.
+func TestFileViewResultsSayWhy(t *testing.T) {
+	t.Setenv("SPYDB_FILES_COPY_LIMIT", "10") // bytes: this file is bigger, so a view
+	dir := t.TempDir()
+	path := writeFile(t, dir, "client_1.csv", "id,code\n1,5\n2,7\n")
+	s := &Service{}
+	t.Cleanup(s.Close)
+	o, err := s.OpenFile(path)
+	if err != nil || o.Tables[0].Kind != "file" {
+		t.Fatalf("opened %+v %v", o, err)
+	}
+	r := run(t, s, "q", "SELECT * FROM client_1 WHERE code > 1").Results[0]
+	if r.Target != nil || !strings.Contains(r.ReadOnly, "client_1 is a CSV file") || !strings.Contains(r.ReadOnly, "Import as table") {
+		t.Fatalf("read-only %q", r.ReadOnly)
 	}
 }

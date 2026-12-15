@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -103,7 +104,7 @@ func (s *Service) OpenFile(path string) (Opened, error) {
 	case "":
 		return Opened{}, fmt.Errorf("SpyDB doesn't open %s files. It opens CSV, TSV, Excel (.xlsx), Parquet and JSON files, and DuckDB databases.", extOf(abs))
 	case kindDuckDB:
-		if n := s.tablesInMemory(); n > 0 {
+		if n := s.UnsavedTables(); n > 0 {
 			return Opened{}, fmt.Errorf("%s would replace this workspace, and its %s in memory would be lost. Save it as a DuckDB database, or close it, then open %s again.",
 				filepath.Base(abs), plural(n, "table"), filepath.Base(abs))
 		}
@@ -198,14 +199,55 @@ func (s *Service) addFile(path, kind string) ([]TableRef, []string, error) {
 	if err != nil {
 		return nil, nil, queryError(err)
 	}
-	if _, err := db.ExecContext(ctx, "CREATE VIEW "+quoteIdent(name)+" AS SELECT "+cols+" FROM "+reader); err != nil {
+	// A file up to copyLimit is copied in as a table, to edit (Save to file
+	// writes it back); a bigger one is a view reading the file, read-only.
+	copyIn := fileSize(path) <= copyLimit(path)
+	what, kind := "VIEW", "file"
+	if copyIn {
+		what, kind = "TABLE", "table"
+	}
+	if _, err := db.ExecContext(ctx, "CREATE "+what+" "+quoteIdent(name)+" AS SELECT "+cols+" FROM "+reader); err != nil {
 		return nil, nil, queryError(err)
+	}
+	if copyIn {
+		s.keepOrigin("main", name, path)
+	} else if os.Getenv("SPYDB_FILES_COPY_LIMIT") == "" { // (the tests' views need no note)
+		notes = append(notes, fmt.Sprintf("%s is big (%s): it is read from disk as it is, read-only. Right-click it in the sidebar → Import as table, to edit its rows.", filepath.Base(path), sizeLabel(fileSize(path))))
 	}
 	if len(renamed) > 0 {
 		s.keepRenames(renamed)
 		notes = append(notes, renamedNote(filepath.Base(path), renamed))
 	}
-	return []TableRef{tableRef("main", name, "file")}, notes, nil
+	return []TableRef{tableRef("main", name, kind)}, notes, nil
+}
+
+// copyLimit is the biggest data file copied in as a table on open (to
+// edit): 256 MB, a compressed one 32 MB (it holds several times that).
+// SPYDB_FILES_COPY_LIMIT (bytes) sets it instead (the tests: a small one).
+func copyLimit(path string) int64 {
+	if v, err := strconv.ParseInt(os.Getenv("SPYDB_FILES_COPY_LIMIT"), 10, 64); err == nil {
+		return v
+	}
+	ext := strings.ToLower(filepath.Ext(path))
+	if ext == ".gz" || ext == ".zst" {
+		return 32 << 20
+	}
+	return 256 << 20
+}
+
+func fileSize(path string) int64 {
+	if st, err := os.Stat(path); err == nil {
+		return st.Size()
+	}
+	return 0
+}
+
+// sizeLabel: 300 MB, 1.2 GB.
+func sizeLabel(n int64) string {
+	if n >= 1<<30 {
+		return fmt.Sprintf("%.1f GB", float64(n)/(1<<30))
+	}
+	return fmt.Sprintf("%d MB", n>>20)
 }
 
 // readerFor is the table function that reads path (read_csv('…'), …),
@@ -343,26 +385,6 @@ func sheetToCSV(x *sheetfile.XLSX) (string, error) {
 		return "", err
 	}
 	return f.Name(), nil
-}
-
-// tablesInMemory counts the tables of a workspace in memory (made or
-// imported there: they go when it closes); 0 for a database file.
-func (s *Service) tablesInMemory() int {
-	cur := s.ActiveConnection()
-	if cur == nil || cur.Path != "" {
-		return 0
-	}
-	db, _, err := s.connected()
-	if err != nil {
-		return 0
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	var n int
-	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM duckdb_tables() WHERE database_name = current_database() AND NOT temporary`).Scan(&n); err != nil {
-		return 0
-	}
-	return n
 }
 
 func plural(n int, word string) string {

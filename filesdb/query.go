@@ -30,10 +30,11 @@ type QueryResult struct {
 // (INSERT, CREATE TABLE, …) have no columns and only a command tag.
 type StatementResult struct {
 	Columns    []Column    `json:"columns"`
-	ReadOnly   string      `json:"readOnly"`   // why it's read-only: query results always are here
+	Target     *EditTarget `json:"target"`     // the table the rows save to (a plain SELECT from one table), or nil
+	ReadOnly   string      `json:"readOnly"`   // why it's read-only, when Target is nil
 	Note       string      `json:"note"`       // unused for now
 	Rows       [][]*string `json:"rows"`       // first page; values as text; nil is NULL
-	Keys       [][]*string `json:"keys"`       // always empty: query results aren't edited
+	Keys       [][]*string `json:"keys"`       // per row, its rowid, when Target is set
 	RowCount   int         `json:"rowCount"`   // rows the statement returned
 	StoredRows int         `json:"storedRows"` // rows kept for paging (at most maxStoredRows)
 	Command    string      `json:"command"`    // e.g. "SELECT", "INSERT 3", "CREATE TABLE"
@@ -44,7 +45,7 @@ type Column struct {
 	Name       string `json:"name"`
 	Type       string `json:"type"`     // as DuckDB writes it
 	Category   string `json:"category"` // number, bool, time, json, text or other
-	Source     string `json:"source"`   // always "": results aren't edited
+	Source     string `json:"source"`   // the table's column it shows, when the result is editable
 	PrimaryKey bool   `json:"primaryKey"`
 }
 
@@ -56,6 +57,7 @@ type storedRun struct {
 	columns    [][]Column    // per statement
 	rows       [][][]*string // per statement, at most maxStoredRows each
 	rowCounts  []int         // per statement: rows the statement returned
+	keys       [][][]*string // per statement, each row's rowid (nil when not editable)
 }
 
 // RunQuery runs sql in the query editor's connection and returns the first
@@ -92,6 +94,10 @@ func (s *Service) RunQuery(ctx context.Context, tab string, sql string) (QueryRe
 		return QueryResult{}, &QueryError{Message: "No workspace is open. Open a file first."}
 	}
 
+	readOnlyDB := false
+	if info := s.ActiveConnection(); info != nil {
+		readOnlyDB = info.ReadOnly
+	}
 	statements := splitStatements(sql)
 	if len(statements) == 0 {
 		return QueryResult{}, &QueryError{Message: "Write a query first."}
@@ -100,7 +106,13 @@ func (s *Service) RunQuery(ctx context.Context, tab string, sql string) (QueryRe
 	run := &storedRun{generation: generation}
 	results := []StatementResult{}
 	for _, st := range statements {
-		data, err := runStatement(ctx, editor, st.text)
+		// A plain SELECT from one table: its rows come with their rowids, to edit (resultedit.go).
+		src := sourceOf(ctx, editor, st.text, readOnlyDB)
+		data, keys, editable := runEditable(ctx, editor, src)
+		var err error
+		if !editable {
+			data, err = runStatement(ctx, editor, st.text)
+		}
 		if err != nil {
 			qe := queryError(err)
 			qe.placeIn(sql, st)
@@ -116,11 +128,14 @@ func (s *Service) RunQuery(ctx context.Context, tab string, sql string) (QueryRe
 			}
 			return QueryResult{}, qe
 		}
+		if tag := strings.Fields(data.command + " ."); rowWriting[tag[0]] || rowWriting[firstWord(st.text)] {
+			s.markAllEdited(ctx, editor) // INSERT, UPDATE, …: changed rows are in memory only now
+		}
 		run.statements = append(run.statements, st.text)
 		run.columns = append(run.columns, data.columns)
 		run.rows = append(run.rows, data.rows)
 		run.rowCounts = append(run.rowCounts, data.rowCount)
-		results = append(results, StatementResult{
+		result := StatementResult{
 			Columns:    data.columns,
 			ReadOnly:   "query results",
 			Rows:       page(data.rows, 0),
@@ -128,7 +143,17 @@ func (s *Service) RunQuery(ctx context.Context, tab string, sql string) (QueryRe
 			RowCount:   data.rowCount,
 			StoredRows: len(data.rows),
 			Command:    data.command,
-		})
+		}
+		switch {
+		case editable:
+			result.Target = &EditTarget{Schema: src.schema, Table: src.table, Kind: rowidKey, Key: []string{rowidKey}, OID: src.oid, Conn: generation}
+			result.ReadOnly = ""
+			result.Keys = page(keys, 0)
+		case src != nil && src.readOnly != "" && len(data.columns) > 0:
+			result.ReadOnly = src.table + " is " + src.readOnly
+		}
+		run.keys = append(run.keys, keys)
+		results = append(results, result)
 	}
 
 	// Store the run only once it is complete, so FetchRows never sees it half-built.
@@ -142,6 +167,9 @@ func (s *Service) RunQuery(ctx context.Context, tab string, sql string) (QueryRe
 	s.mu.Unlock()
 	return QueryResult{RunID: run.id, PageSize: pageSize, Results: results, DurationMs: int(time.Since(started).Milliseconds())}, nil
 }
+
+// Statements that change a table's rows (a new table has no file anyway: UnsavedTables counts it).
+var rowWriting = map[string]bool{"INSERT": true, "UPDATE": true, "DELETE": true, "MERGE": true, "ALTER": true, "TRUNCATE": true}
 
 // statementData is one statement's full output before it is split into pages.
 type statementData struct {
@@ -413,7 +441,11 @@ func (s *Service) FetchRows(tab string, runID, statement, offset int) (ResultPag
 	if statement < 0 || statement >= len(run.rows) {
 		return ResultPage{}, errors.New("No such statement in this run.")
 	}
-	return ResultPage{Rows: page(run.rows[statement], offset), Keys: [][]*string{}}, nil
+	keys := [][]*string{}
+	if statement < len(run.keys) && run.keys[statement] != nil {
+		keys = page(run.keys[statement], offset)
+	}
+	return ResultPage{Rows: page(run.rows[statement], offset), Keys: keys}, nil
 }
 
 // ForgetRun drops a tab's stored rows; the frontend calls it when a query tab closes.

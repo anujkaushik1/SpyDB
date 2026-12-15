@@ -279,3 +279,13 @@ export function TableData(q: $models.TableQuery): $CancellablePromise<$models.Ta
 export function TableFile(schema: string, table: string): $CancellablePromise<string> {
     return $Call.ByID(195124557, schema, table);
 }
+
+/**
+ * UnsavedTables: the tables of a workspace in memory whose rows are
+ * nowhere else, so they go when it closes: tables made in SQL, and tables
+ * copied from a file (or saved to one) and changed since. A table copied
+ * from a file and unchanged is still there in the file. 0 for a database file.
+ */
+export function UnsavedTables(): $CancellablePromise<number> {
+    return $Call.ByID(416628252);
+}

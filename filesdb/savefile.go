@@ -160,6 +160,69 @@ func (s *Service) SaveTableFile(schema, table, path string) (SavedFile, error) {
 		s.links = map[string]string{}
 	}
 	s.links[tableKey(schema, table)] = abs
+	delete(s.edited, tableKey(schema, table))
 	s.mu.Unlock()
 	return SavedFile{Path: abs, Rows: rows}, nil
+}
+
+// markEdited: a table's rows changed (the grid's saves, a statement that
+// writes): they are in memory only until saved to a file.
+func (s *Service) markEdited(schema, table string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.edited == nil {
+		s.edited = map[string]bool{}
+	}
+	s.edited[tableKey(schema, table)] = true
+}
+
+// markAllEdited: a statement that may write ran in the query editor; any table may have changed.
+func (s *Service) markAllEdited(ctx context.Context, db queryer) {
+	rows, err := db.QueryContext(ctx, `SELECT schema_name, table_name FROM duckdb_tables() WHERE database_name = current_database() AND NOT temporary`)
+	if err != nil {
+		return
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var schema, table string
+		if rows.Scan(&schema, &table) == nil {
+			s.markEdited(schema, table)
+		}
+	}
+}
+
+// UnsavedTables: the tables of a workspace in memory whose rows are
+// nowhere else, so they go when it closes: tables made in SQL, and tables
+// copied from a file (or saved to one) and changed since. A table copied
+// from a file and unchanged is still there in the file. 0 for a database file.
+func (s *Service) UnsavedTables() int {
+	cur := s.ActiveConnection()
+	if cur == nil || cur.Path != "" {
+		return 0
+	}
+	db, _, err := s.connected()
+	if err != nil {
+		return 0
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	rows, err := db.QueryContext(ctx, `SELECT schema_name, table_name FROM duckdb_tables() WHERE database_name = current_database() AND NOT temporary`)
+	if err != nil {
+		return 0
+	}
+	defer rows.Close()
+	n := 0
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for rows.Next() {
+		var schema, table string
+		if rows.Scan(&schema, &table) != nil {
+			continue
+		}
+		k := tableKey(schema, table)
+		if s.edited[k] || (s.origins[k] == "" && s.links[k] == "") {
+			n++
+		}
+	}
+	return n
 }

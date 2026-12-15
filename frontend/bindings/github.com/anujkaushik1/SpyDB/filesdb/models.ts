@@ -27,7 +27,7 @@ export interface Column {
     "category": string;
 
     /**
-     * always "": results aren't edited
+     * the table's column it shows, when the result is editable
      */
     "source": string;
     "primaryKey": boolean;
@@ -299,7 +299,12 @@ export interface StatementResult {
     "columns": Column[] | null;
 
     /**
-     * why it's read-only: query results always are here
+     * the table the rows save to (a plain SELECT from one table), or nil
+     */
+    "target": EditTarget | null;
+
+    /**
+     * why it's read-only, when Target is nil
      */
     "readOnly": string;
 
@@ -314,7 +319,7 @@ export interface StatementResult {
     "rows": ((string | null)[] | null)[] | null;
 
     /**
-     * always empty: query results aren't edited
+     * per row, its rowid, when Target is set
      */
     "keys": ((string | null)[] | null)[] | null;
 

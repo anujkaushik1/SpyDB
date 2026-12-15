@@ -90,6 +90,7 @@ func (s *Service) SaveChanges(ctx context.Context, target EditTarget, edits []Ro
 	if err := w.tx.Commit(); err != nil {
 		return Changes{}, withNothing(queryError(err), nothingSaved)
 	}
+	s.markEdited(target.Schema, target.Table)
 	return changes, nil
 }
 
@@ -123,6 +124,7 @@ func (s *Service) DeleteRows(ctx context.Context, target EditTarget, rows []RowD
 	if err := w.tx.Commit(); err != nil {
 		return 0, withNothing(queryError(err), nothing)
 	}
+	s.markEdited(target.Schema, target.Table)
 	return len(rows), nil
 }
 

@@ -79,7 +79,7 @@ export default function FilesStart({ hidden, desktop, path, onOpened, onSearch, 
         </button>
       </div>
       <p className="files-kinds">
-        Files open read-only, as they are on disk: right-click one in the sidebar → Import as table to edit its rows. A file changes only when you save to it.
+        A file opens as a table you can edit (copied in: a file over 256 MB is read from disk, read-only). The file itself changes only when you save to it, with the Save button at the bottom of the sidebar.
       </p>
       {onSearch && (
         <p className="files-kinds">
