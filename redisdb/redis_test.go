@@ -519,6 +519,15 @@ func TestSSHTunnel(t *testing.T) {
 	cfg := Config{Host: host, Port: port, DB: 9, SSH: SSHConfig{Enabled: true, Host: sh, Port: spn, User: "tunnel", Password: "secret"}}
 	s := &Service{}
 	defer s.Disconnect()
+	// A wrong password first: refused, and the host key isn't kept.
+	wrong := cfg
+	wrong.SSH.Password = "nope"
+	if _, err := s.TestConnection(wrong); err == nil || !strings.Contains(err.Error(), "refused the sign-in") {
+		t.Fatalf("wrong password first: %v", err)
+	}
+	if path, _ := knownHostsPathForTest(); fileHas(path, "ssh-ed25519") {
+		t.Fatal("a failed sign-in kept the host key")
+	}
 	info, err := s.Connect(cfg)
 	if err != nil {
 		t.Fatal(err)
@@ -554,4 +563,9 @@ func TestSSHTunnel(t *testing.T) {
 	if _, err := s.Connect(own); err == nil || !strings.Contains(err.Error(), "host key changed") {
 		t.Fatalf("changed host key: %v", err)
 	}
+}
+
+func fileHas(path, text string) bool {
+	data, err := os.ReadFile(path)
+	return err == nil && strings.Contains(string(data), text)
 }

@@ -140,6 +140,9 @@ func (s *Service) TestConnection(cfg Config) (string, error) {
 	if info.SSH != "" {
 		via = " through " + info.SSH
 	}
+	if info.HostKey != "" {
+		via += ". First connection to this SSH server: SpyDB keeps its key " + info.HostKey + " and refuses a different one later"
+	}
 	return fmt.Sprintf("Connected to Redis %s (%s)%s.", info.Version, info.Role, via), nil
 }
 

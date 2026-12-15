@@ -10,6 +10,7 @@ import (
 	"github.com/anujkaushik1/SpyDB/dynamo"
 	"github.com/anujkaushik1/SpyDB/mongodb"
 	"github.com/anujkaushik1/SpyDB/postgres"
+	"github.com/anujkaushik1/SpyDB/redisdb"
 	"github.com/anujkaushik1/SpyDB/updater"
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
@@ -46,6 +47,7 @@ func main() {
 			application.NewService(zoom),
 			application.NewService(&ThemeService{}),
 			application.NewService(&ShortcutService{}), // the keyboard shortcuts changed (shortcuts.go)
+			application.NewService(&redisdb.Service{}), // Redis (redisdb/)
 			application.NewService(&HistoryService{}),  // the queries you ran (history.go)
 			application.NewService(&SessionService{}),  // the tabs to reopen (session.go)
 			application.NewService(&FileService{}),

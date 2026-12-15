@@ -355,3 +355,12 @@ export const ChartIcon = () => (
     <path d="m7 15 4-5 3 3 5-7"/>
   </Icon>
 )
+
+// Redis: three stacked layers (a key-value store's cache), drawn here.
+export const RedisLogo = () => (
+  <Mark>
+    <path d="M12 3 2.5 7.2 12 11.4l9.5-4.2L12 3Z"/>
+    <path d="m2.5 11.3 9.5 4.2 9.5-4.2v2L12 17.5l-9.5-4.2v-2Z" opacity=".8"/>
+    <path d="m2.5 15.4 9.5 4.2 9.5-4.2v2L12 21.6l-9.5-4.2v-2Z" opacity=".6"/>
+  </Mark>
+)

@@ -34,7 +34,8 @@ const spydbKnownHosts = "ssh-known_hosts"
 var knownMu sync.Mutex
 
 // sshDial signs in to the SSH server of cfg. newKey is the fingerprint of a
-// host key met for the first time (and kept), "" when it was known.
+// host key met for the first time, "" when it was known. A new key is kept
+// only once the sign-in worked: a wrong password keeps nothing.
 func sshDial(ctx context.Context, cfg SSHConfig) (client *ssh.Client, newKey string, err error) {
 	auth, closeAgent := sshAuth(cfg)
 	defer closeAgent()
@@ -42,6 +43,7 @@ func sshDial(ctx context.Context, cfg SSHConfig) (client *ssh.Client, newKey str
 		return nil, "", errors.New("SSH: enter a password or a key file (no key in ~/.ssh and no SSH agent).")
 	}
 	addr := net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port))
+	var keep func() error // keeps a new host key
 	conf := &ssh.ClientConfig{
 		User:    cfg.User,
 		Auth:    auth,
@@ -50,6 +52,7 @@ func sshDial(ctx context.Context, cfg SSHConfig) (client *ssh.Client, newKey str
 			fresh, err := checkHostKey(host, remote, key)
 			if fresh {
 				newKey = fingerprint(key)
+				keep = func() error { return keepHostKey(host, key) }
 			}
 			return err
 		},
@@ -68,7 +71,14 @@ func sshDial(ctx context.Context, cfg SSHConfig) (client *ssh.Client, newKey str
 		return nil, "", fmt.Errorf("SSH: %w", sshError(err))
 	}
 	_ = conn.SetDeadline(time.Time{})
-	return ssh.NewClient(c, chans, reqs), newKey, nil
+	client = ssh.NewClient(c, chans, reqs)
+	if keep != nil {
+		if err := keep(); err != nil {
+			client.Close()
+			return nil, "", fmt.Errorf("SSH: couldn't keep the server's host key: %w", err)
+		}
+	}
+	return client, newKey, nil
 }
 
 func sshError(err error) error {
@@ -144,7 +154,7 @@ func expandHome(p string) string {
 }
 
 // checkHostKey checks a host key against ~/.ssh/known_hosts and SpyDB's own
-// file; fresh says it was met for the first time (and is now kept).
+// file; fresh says it was never seen (keepHostKey keeps it).
 func checkHostKey(host string, remote net.Addr, key ssh.PublicKey) (fresh bool, err error) {
 	knownMu.Lock()
 	defer knownMu.Unlock()
@@ -175,20 +185,34 @@ func checkHostKey(host string, remote net.Addr, key ssh.PublicKey) (fresh bool, 
 			return false, err // a changed key, or a damaged file
 		}
 	}
-	// Never seen: keep it.
+	return true, nil
+}
+
+// keepHostKey adds a host key met for the first time to SpyDB's own file
+// (once: two connections at the same moment don't add it twice).
+func keepHostKey(host string, key ssh.PublicKey) error {
+	knownMu.Lock()
+	defer knownMu.Unlock()
+	own, err := appdata.Path(spydbKnownHosts)
+	if err != nil {
+		return err
+	}
+	if _, err := os.Stat(own); err == nil {
+		if check, err := knownhosts.New(own); err == nil && check(host, &net.TCPAddr{}, key) == nil {
+			return nil
+		}
+	}
 	line := knownhosts.Line([]string{knownhosts.Normalize(host)}, key)
 	if err := os.MkdirAll(filepath.Dir(own), 0o700); err != nil { // a first run: the settings folder isn't there yet
-		return false, err
+		return err
 	}
 	f, err := os.OpenFile(own, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
 	if err != nil {
-		return false, err
+		return err
 	}
 	defer f.Close()
-	if _, err := f.WriteString(line + "\n"); err != nil {
-		return false, err
-	}
-	return true, nil
+	_, err = f.WriteString(line + "\n")
+	return err
 }
 
 // fingerprint is a key as `ssh-keygen -l` shows it: SHA256:….

@@ -3,12 +3,14 @@ import type { ConnectionLists as ClickHouseLists, SavedConnection as ClickHouseC
 import type { AWSProfile, SavedKeys } from '../bindings/github.com/anujkaushik1/SpyDB/dynamo'
 import type { ConnectionLists as MongoLists, SavedConnection as MongoSaved } from '../bindings/github.com/anujkaushik1/SpyDB/mongodb'
 import type { ConnectionLists, SavedConnection } from '../bindings/github.com/anujkaushik1/SpyDB/postgres'
-import { ClickHouseLogo, DynamoLogo, MongoLogo, PlusIcon, PostgresLogo, SearchIcon, TrashIcon } from './icons'
+import type { ConnectionLists as RedisLists, SavedConnection as RedisSaved } from '../bindings/github.com/anujkaushik1/SpyDB/redisdb'
+import { redisLabel } from './redis/redisKeys'
+import { ClickHouseLogo, DynamoLogo, MongoLogo, PlusIcon, PostgresLogo, RedisLogo, SearchIcon, TrashIcon } from './icons'
 import { mongoLabel } from './mongo/mongoConnection'
 import { SidebarResizer, useSidebarWidth } from './resize'
 import { timeAgo } from './timeAgo'
 
-export type Engine = 'postgres' | 'dynamo' | 'clickhouse' | 'mongo'
+export type Engine = 'postgres' | 'dynamo' | 'clickhouse' | 'mongo' | 'redis'
 
 // The engines, in the order the rail and this sidebar show them.
 export const ENGINES: { id: Engine; label: string; short: string; logo: () => ReactNode }[] = [
@@ -16,6 +18,7 @@ export const ENGINES: { id: Engine; label: string; short: string; logo: () => Re
   { id: 'dynamo', label: 'DynamoDB', short: 'Dy', logo: DynamoLogo },
   { id: 'clickhouse', label: 'ClickHouse', short: 'CH', logo: ClickHouseLogo },
   { id: 'mongo', label: 'MongoDB', short: 'Mg', logo: MongoLogo },
+  { id: 'redis', label: 'Redis', short: 'Rd', logo: RedisLogo },
 ]
 
 // "host:port/database", for a saved connection of either SQL engine.
@@ -32,6 +35,8 @@ type Props = {
   clickhouse: { lists: ClickHouseLists | null; error: string | null; selectedId: string | null }
   // MongoDB's (mongo-connections.json).
   mongo: { lists: MongoLists | null; error: string | null; selectedId: string | null }
+  // Redis's (redis-connections.json).
+  redis: { lists: RedisLists | null; error: string | null; selectedId: string | null }
   onNew: () => void
   // A click fills that engine's form (showing it); a double-click or Enter connects.
   onPickPostgres: (connection: SavedConnection, connect: boolean) => void
@@ -39,16 +44,18 @@ type Props = {
   onPickDynamoKeys: (id: string, connect: boolean) => void // saved access keys
   onPickClickHouse: (connection: ClickHouseConnection, connect: boolean) => void
   onPickMongo: (connection: MongoSaved, connect: boolean) => void
+  onPickRedis: (connection: RedisSaved, connect: boolean) => void
   onDeleteDynamoKeys: (id: string) => void
   onDeletePostgres: (id: string) => void
   onDeleteClickHouse: (id: string) => void
   onDeleteMongo: (id: string) => void
+  onDeleteRedis: (id: string) => void
 }
 
 // The connect screen's sidebar: every saved connection, under its database's
 // heading (PostgreSQL, DynamoDB, ClickHouse, MongoDB). Click one to see it in its form,
 // double-click to connect. New connection makes one for the database shown.
-export default function ConnectionsSidebar({ engine, postgres, dynamo, clickhouse, mongo, onNew, onPickPostgres, onPickDynamo, onPickDynamoKeys, onPickClickHouse, onPickMongo, onDeleteDynamoKeys, onDeletePostgres, onDeleteClickHouse, onDeleteMongo }: Props) {
+export default function ConnectionsSidebar({ engine, postgres, dynamo, clickhouse, mongo, redis, onNew, onPickPostgres, onPickDynamo, onPickDynamoKeys, onPickClickHouse, onPickMongo, onPickRedis, onDeleteDynamoKeys, onDeletePostgres, onDeleteClickHouse, onDeleteMongo, onDeleteRedis }: Props) {
   const [filter, setFilter] = useState('')
   const [deleting, setDeleting] = useState<string | null>(null) // asking "delete?" for this id
   const [width, setWidth] = useSidebarWidth()
@@ -60,10 +67,11 @@ export default function ConnectionsSidebar({ engine, postgres, dynamo, clickhous
   const keys = dynamo.keys.filter((k) => matches(`${k.name} ${k.accessKeyId} ${k.region}`))
   const ch = (clickhouse.lists?.saved ?? []).filter((c) => matches(`${c.name} ${c.config.host} ${c.config.database} ${c.config.user}`))
   const mg = (mongo.lists?.saved ?? []).filter((c) => matches(`${c.name} ${mongoLabel(c.config)}`))
-  const loaded = { postgres: postgres.lists !== null, dynamo: dynamo.profiles !== null, clickhouse: clickhouse.lists !== null, mongo: mongo.lists !== null }
-  const counts = { postgres: postgres.lists?.saved?.length ?? 0, dynamo: (dynamo.profiles?.length ?? 0) + dynamo.keys.length, clickhouse: clickhouse.lists?.saved?.length ?? 0, mongo: mongo.lists?.saved?.length ?? 0 }
-  const shown = { postgres: pg.length, dynamo: profiles.length + keys.length, clickhouse: ch.length, mongo: mg.length }
-  const errors = { postgres: postgres.error, dynamo: dynamo.error, clickhouse: clickhouse.error, mongo: mongo.error }
+  const rd = (redis.lists?.saved ?? []).filter((c) => matches(`${c.name} ${redisLabel(c.config)}`))
+  const loaded = { postgres: postgres.lists !== null, dynamo: dynamo.profiles !== null, clickhouse: clickhouse.lists !== null, mongo: mongo.lists !== null, redis: redis.lists !== null }
+  const counts = { postgres: postgres.lists?.saved?.length ?? 0, dynamo: (dynamo.profiles?.length ?? 0) + dynamo.keys.length, clickhouse: clickhouse.lists?.saved?.length ?? 0, mongo: mongo.lists?.saved?.length ?? 0, redis: redis.lists?.saved?.length ?? 0 }
+  const shown = { postgres: pg.length, dynamo: profiles.length + keys.length, clickhouse: ch.length, mongo: mg.length, redis: rd.length }
+  const errors = { postgres: postgres.error, dynamo: dynamo.error, clickhouse: clickhouse.error, mongo: mongo.error, redis: redis.error }
   const current = ENGINES.find((e) => e.id === engine)!
 
   const item = (key: string, active: boolean, engineId: Engine, name: ReactNode, sub: string, title: string, pick: (connect: boolean) => void, onDelete?: () => void) => (
@@ -147,6 +155,10 @@ export default function ConnectionsSidebar({ engine, postgres, dynamo, clickhous
           item(`mg:${c.id}`, c.id === mongo.selectedId && engine === 'mongo', 'mongo', c.name, mongoLabel(c.config),
             `${mongoLabel(c.config)} · last used ${timeAgo(c.lastUsed)}`, (connect) => onPickMongo(c, connect), () => onDeleteMongo(c.id))),
           'None yet. Fill in the MongoDB form and click Save to keep a connection here.')}
+        {section(ENGINES[4], rd.map((c) =>
+          item(`rd:${c.id}`, c.id === redis.selectedId && engine === 'redis', 'redis', c.name, redisLabel(c.config),
+            `${redisLabel(c.config)} · last used ${timeAgo(c.lastUsed)}`, (connect) => onPickRedis(c, connect), () => onDeleteRedis(c.id))),
+          'None yet. Fill in the Redis form and connect: the connection is kept here.')}
       </div>
       <SidebarResizer width={width} onResize={setWidth} />
     </aside>

@@ -24,6 +24,9 @@ import MongoCollectionTab from './mongo/MongoCollectionTab'
 import MongoConnectForm, { type MongoFormRequest } from './mongo/MongoConnectForm'
 import MongoQueryTab from './mongo/MongoQueryTab'
 import MongoSidebar from './mongo/MongoSidebar'
+import { Service as Redis, type ConnectionInfo as RedisConnectionInfo, type ConnectionLists as RedisConnectionLists, type SavedConnection as RedisSavedConnection } from '../bindings/github.com/anujkaushik1/SpyDB/redisdb'
+import RedisConnectForm, { type RedisFormRequest } from './redis/RedisConnectForm'
+import { RedisMain, RedisSidebar, useRedisWorkspace } from './redis/RedisWorkspace'
 import { mongoWorkspace } from './mongo/mongoConnection'
 import { collectionTabId, otherDatabases, paletteGroups, paletteNote, type DatabaseCollectionsLike } from './mongo/collectionPalette'
 import { collectionRef } from './mongo/shellText'
@@ -152,9 +155,19 @@ function App() {
   const shownDynamo = engine === 'dynamo' ? dynamo : null
   const shownClickHouse = engine === 'clickhouse' ? clickhouse : null
   const shownMongo = engine === 'mongo' ? mongo : null
+  // Connected to Redis, or null; its connect screen's lists and form; its workspace (redis/RedisWorkspace.tsx).
+  const [redis, setRedis] = useState<RedisConnectionInfo | null>(null)
+  const shownRedis = engine === 'redis' ? redis : null
+  const [redisLists, setRedisLists] = useState<RedisConnectionLists | null>(null)
+  const [redisListsError, setRedisListsError] = useState<string | null>(null)
+  const [redisSelected, setRedisSelected] = useState<string | null>(null)
+  const [redisFormRequest, setRedisFormRequest] = useState<RedisFormRequest | null>(null)
+  const redisWs = useRedisWorkspace(redis)
+  const redisTools = useRef(redisWs.openTool)
+  redisTools.current = redisWs.openTool
   // The SQL engine shown, for the table and query tabs opened now.
   const sqlEngine: SqlEngine | null = shownPostgres ? 'postgres' : shownClickHouse ? 'clickhouse' : null
-  const connectedTo: Record<Engine, boolean> = { postgres: !!connection, dynamo: !!dynamo, clickhouse: !!clickhouse, mongo: !!mongo }
+  const connectedTo: Record<Engine, boolean> = { postgres: !!connection, dynamo: !!dynamo, clickhouse: !!clickhouse, mongo: !!mongo, redis: !!redis }
   // The open MongoDB database's collections, shared by its sidebar and the Ctrl+P / ⌘P switcher.
   const [mongoCollections, setMongoCollections] = useState<CollectionInfo[] | null>(null)
   const [mongoCollectionsLoading, setMongoCollectionsLoading] = useState(false)
@@ -255,7 +268,7 @@ function App() {
 
   // The connect screen (the shown database isn't connected) lists every
   // database's saved connections: reload them on every return to it.
-  const onConnectScreen = (engine === 'postgres' && !connection) || (engine === 'dynamo' && !dynamo) || (engine === 'clickhouse' && !clickhouse) || (engine === 'mongo' && !mongo)
+  const onConnectScreen = (engine === 'postgres' && !connection) || (engine === 'dynamo' && !dynamo) || (engine === 'clickhouse' && !clickhouse) || (engine === 'mongo' && !mongo) || (engine === 'redis' && !redis)
   useEffect(() => {
     if (onConnectScreen) {
       loadLists()
@@ -374,7 +387,7 @@ function App() {
   // of the whole window; so does F5 on Windows, where that's the key for it
   // (the window itself never reloads: Wails turns WebView2's off).
   useEffect(() => {
-    if (!shownPostgres && !shownDynamo && !shownClickHouse && !shownMongo) return
+    if (!shownPostgres && !shownDynamo && !shownClickHouse && !shownMongo && !shownRedis) return
     const onKeyDown = (e: KeyboardEvent) => {
       if (recordingKeys.current) return
       if (isWindows && e.key === 'F5') {
@@ -387,11 +400,13 @@ function App() {
         e.preventDefault()
         refreshActive.current()
       } else if (matches(e, b.palette, isMac)) {
+        if (shownRedis) return // Redis's sidebar puts the cursor in its key search
         e.preventDefault()
         setPaletteOpen(true)
       } else if (matches(e, b.newQuery, isMac)) {
         e.preventDefault()
-        if (shownDynamo) newPartiqlTab()
+        if (shownRedis) redisTools.current('console')
+        else if (shownDynamo) newPartiqlTab()
         else if (shownMongo) newMongoQueryTab()
         else newQueryTab()
       } else if (matches(e, b.closeTab, isMac)) {
@@ -401,7 +416,7 @@ function App() {
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [shownPostgres, shownDynamo, shownClickHouse, shownMongo])
+  }, [shownPostgres, shownDynamo, shownClickHouse, shownMongo, shownRedis])
 
   // The shown engine's tabs. DynamoDB's belong to the profile and region they
   // were opened in; ClickHouse's are named apart from a Postgres server on
@@ -499,6 +514,10 @@ function App() {
     dynamoKeys: (id: string, connect: boolean) => { showEngine('dynamo'); setDynamoSelectedKeys(id); setDynamoPick((p) => ({ keys: id, connect, seq: (p?.seq ?? 0) + 1 })) },
     clickhouse: (c: ClickHouseSaved, connect: boolean) => { showEngine('clickhouse'); pickChConnection(c, true, connect) },
     mongo: (c: MongoSavedConnection, connect: boolean) => { showEngine('mongo'); pickMongoConnection(c, true, connect) },
+    redis: (c: RedisSavedConnection, connect: boolean) => {
+      showEngine('redis'); setRedisSelected(c.id)
+      setRedisFormRequest((r) => ({ config: c.config, savedId: c.id, name: c.name, connect, seq: (r?.seq ?? 0) + 1 }))
+    },
   }
   const deleteDynamoKeys = async (id: string) => {
     try {
@@ -510,7 +529,26 @@ function App() {
     }
   }
   const newForEngine = () => (engine === 'postgres' ? newConnection() : engine === 'clickhouse' ? newChConnection()
-    : engine === 'mongo' ? newMongoConnection() : showEngine('dynamo'))
+    : engine === 'mongo' ? newMongoConnection() : engine === 'redis' ? newRedisConnection() : showEngine('dynamo'))
+  // Redis's connect screen: its lists, a new form, a delete; its switch of database and its disconnect.
+  const loadRedisLists = useCallback(async () => {
+    try { setRedisLists(await Redis.SavedConnections()); setRedisListsError(null) } catch (err) { setRedisListsError(errorMessage(err)) }
+  }, [])
+  useEffect(() => { if (onConnectScreen) loadRedisLists() }, [onConnectScreen, loadRedisLists])
+  const newRedisConnection = async () => {
+    setRedisSelected(null)
+    const config = await Redis.DefaultConfig()
+    setRedisFormRequest((r) => ({ config, savedId: null, name: '', connect: false, seq: (r?.seq ?? 0) + 1 }))
+  }
+  const deleteRedisSaved = async (id: string) => {
+    try { await Redis.DeleteConnection(id); if (id === redisSelected) setRedisSelected(null) } catch (err) { setRedisListsError(errorMessage(err)) }
+    loadRedisLists()
+  }
+  const switchRedisDatabase = async (db: number) => { setRedis(await Redis.SwitchDatabase(db)) }
+  const disconnectRedis = async () => {
+    setDisconnecting(true)
+    try { await Redis.Disconnect(); setRedis(null) } finally { setDisconnecting(false) }
+  }
 
   // After switching database or server. The old connection's tabs stay in
   // their workspace; this one's (if any) come back.
@@ -948,6 +986,12 @@ function App() {
   // counts once.
   refreshActive.current = () => {
     const now = Date.now()
+    if (shownRedis) { // Redis: the key on screen and the key list read again
+      if (recordingKeys.current || now - lastRefresh.current < 300) return
+      lastRefresh.current = now
+      redisWs.setRefresh((r) => r + 1); redisWs.reload()
+      return
+    }
     if (recordingKeys.current || now - lastRefresh.current < 300 || (active?.kind !== 'table' && active?.kind !== 'dynamo-table' && active?.kind !== 'compare' && active?.kind !== 'mongo-collection')) return
     lastRefresh.current = now
     setRefreshes((current) => ({ ...current, [active.id]: (current[active.id] ?? 0) + 1 }))
@@ -959,6 +1003,12 @@ function App() {
   // The key and the menu both firing for one press counts once.
   closeActive.current = () => {
     const now = Date.now()
+    if (shownRedis) { // Redis's own tabs: a key, the Console, the Monitor
+      if (recordingKeys.current || now - lastClose.current < 250 || !redisWs.active) return
+      lastClose.current = now
+      redisWs.closeTab(redisWs.active)
+      return
+    }
     if (recordingKeys.current || now - lastClose.current < 250 || !activeTab || closing) return
     lastClose.current = now
     requestClose(activeTab, 'close')
@@ -1210,6 +1260,9 @@ function App() {
             dynamo={{ profiles: dynamoProfiles, keys: dynamoKeys, error: dynamoProfilesError, selected: dynamoProfile, selectedKeys: dynamoSelectedKeys }}
             clickhouse={{ lists: chLists, error: chListsError, selectedId: chSelectedSaved }}
             mongo={{ lists: mongoLists, error: mongoListsError, selectedId: mongoSelected }}
+            redis={{ lists: redisLists, error: redisListsError, selectedId: redisSelected }}
+            onPickRedis={pickFromSidebar.redis}
+            onDeleteRedis={deleteRedisSaved}
             onNew={newForEngine}
             onPickPostgres={pickFromSidebar.postgres}
             onPickDynamo={pickFromSidebar.dynamo}
@@ -1298,6 +1351,7 @@ function App() {
                         onSwitchDatabase={switchMongoDatabase} onSwitchConnection={switchMongoConnection}
                         onDisconnect={disconnectMongo} disconnecting={disconnecting} />
         )}
+        {shownRedis && <RedisSidebar ws={redisWs} onSwitchDatabase={switchRedisDatabase} onDisconnect={disconnectRedis} disconnecting={disconnecting} />}
         {shownDynamo && (
           <DynamoSidebar content={historyPanel || undefined} connection={shownDynamo.connection} identity={shownDynamo.identity}
                          tables={dynamoTables} loading={dynamoTablesLoading} error={dynamoTablesError}
@@ -1306,7 +1360,7 @@ function App() {
                          onDisconnect={disconnectDynamo} disconnecting={disconnecting} />
         )}
         <SqlSchemaContext.Provider value={completion}>
-        <main className={shownPostgres || shownDynamo || shownClickHouse || shownMongo ? 'main-area' : 'content'}>
+        <main className={shownPostgres || shownDynamo || shownClickHouse || shownMongo || shownRedis ? 'main-area' : 'content'}>
           {/* Stays mounted (and renders nothing) while connected or on another engine, so the form keeps its values. */}
           <ConnectionForm
             connection={connection}
@@ -1330,6 +1384,14 @@ function App() {
             onSaved={(c) => { setMongoSelected(c.id); loadMongoLists() }}
             hidden={engine !== 'mongo'}
           />
+          <RedisConnectForm
+            connection={redis}
+            onConnectionChange={setRedis}
+            request={redisFormRequest}
+            onSaved={(c) => { setRedisSelected(c.id); loadRedisLists() }}
+            hidden={engine !== 'redis'}
+          />
+          {shownRedis && <RedisMain ws={redisWs} />}
           {/* Mounted whenever DynamoDB is signed out (hidden behind another database's form), so the
               sidebar's DynamoDB list has its profiles and a pick there lands in it. */}
           {!dynamo && (

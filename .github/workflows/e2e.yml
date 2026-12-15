@@ -36,6 +36,8 @@ jobs:
       E2E_PG_DB: postgres
       E2E_MONGO_URL: mongodb://127.0.0.1:27017
       MONGO_VERSION: "8.0.4"
+      E2E_REDIS: 127.0.0.1:6379
+      REDIS_WINDOWS_VERSION: "7.4.11"
       E2E_SHOTS: ${{ github.workspace }}/e2e-shots
     defaults:
       run:
@@ -52,7 +54,7 @@ jobs:
           node-version: 24
 
       # ----- The databases, on this computer ---------------------------------
-      - name: "Ubuntu: Postgres, DynamoDB Local, ClickHouse and MongoDB in Docker"
+      - name: "Ubuntu: Postgres, DynamoDB Local, ClickHouse, MongoDB and Redis in Docker"
         if: runner.os == 'Linux'
         run: |
           docker run -d --name pg -p 5432:5432 -e POSTGRES_HOST_AUTH_METHOD=trust postgres:16
@@ -61,6 +63,7 @@ jobs:
           # (the app and the tests reach the container from Docker's bridge, not from localhost).
           docker run -d --name ch -p 8123:8123 --ulimit nofile=262144:262144 -e CLICKHOUSE_SKIP_USER_SETUP=1 clickhouse/clickhouse-server:25.3
           docker run -d --name mongo -p 27017:27017 mongo:${MONGO_VERSION}
+          docker run -d --name redis -p 6379:6379 redis:7.4
           echo "E2E_PG_USER=postgres" >> "$GITHUB_ENV"
 
       - name: "Mac: ClickHouse (its own download for Macs)"
@@ -99,7 +102,9 @@ jobs:
         if: runner.os != 'Linux'
         run: |
           curl -fsSL -o ddb.zip https://d1ni2b6xgvw0s0.cloudfront.net/v2.x/dynamodb_local_latest.zip
-          mkdir -p "$RUNNER_TEMP/ddb" && unzip -q ddb.zip -d "$RUNNER_TEMP/ddb"
+          # Windows runners no longer have unzip: 7-Zip opens the zip there.
+          unpack() { if command -v unzip > /dev/null; then unzip -q "$1" -d "$2"; else 7z x -y -o"$2" "$1" > /dev/null; fi; }
+          mkdir -p "$RUNNER_TEMP/ddb" && unpack ddb.zip "$RUNNER_TEMP/ddb"
           cd "$RUNNER_TEMP/ddb"
           nohup java -Djava.library.path=./DynamoDBLocal_lib -jar DynamoDBLocal.jar -inMemory -sharedDb -port 8000 > ddb.log 2>&1 &
 
@@ -107,7 +112,8 @@ jobs:
         if: runner.os == 'Windows'
         run: |
           curl -fsSL -o mongo.zip "https://fastdl.mongodb.org/windows/mongodb-windows-x86_64-${MONGO_VERSION}.zip"
-          unzip -q mongo.zip -d "$RUNNER_TEMP/mongo" && mkdir -p "$RUNNER_TEMP/mongo-data"
+          unpack() { if command -v unzip > /dev/null; then unzip -q "$1" -d "$2"; else 7z x -y -o"$2" "$1" > /dev/null; fi; }
+          unpack mongo.zip "$RUNNER_TEMP/mongo" && mkdir -p "$RUNNER_TEMP/mongo-data"
           nohup "$RUNNER_TEMP"/mongo/mongodb-win32-x86_64-windows-*/bin/mongod.exe --dbpath "$RUNNER_TEMP/mongo-data" --port 27017 --bind_ip 127.0.0.1 > "$RUNNER_TEMP/mongo.log" 2>&1 &
 
       - name: "Mac: MongoDB (its download)"
@@ -117,12 +123,27 @@ jobs:
           mkdir -p "$RUNNER_TEMP/mongo" "$RUNNER_TEMP/mongo-data" && tar -xzf mongo.tgz -C "$RUNNER_TEMP/mongo"
           nohup "$RUNNER_TEMP"/mongo/mongodb-macos-*/bin/mongod --dbpath "$RUNNER_TEMP/mongo-data" --port 27017 --bind_ip 127.0.0.1 > "$RUNNER_TEMP/mongo.log" 2>&1 &
 
+      - name: "Mac: Redis from Homebrew"
+        if: runner.os == 'macOS'
+        run: |
+          brew install redis
+          redis-server --port 6379 --daemonize yes
+
+      - name: "Windows: Redis (a Windows build of Redis 7.4: Redis itself ships none)"
+        if: runner.os == 'Windows'
+        run: |
+          curl -fsSL -o redis.zip "https://github.com/redis-windows/redis-windows/releases/download/${REDIS_WINDOWS_VERSION}/Redis-${REDIS_WINDOWS_VERSION}-Windows-x64-msys2.zip"
+          7z x -y -o"$RUNNER_TEMP/redis" redis.zip > /dev/null
+          server=$(find "$RUNNER_TEMP/redis" -name redis-server.exe | head -1)
+          nohup "$server" --port 6379 > "$RUNNER_TEMP/redis.log" 2>&1 &
+
       - name: Wait for the databases
         run: |
           mongo_up() { node -e "require('net').connect(27017, '127.0.0.1').on('connect', () => process.exit(0)).on('error', () => process.exit(1))"; }
+          redis_up() { node -e "require('net').connect(6379, '127.0.0.1').on('connect', () => process.exit(0)).on('error', () => process.exit(1))"; }
           ch_up() { [ "$RUNNER_OS" = Windows ] || curl -s http://127.0.0.1:8123/ping | grep -q Ok; }
           for i in $(seq 1 90); do
-            pg_isready -h localhost -p 5432 -q && curl -s -o /dev/null http://127.0.0.1:8000 && ch_up && mongo_up && { echo "all up"; exit 0; }
+            pg_isready -h localhost -p 5432 -q && curl -s -o /dev/null http://127.0.0.1:8000 && ch_up && mongo_up && redis_up && { echo "all up"; exit 0; }
             sleep 2
           done
           echo "the databases didn't start"
@@ -130,6 +151,7 @@ jobs:
           curl -s -o /dev/null -w "DynamoDB Local: %{http_code}\n" http://127.0.0.1:8000 || true
           curl -s http://127.0.0.1:8123/ping || echo "ClickHouse: no answer"
           mongo_up || echo "MongoDB: no answer"
+          redis_up || echo "Redis: no answer"
           exit 1
 
       # ----- Build ----------------------------------------------------------------
@@ -156,6 +178,7 @@ jobs:
         env:
           SPYDB_DYNAMO_LOCAL: http://127.0.0.1:8000
           SPYDB_MONGO_URL: mongodb://127.0.0.1:27017
+          SPYDB_REDIS: 127.0.0.1:6379
           SPYDB_TEST_HOST: localhost
           SPYDB_TEST_DATABASE: postgres
         run: |
@@ -167,7 +190,7 @@ jobs:
       - name: The app in Chrome (e2e/run.mjs)
         if: ${{ !cancelled() }} # even if a Go test failed: this says what works for a person
         run: |
-          if [ "$RUNNER_OS" = Windows ]; then node e2e/run.mjs postgres dynamo mongo; else node e2e/run.mjs; fi
+          if [ "$RUNNER_OS" = Windows ]; then node e2e/run.mjs postgres dynamo mongo redis; else node e2e/run.mjs; fi
 
       - name: "Ubuntu: the real window opens, on a virtual screen"
         if: ${{ !cancelled() && runner.os == 'Linux' }}

@@ -111,7 +111,7 @@ export function tokens(theme: Theme): Record<string, string> {
   const kindMatview = apart([vivid(c.number), vivid(c.yellow), vivid(c.cyan)], [kindTable, kindView])
   const kindQuery = apart([vivid(c.string), vivid(c.green), vivid(c.function)], [kindTable, kindView, kindMatview])
   const onAccent = legible(c.accentFg, accent, contrast('#ffffff', accent) >= contrast('#000000', accent) ? '#ffffff' : '#000000', 4.5)
-  const brand = dark ? { pg: '#8fb8e0', dynamo: '#f5b45c', clickhouse: '#f2c94c', mongo: '#6fcf97' } : { pg: '#336791', dynamo: '#c2410c', clickhouse: '#b58a00', mongo: '#15803d' }
+  const brand = dark ? { pg: '#8fb8e0', dynamo: '#f5b45c', clickhouse: '#f2c94c', mongo: '#6fcf97', redis: '#f07167' } : { pg: '#336791', dynamo: '#c2410c', clickhouse: '#b58a00', mongo: '#15803d', redis: '#c0392b' }
   return {
     '--bg': c.bg,
     '--titlebar': panel,
@@ -168,6 +168,7 @@ export function tokens(theme: Theme): Record<string, string> {
     '--dynamo': brand.dynamo,
     '--clickhouse': brand.clickhouse,
     '--mongo': brand.mongo,
+    '--redis': brand.redis,
     '--code-keyword': vivid(c.keyword),
     '--code-string': vivid(c.string),
     '--code-number': vivid(c.number),

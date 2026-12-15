@@ -56,9 +56,9 @@ const sameExcept = (before, ids, what) => {
 await evaluate(helpers)
 
 // 1. The rail has MongoDB; the connections sidebar groups every database's saved connections.
-check('the rail: Pg, Dy, CH, Mg', (await evaluate(`[...document.querySelectorAll('.rail-engine')].map((b) => b.innerText.trim()).join(',')`)) === 'Pg,Dy,CH,Mg',
+check('the rail: Pg, Dy, CH, Mg, Rd', (await evaluate(`[...document.querySelectorAll('.rail-engine')].map((b) => b.innerText.trim()).join(',')`)) === 'Pg,Dy,CH,Mg,Rd',
   await evaluate(`[...document.querySelectorAll('.rail-engine')].map((b) => b.innerText.trim())`))
-check('the sidebar has a PostgreSQL, DynamoDB, ClickHouse and MongoDB group', (await evaluate(`[...document.querySelectorAll('.conn-group')].map((e) => e.getAttribute('aria-label')).join(',')`)) === 'PostgreSQL connections,DynamoDB connections,ClickHouse connections,MongoDB connections',
+check('the sidebar has a PostgreSQL, DynamoDB, ClickHouse, MongoDB and Redis group', (await evaluate(`[...document.querySelectorAll('.conn-group')].map((e) => e.getAttribute('aria-label')).join(',')`)) === 'PostgreSQL connections,DynamoDB connections,ClickHouse connections,MongoDB connections,Redis connections',
   await evaluate(`[...document.querySelectorAll('.conn-group')].map((e) => e.getAttribute('aria-label'))`))
 // A DynamoDB profile clicked from Postgres's screen: the rail goes to Dy and its sign-in shows that profile.
 await click(`[...document.querySelectorAll('.conn-group')].find((g) => g.getAttribute('aria-label') === 'DynamoDB connections').querySelector('.conn-item')`)

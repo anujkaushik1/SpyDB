@@ -298,7 +298,8 @@ check('the dialog names the 2 filtered rows by key', await waitFor(`document.que
 await waitFor(`!document.querySelector('.delete-rows .btn-danger')?.disabled`)
 await click(`document.querySelector('.delete-rows .btn-danger')`); await waitFor(`__t.bar().includes('Deleted 2 rows')`)
 await sameExcept([flagged[0], flagged[1]], 'a delete inside a filter')
-check('…the grid shows the filter’s rows without them', (await idsShown()).join(',') === flagged.slice(2).join(','), [await idsShown(), flagged.slice(2)])
+// The grid reads the rows again after the delete: wait for it (a slow runner shows the old rows a moment).
+check('…the grid shows the filter’s rows without them', await waitFor(`[...__t.grid().querySelectorAll('tbody tr')].map((tr) => tr.querySelector('td[data-col="0"]').innerText).join(',') === '${flagged.slice(2).join(',')}'`), [await idsShown(), flagged.slice(2)])
 await clearFilters()
 // Sorted the other way round: the row deleted is the row meant (the biggest n: id 15, set to 999 above).
 const topN = await ch('SELECT id FROM spydb_ui_test ORDER BY n DESC LIMIT 1')

@@ -137,8 +137,12 @@ export const META = 4, CTRL = 2, SHIFT = 8
 export const MOD = process.platform === 'darwin' ? META : CTRL
 
 let failed = 0
+let lastCheck = Date.now()
 export function check(name, ok, got) {
-  console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${ok ? '' : ` — got: ${JSON.stringify(got)}`}`)
+  // A step that took long (since the check before) says how long: where a test's time goes.
+  const took = Date.now() - lastCheck
+  lastCheck = Date.now()
+  console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${ok ? '' : ` — got: ${JSON.stringify(got)}`}${took > 8000 ? `  (${Math.round(took / 1000)} s)` : ''}`)
   if (!ok) failed++
   return ok
 }
