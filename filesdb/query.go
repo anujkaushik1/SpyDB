@@ -146,7 +146,7 @@ func (s *Service) RunQuery(ctx context.Context, tab string, sql string) (QueryRe
 		}
 		switch {
 		case editable:
-			result.Target = &EditTarget{Schema: src.schema, Table: src.table, Kind: rowidKey, Key: []string{rowidKey}, OID: src.oid, Conn: generation}
+			result.Target = &EditTarget{Schema: src.schema, Table: src.table, Kind: rowidKey, Key: []string{rowidKey}, OID: src.oid, Conn: generation, Query: st.text}
 			result.ReadOnly = ""
 			result.Keys = page(keys, 0)
 		case src != nil && src.readOnly != "" && len(data.columns) > 0:

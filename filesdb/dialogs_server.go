@@ -15,5 +15,8 @@ func (s *Service) ChooseNewDatabase(title string) (string, error) { return "", e
 // ChooseTableFile: no Save dialog here; the screen asks for a path.
 func (s *Service) ChooseTableFile(schema, table string) (string, error) { return "", errNoDialogs }
 
+// ChooseQueryFile: no Save dialog here; the screen asks for a path.
+func (s *Service) ChooseQueryFile(schema, table string) (string, error) { return "", errNoDialogs }
+
 // canSearch: the browser build doesn't search the server's disks (⌘P).
 const canSearch = false

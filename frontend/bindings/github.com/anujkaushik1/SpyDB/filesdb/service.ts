@@ -62,6 +62,14 @@ export function ChooseNewDatabase(title: string): $CancellablePromise<string> {
 }
 
 /**
+ * ChooseQueryFile shows the Save dialog for a query result's rows: a file of
+ * their own (SuggestedQueryFile), CSV, Excel or Parquet. "" if cancelled.
+ */
+export function ChooseQueryFile(schema: string, table: string): $CancellablePromise<string> {
+    return $Call.ByID(3505843854, schema, table);
+}
+
+/**
  * ChooseTableFile shows the Save dialog for a table's rows (Save to file):
  * Excel, CSV or Parquet, or a DuckDB database (the whole workspace). It
  * starts at the table's own file; the system asks before replacing one.
@@ -214,6 +222,16 @@ export function RunQuery(tab: string, sql: string): $CancellablePromise<$models.
 }
 
 /**
+ * SameFile is where a table tab's edits are saved without asking: the file
+ * the table was last saved to, else the file its rows came from, when
+ * SpyDB writes that kind (CSV, Parquet, an Excel workbook of one sheet: one
+ * of several sheets would lose the others). "" means ask.
+ */
+export function SameFile(schema: string, table: string): $CancellablePromise<string> {
+    return $Call.ByID(3012208273, schema, table);
+}
+
+/**
  * SaveAs writes every table and view of the workspace to a new DuckDB
  * database file, then opens that file as the workspace: a workspace in
  * memory kept. Views on files keep reading those files (by their full path).
@@ -229,6 +247,15 @@ export function SaveAs(path: string): $CancellablePromise<$models.ConnectionInfo
  */
 export function SaveChanges(target: $models.EditTarget, edits: $models.RowEdit[] | null, inserts: $models.RowInsert[] | null): $CancellablePromise<$models.Changes> {
     return $Call.ByID(1571072829, target, edits, inserts);
+}
+
+/**
+ * SaveQueryFile writes the rows of query (a plain SELECT) to path: CSV,
+ * Excel or Parquet. It runs again, read-only, so the file has the rows as
+ * they are now, edits and all. Written beside it first, then put in place.
+ */
+export function SaveQueryFile(query: string, path: string): $CancellablePromise<$models.SavedFile> {
+    return $Call.ByID(2194812670, query, path);
 }
 
 /**
@@ -255,6 +282,14 @@ export function SaveTableFile(schema: string, table: string, path: string): $Can
  */
 export function SearchFiles(query: string): $CancellablePromise<$models.FileSearch> {
     return $Call.ByID(772018736, query);
+}
+
+/**
+ * SuggestedQueryFile is where saving a query result's rows starts: a file
+ * of its own beside the table's (clients-query.csv), never the table's own.
+ */
+export function SuggestedQueryFile(schema: string, table: string): $CancellablePromise<string> {
+    return $Call.ByID(2506597906, schema, table);
 }
 
 /**

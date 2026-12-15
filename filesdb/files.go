@@ -269,9 +269,22 @@ func readerFor(ctx context.Context, db *sql.DB, path, kind string) (string, []st
 	_, err := db.ExecContext(ctx, "SELECT * FROM "+reader+" LIMIT 0")
 	if err != nil && kind == kindCSV && strings.Contains(strings.ToLower(err.Error()), "unicode") {
 		latin := "read_csv(" + lit + ", encoding = 'latin-1')"
-		if _, err2 := db.ExecContext(ctx, "SELECT * FROM "+latin+" LIMIT 0"); err2 == nil {
+		_, err2 := db.ExecContext(ctx, "SELECT * FROM "+latin+" LIMIT 0")
+		if err2 != nil && strings.Contains(err2.Error(), "sniffing") {
+			latin = "read_csv(" + lit + ", encoding = 'latin-1', strict_mode = false)"
+			_, err2 = db.ExecContext(ctx, "SELECT * FROM "+latin+" LIMIT 0")
+		}
+		if err2 == nil {
 			reader, err = latin, nil
 			notes = append(notes, filepath.Base(path)+" isn't UTF-8: it is read as Latin-1 (Windows) text.")
+		}
+	}
+	// A CSV DuckDB's strict reader can't make out (line ends of both kinds, a
+	// file saved in parts on Windows and elsewhere): read leniently.
+	if err != nil && kind == kindCSV && strings.Contains(err.Error(), "sniffing") {
+		lenient := "read_csv(" + lit + ", strict_mode = false)"
+		if _, err2 := db.ExecContext(ctx, "SELECT * FROM "+lenient+" LIMIT 0"); err2 == nil {
+			reader, err = lenient, nil
 		}
 	}
 	if err != nil {

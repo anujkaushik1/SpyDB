@@ -73,6 +73,9 @@ import { ClockIcon, XIcon } from './icons'
 import FindValueDialog from './FindValueDialog'
 import { dynamoFilter, sqlFilter, type FindEngine, type Hit, type Outcome } from './valueSearch'
 
+// A query result's edits, to save to a file of their own.
+type QueryFileAsk = { conn: number; schema: string; table: string; query: string; initial: string }
+
 function App() {
   // The open connection, or null when disconnected.
   const [connection, setConnection] = useState<ConnectionInfo | null>(null)
@@ -248,6 +251,7 @@ function App() {
   const [moreMenu, setMoreMenu] = useState<{ x: number; y: number } | null>(null)
   const [saveMenu, setSaveMenu] = useState<{ x: number; y: number; items: MenuItem[] } | null>(null) // the Files sidebar's Save
   const [saveResultAsk, setSaveResultAsk] = useState<ResultExport | null>(null) // its path box, in the browser build
+  const [saveQueryAsk, setSaveQueryAsk] = useState<QueryFileAsk | null>(null) // a query result's edits: the path box, in the browser build
   const [notice, setNotice] = useState<{ text: string; error: boolean } | null>(null)
   const desktop = useRef<boolean | null>(null) // FileService.Desktop(): null until it answers
   const sqlInput = useRef<HTMLInputElement>(null)
@@ -883,8 +887,9 @@ function App() {
   const saveTableFileAsk = async (schema: string, table: string, afterEdit = false) => {
     try {
       if (afterEdit) {
-        const linked = await Files.TableFile(schema, table)
-        if (linked) return await saveTableToFile(schema, table, linked)
+        // A table tab's edits: the file it was last saved to, or the file it came from, without asking.
+        const same = await Files.SameFile(schema, table)
+        if (same) return await saveTableToFile(schema, table, same)
       }
       if (desktop.current === false) {
         return setSaveFileAsk({ schema, table, initial: await Files.SuggestedTableFile(schema, table) })
@@ -900,9 +905,35 @@ function App() {
   saveTableFileAskRef.current = saveTableFileAsk
   const filesRef = useRef(files)
   filesRef.current = files
+  // Edits in a query result: its rows go to a file of their own, asked for
+  // the first time (never the table's own file); later saves of the same
+  // query go there too.
+  const queryFiles = useRef(new Map<string, string>())
+  const saveQueryToFile = async (q: QueryFileAsk, path: string) => {
+    const r = await Files.SaveQueryFile(q.query, path)
+    queryFiles.current.set(`${q.conn}|${q.query}`, r.path)
+    setSaveQueryAsk(null)
+    say(`Saved the query’s ${r.rows.toLocaleString()} row${r.rows === 1 ? '' : 's'} to ${r.path}. ${q.table}’s own file is unchanged.`)
+  }
+  const saveQueryAfterEdit = async (q: QueryFileAsk) => {
+    try {
+      const linked = queryFiles.current.get(`${q.conn}|${q.query}`)
+      if (linked) return await saveQueryToFile(q, linked)
+      if (desktop.current === false) return setSaveQueryAsk({ ...q, initial: await Files.SuggestedQueryFile(q.schema, q.table) })
+      const path = await Files.ChooseQueryFile(q.schema, q.table)
+      if (path) await saveQueryToFile(q, path)
+      else say(`Saved in this workspace only, which is in memory. Its file is unchanged.`)
+    } catch (err) {
+      say(errorMessage(err), true)
+    }
+  }
+  const saveQueryAfterEditRef = useRef(saveQueryAfterEdit)
+  saveQueryAfterEditRef.current = saveQueryAfterEdit
   useEffect(() => onDuckDBSaved((t) => {
     const ws = filesRef.current
-    if (ws && !ws.path && !ws.readOnly && t.conn === ws.conn) saveTableFileAskRef.current(t.schema, t.table, true)
+    if (!ws || ws.path || ws.readOnly || t.conn !== ws.conn) return
+    if (t.query) saveQueryAfterEditRef.current({ conn: t.conn, schema: t.schema, table: t.table, query: t.query, initial: '' })
+    else saveTableFileAskRef.current(t.schema, t.table, true)
   }), [])
   // The Files sidebar's Save: what the active tab shows (a query's result, a
   // table's rows) as CSV or Excel, or, for a workspace in memory, the whole
@@ -1913,6 +1944,12 @@ function App() {
       )}
       {details && <TableDetails target={details} onClose={() => setDetails(null)} />}
       {saveMenu && <ContextMenu x={saveMenu.x} y={saveMenu.y} items={saveMenu.items} onClose={() => setSaveMenu(null)} />}
+      {files && saveQueryAsk && (
+        <SaveAsDialog key={saveQueryAsk.query} title="Save the query’s rows to a file"
+                      note={`Your edits are saved in ${saveQueryAsk.table}. Type a path for the query’s rows: .csv, .xlsx or .parquet. ${saveQueryAsk.table}’s own file stays as it is.`}
+                      placeholder="/path/to/query.csv" label="Query file" initial={saveQueryAsk.initial}
+                      onSave={(p) => saveQueryToFile(saveQueryAsk, p)} onClose={() => setSaveQueryAsk(null)} />
+      )}
       {files && saveResultAsk && (
         <SaveAsDialog title={`Save ${saveResultAsk.label.charAt(0).toLowerCase()}${saveResultAsk.label.slice(1)}`}
                       note="Type the file’s full path, ending in .csv or .xlsx. A file there is replaced."

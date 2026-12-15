@@ -1132,6 +1132,12 @@ func TestFilesOpenEditable(t *testing.T) {
 	if got := s.SuggestedTableFile("main", "clients"); got != path {
 		t.Fatalf("Save to file starts at %q, want %q", got, path)
 	}
+	if got := s.SameFile("main", "clients"); got != path {
+		t.Fatalf("a table tab's edits save to %q, want the file it came from %q", got, path)
+	}
+	if got := s.SuggestedQueryFile("main", "clients"); got != filepath.Join(dir, "clients-query.csv") {
+		t.Fatalf("a query result's file: %q", got)
+	}
 
 	// A plain SELECT's rows: editable, each with its rowid; the column list maps to the table's columns.
 	r := run(t, s, "q", "SELECT client_name, code FROM Clients WHERE code > 1 ORDER BY id;").Results[0]
@@ -1140,6 +1146,9 @@ func TestFilesOpenEditable(t *testing.T) {
 	}
 	if r.Columns[0].Source != "client_name" || r.Columns[1].Source != "code" || len(r.Rows[0]) != 2 || *r.Rows[0][0] != "Ann" {
 		t.Fatalf("columns %+v rows %v", r.Columns, r.Rows)
+	}
+	if r.Target.Query != "SELECT client_name, code FROM Clients WHERE code > 1 ORDER BY id" {
+		t.Fatalf("the target's query: %q", r.Target.Query)
 	}
 	saved, err := s.SaveRows(context.Background(), *r.Target, []RowEdit{{
 		Key: map[string]*string{"rowid": r.Keys[1][0]}, Old: map[string]*string{"client_name": r.Rows[1][0]}, Values: map[string]*string{"client_name": str("Cyra")},
@@ -1152,6 +1161,22 @@ func TestFilesOpenEditable(t *testing.T) {
 	}
 	if n := s.UnsavedTables(); n != 1 {
 		t.Fatalf("edited copy not unsaved: %d", n)
+	}
+	// The query's rows, as they are now, to a file of their own; CSV and Parquet.
+	for _, name := range []string{"clients-query.csv", "clients-query.parquet"} {
+		got, err := s.SaveQueryFile(r.Target.Query, filepath.Join(dir, name))
+		if err != nil || got.Rows != 2 {
+			t.Fatalf("%s: %+v %v", name, got, err)
+		}
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, "clients-query.csv")); string(b) != "client_name,code\nAnn,5\nCyra,9\n" {
+		t.Fatalf("clients-query.csv: %q", b)
+	}
+	if b, _ := os.ReadFile(path); !strings.Contains(string(b), "3,Cy,9") {
+		t.Fatalf("the file it came from changed: %q", b)
+	}
+	if _, err := s.SaveQueryFile("DELETE FROM clients", filepath.Join(dir, "x.csv")); err == nil {
+		t.Fatal("SaveQueryFile ran a DELETE")
 	}
 	if _, err := s.SaveTableFile("main", "clients", filepath.Join(dir, "clients-out.csv")); err != nil {
 		t.Fatal(err)
@@ -1208,5 +1233,21 @@ func TestFileViewResultsSayWhy(t *testing.T) {
 	r := run(t, s, "q", "SELECT * FROM client_1 WHERE code > 1").Results[0]
 	if r.Target != nil || !strings.Contains(r.ReadOnly, "client_1 is a CSV file") || !strings.Contains(r.ReadOnly, "Import as table") {
 		t.Fatalf("read-only %q", r.ReadOnly)
+	}
+}
+
+// A CSV with line ends of both kinds (\n, then \r\n: a file written in
+// parts on Windows) is read, its values clean.
+func TestCSVMixedLineEnds(t *testing.T) {
+	dir := t.TempDir()
+	path := writeFile(t, dir, "sales 2024.csv", "id,name\n1,Ann\r\n2,Bob\r\n")
+	s := &Service{}
+	t.Cleanup(s.Close)
+	if _, err := s.OpenFile(path); err != nil {
+		t.Fatal(err)
+	}
+	got := run(t, s, "q", "SELECT string_agg(id || ':' || name || '.', ',' ORDER BY id) FROM sales_2024").Results[0].Rows[0][0]
+	if got == nil || *got != "1:Ann.,2:Bob." {
+		t.Fatalf("rows: %v", got)
 	}
 }

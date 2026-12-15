@@ -3,7 +3,6 @@
 package filesdb
 
 import (
-	"os"
 	"path/filepath"
 	"strings"
 
@@ -25,15 +24,27 @@ func filePattern() string {
 	return strings.Join(parts, ";")
 }
 
-func startDir() string {
-	if home, err := os.UserHomeDir(); err == nil {
-		for _, d := range []string{"Downloads", "Documents", ""} {
-			if st, err := os.Stat(filepath.Join(home, d)); err == nil && st.IsDir() {
-				return filepath.Join(home, d)
-			}
-		}
+// ChooseQueryFile shows the Save dialog for a query result's rows: a file of
+// their own (SuggestedQueryFile), CSV, Excel or Parquet. "" if cancelled.
+func (s *Service) ChooseQueryFile(schema, table string) (string, error) {
+	suggested := s.SuggestedQueryFile(schema, table)
+	dialog := application.Get().Dialog.SaveFile().
+		SetFilename(filepath.Base(suggested)).
+		AddFilter("CSV", "*.csv").
+		AddFilter("Excel workbook", "*.xlsx").
+		AddFilter("Parquet", "*.parquet").
+		CanCreateDirectories(true)
+	if dir := filepath.Dir(suggested); dir != "." {
+		dialog.SetDirectory(dir)
 	}
-	return ""
+	path, err := dialog.PromptForSingleSelection()
+	if err != nil || path == "" {
+		return "", err
+	}
+	if _, ok := saveFormats[strings.ToLower(filepath.Ext(path))]; !ok {
+		path += filepath.Ext(suggested)
+	}
+	return path, nil
 }
 
 // ChooseFiles shows the Open dialog for data files and DuckDB databases;

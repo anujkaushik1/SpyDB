@@ -40,6 +40,9 @@ type EditTarget struct {
 	Key    []string `json:"key"`  // ["rowid"]
 	OID    int64    `json:"oid"`  // the table's id when read: dropped and made again, it's another table
 	Conn   uint64   `json:"conn"` // the workspace the rows were read in (ConnectionInfo.Conn)
+	// Query: for a query result's rows, the SELECT they came from (Save to
+	// file then asks for a file of their own); "" for a table tab's.
+	Query string `json:"query"`
 }
 
 // TablePage is one page of rows.

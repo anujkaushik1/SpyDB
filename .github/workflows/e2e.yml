@@ -235,7 +235,9 @@ jobs:
           mkdir -p "$data/mime/packages" "$data/applications"
           cp build/linux/spydb-mime.xml "$data/mime/packages/spydb.xml" && update-mime-database "$data/mime"
           cp build/linux/spydb.desktop "$data/applications/" && update-desktop-database "$data/applications"
-          export XDG_DATA_HOME="$data" XDG_DATA_DIRS="$data:/usr/local/share:/usr/share"
+          # GIO lists an app only when its Exec program is on PATH (the .deb puts spydb in /usr/bin).
+          mkdir -p "$data/bin" && printf '#!/bin/sh\n' > "$data/bin/spydb" && chmod +x "$data/bin/spydb"
+          export PATH="$data/bin:$PATH" XDG_DATA_HOME="$data" XDG_DATA_DIRS="$data:/usr/local/share:/usr/share"
           f="$(mktemp -d)"
           printf 'PAR1xxxxPAR1' > "$f/a.parquet"
           printf '12345678DUCKxxxxxxxxxxxx' > "$f/a.duckdb"

@@ -107,6 +107,12 @@ export interface EditTarget {
      * the workspace the rows were read in (ConnectionInfo.Conn)
      */
     "conn": number;
+
+    /**
+     * Query: for a query result's rows, the SELECT they came from (Save to
+     * file then asks for a file of their own); "" for a table tab's.
+     */
+    "query": string;
 }
 
 /**
