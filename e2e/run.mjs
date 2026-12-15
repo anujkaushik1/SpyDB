@@ -83,9 +83,9 @@ END $fn$;
   reopen: {
     before: async () => {
       sql(`DROP TABLE IF EXISTS spydb_reopen_t; CREATE TABLE spydb_reopen_t (id int PRIMARY KEY, name text); INSERT INTO spydb_reopen_t SELECT i, 'row ' || i FROM generate_series(1, 5) i`)
-      await seedClickHouse()
+      if (process.platform !== 'win32') await seedClickHouse() // no ClickHouse on Windows: reopen.mjs leaves it out there
     },
-    after: async () => { sql('DROP TABLE IF EXISTS spydb_reopen_t'); await dropClickHouse() },
+    after: async () => { sql('DROP TABLE IF EXISTS spydb_reopen_t'); if (process.platform !== 'win32') await dropClickHouse() },
   },
   // Files (DuckDB): the app starts with sales.csv, as the system starts it for
   // Open with SpyDB (a file's path as the argument).
