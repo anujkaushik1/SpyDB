@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { bytes, compact, duration, gaugeSeries, hitRatioSeries, lastValue, niceMax, rate, rateSeries, sortQueries, topQueries, within, type SampleLike } from '../src/monitor'
+import { bytes, compact, duration, flags, gaugeSeries, hitRatioSeries, lastValue, niceMax, rate, rateSeries, sortQueries, topQueries, within, type SampleLike } from '../src/monitor'
 
 const base: SampleLike = {
   at: 0, commits: 0, rollbacks: 0, blocksRead: 0, blocksHit: 0, rowsReturned: 0, rowsFetched: 0, rowsInserted: 0, rowsUpdated: 0, rowsDeleted: 0,
@@ -32,24 +32,35 @@ test('the window keeps one sample before it, so its first rate has a start', () 
   assert.deepEqual(within(s, 60000, 15000).map((x) => x.at), [0, 5000, 10000, 15000])
 })
 
-test('top queries: share of all time, and what each cost in the window (per second: the load now)', () => {
+test('top queries: share of all time, and of the time in the window (what loads the server now)', () => {
   const q = (id: string, calls: number, totalMs: number) => ({ id, query: id, user: 'app', calls, totalMs, meanMs: totalMs / Math.max(calls, 1), maxMs: 0, rows: calls, blocksHit: 0, blocksRead: 0, tempBlocks: 0 })
   const w = [
     at(0, { statements: [q('slow', 10, 9000), q('fast', 1000, 1000)] }),
     at(10000, { statements: [q('slow', 10, 9000), q('fast', 3000, 3000), q('new', 5, 500)] }),
-    at(20000, { statements: [q('slow', 12, 9400), q('fast', 5000, 5000), q('new', 10, 1000)] }),
+    at(20000, { statements: [q('slow', 12, 9400), q('fast', 5000, 5000), q('new', 10, 1000), q('idle', 3, 30)] }),
   ]
   const rows = topQueries(w)
   const by = Object.fromEntries(rows.map((r) => [r.id, r]))
-  assert.equal(Math.round(by.slow.share), 61) // 9400 of 15400
-  assert.deepEqual([by.slow.windowMs, by.slow.windowCalls, by.slow.perSecMs], [400, 2, 20])
-  assert.deepEqual([by.fast.windowMs, by.fast.perSecMs], [4000, 200])
-  assert.deepEqual([by.new.windowMs, by.new.perSecMs], [500, 50]) // from the first sample that had it
-  assert.deepEqual(sortQueries(rows, 'now').map((r) => r.id), ['fast', 'new', 'slow'])
-  assert.deepEqual(sortQueries(rows, 'total').map((r) => r.id), ['slow', 'fast', 'new'])
+  assert.equal(Math.round(by.slow.share), 61) // 9400 of 15430
+  assert.deepEqual([by.slow.windowMs, by.slow.windowCalls], [400, 2])
+  assert.deepEqual([by.fast.windowMs, by.new.windowMs], [4000, 500]) // new: from the first sample that had it
+  assert.equal(Math.round(by.fast.windowShare ?? 0), 82) // 4000 of 4900 in the window
+  assert.deepEqual(sortQueries(rows, 'now').map((r) => r.id), ['fast', 'new', 'slow']) // idle: not in the window
+  assert.deepEqual(sortQueries(rows, 'slow').map((r) => r.id), ['slow', 'new', 'idle', 'fast'])
+  assert.deepEqual(sortQueries(rows, 'total').map((r) => r.id), ['slow', 'fast', 'new', 'idle'])
   // Statistics reset between samples: no window numbers, not negative ones.
   const reset = topQueries([at(0, { statements: [q('slow', 10, 9000)] }), at(5000, { statements: [q('slow', 1, 100)] })])
   assert.equal(reset[0].windowMs, null)
+})
+
+test('flags: what needs a look, in plain words', () => {
+  const st = (o: object) => ({ id: 'x', query: '', user: '', calls: 100, totalMs: 0, meanMs: 5, maxMs: 0, rows: 100, blocksHit: 1000, blocksRead: 0, tempBlocks: 0, ...o })
+  assert.deepEqual(flags(st({})), [])
+  assert.deepEqual(flags(st({ meanMs: 1500 })).map((f) => f.text), ['slow: 1.5 s per run'])
+  assert.deepEqual(flags(st({ meanMs: 300 })).map((f) => f.tone), ['warn'])
+  assert.deepEqual(flags(st({ blocksHit: 6800, blocksRead: 3200 })).map((f) => f.text), ['32% read from disk'])
+  assert.match(flags(st({ tempBlocks: 5 }))[0].text, /^spills to disk/)
+  assert.deepEqual(flags(st({ rows: 2_000_000 })).map((f) => f.text), ['20k rows per run'])
 })
 
 test('numbers as text', () => {

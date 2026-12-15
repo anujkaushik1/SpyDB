@@ -59,9 +59,10 @@ type MonitorSample struct {
 	LongestTxS     float64   `json:"longestTxS"`    // the oldest open transaction, seconds
 	Sessions       []Session `json:"sessions"`
 
-	Statements     []StatementStat `json:"statements"`     // with Statements, when pg_stat_statements can be read
-	StatementsNote string          `json:"statementsNote"` // why there are none
-	Tables         []TableStat     `json:"tables"`         // with Tables
+	Statements      []StatementStat `json:"statements"`      // with Statements, when pg_stat_statements can be read
+	StatementsNote  string          `json:"statementsNote"`  // why there are none
+	StatementsSince string          `json:"statementsSince"` // when pg_stat_statements last started counting (Postgres 14+), RFC 3339; "" if unknown
+	Tables          []TableStat     `json:"tables"`          // with Tables
 }
 
 // Session is one client connection and what it does now.
@@ -290,6 +291,25 @@ func readStatements(ctx context.Context, tx pgx.Tx, major int, out *MonitorSampl
 	if err != nil {
 		return "", err
 	}
+	// Since when it has counted (pg_stat_statements_info, Postgres 14+): the totals are since then.
+	// Its own savepoint: an older extension (before 1.9) hasn't the view, and the error mustn't spoil the reads after it.
+	if major >= 14 {
+		if _, err := tx.Exec(ctx, "SAVEPOINT spydb_since"); err != nil {
+			return "", err
+		}
+		var since *time.Time
+		err := tx.QueryRow(ctx, fmt.Sprintf(monitorMark+"SELECT stats_reset FROM %s.pg_stat_statements_info", pgx.Identifier{schema}.Sanitize())).Scan(&since)
+		if err == nil && since != nil {
+			out.StatementsSince = since.UTC().Format(time.RFC3339)
+		}
+		undo := "RELEASE SAVEPOINT spydb_since"
+		if err != nil {
+			undo = "ROLLBACK TO SAVEPOINT spydb_since"
+		}
+		if _, err := tx.Exec(ctx, undo); err != nil {
+			return "", err
+		}
+	}
 	// Postgres 13 named the times total_exec_time…; before, total_time….
 	total, mean, max := "total_exec_time", "mean_exec_time", "max_exec_time"
 	if major > 0 && major < 13 {
@@ -299,7 +319,7 @@ func readStatements(ctx context.Context, tx pgx.Tx, major int, out *MonitorSampl
 	       s.calls, s.%[2]s, s.%[3]s, s.%[4]s, s.rows, s.shared_blks_hit, s.shared_blks_read, s.temp_blks_written
 	FROM %[1]s.pg_stat_statements s LEFT JOIN pg_catalog.pg_roles r ON r.oid = s.userid
 	WHERE s.dbid = (SELECT oid FROM pg_catalog.pg_database WHERE datname = current_database()) AND s.queryid IS NOT NULL
-	  AND s.query NOT LIKE '%%/* spydb monitor */%%' AND s.query NOT LIKE 'SAVEPOINT spydb_statements%%' AND s.query NOT LIKE 'ROLLBACK TO SAVEPOINT spydb_statements%%'
+	  AND s.query NOT LIKE '%%/* spydb monitor */%%' AND s.query NOT LIKE 'SAVEPOINT spydb_%%' AND s.query NOT LIKE 'ROLLBACK TO SAVEPOINT spydb_%%' AND s.query NOT LIKE 'RELEASE SAVEPOINT spydb_%%'
 	ORDER BY s.%[2]s DESC LIMIT 200`, pgx.Identifier{schema}.Sanitize(), total, mean, max)
 	rows, err := tx.Query(ctx, sql)
 	if err != nil {

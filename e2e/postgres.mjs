@@ -1283,13 +1283,13 @@ await evaluate(`(() => { const s = [...${mon}.querySelectorAll('.mon-select sele
 check('the figures: connections out of max, the database’s size', await waitFor(`(() => { const t = [...${mon}.querySelectorAll('.mon-tile')].map((x) => x.innerText.replace(/\\s+/g, ' ')); return t.some((x) => /^CONNECTIONS \\d+ \\/ \\d+/.test(x)) && t.some((x) => /^DATABASE SIZE [\\d.]+ (kB|MB|GB)/.test(x)) })()`, 15000),
   await evaluate(`[...${mon}.querySelectorAll('.mon-tile')].map((x) => x.innerText)`))
 sql(`insert into spydb_ui_big select g, 'M', g from generate_series(100000, 100999) g`)
-check('graphs: 8, and after the next samples the rows inserted show', await waitFor(`${mon}.querySelectorAll('.mon-chart').length === 8 && [...${mon}.querySelectorAll('.mon-chart')].find((c) => c.getAttribute('aria-label') === 'Rows / s')?.querySelectorAll('polyline').length > 0`, 20000),
+check('graphs: 4, and after the next samples the rows written show', await waitFor(`${mon}.querySelectorAll('.mon-chart').length === 4 && [...${mon}.querySelectorAll('.mon-chart')].find((c) => c.getAttribute('aria-label') === 'Rows per second')?.querySelectorAll('polyline').length > 0`, 20000),
   await evaluate(`${mon}.querySelectorAll('.mon-chart polyline').length`))
 check('…transactions per second is a number', await waitFor(`/^TRANSACTIONS \\/ S [\\d.]+k?/.test([...${mon}.querySelectorAll('.mon-tile')][1]?.innerText.replace(/\\s+/g, ' ') ?? '')`, 10000), await evaluate(`[...${mon}.querySelectorAll('.mon-tile')][1]?.innerText`))
 sql(`delete from spydb_ui_big where id >= 100000`)
 const hasStatements = sql(`select count(*) from pg_extension where extname = 'pg_stat_statements'`) === '1'
 check(hasStatements ? 'top queries: listed' : 'top queries: without pg_stat_statements, it says how to add it',
-  await waitFor(hasStatements ? `${mon}.querySelectorAll('.mon-queries tbody tr').length > 0` : `/CREATE EXTENSION pg_stat_statements/.test(${mon}.querySelector('[aria-label="Top queries"] .mon-panel-note')?.innerText ?? '')`, 10000),
+  await waitFor(hasStatements ? `${mon}.querySelectorAll('.mon-queries tbody tr').length > 0` : `/CREATE EXTENSION pg_stat_statements/.test(${mon}.querySelector('[aria-label="Top queries"] .mon-panel-note.warn')?.innerText ?? '')`, 10000),
   await evaluate(`${mon}.querySelector('[aria-label="Top queries"]')?.innerText`))
 check('tables: spydb_ui_big among the tables, with its size', await waitFor(`[...${mon}.querySelectorAll('[aria-label="Tables"] tbody tr')].some((r) => r.innerText.includes('public.spydb_ui_big'))`, 35000),
   await evaluate(`[...${mon}.querySelectorAll('[aria-label="Tables"] tbody tr')].map((r) => r.innerText.split('\\t')[0]).slice(0, 8)`))

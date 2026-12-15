@@ -550,6 +550,11 @@ export interface MonitorSample {
     "statementsNote": string;
 
     /**
+     * when pg_stat_statements last started counting (Postgres 14+), RFC 3339; "" if unknown
+     */
+    "statementsSince": string;
+
+    /**
      * with Tables
      */
     "tables": TableStat[] | null;

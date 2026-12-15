@@ -1,12 +1,12 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { DBService, type MonitorSample, type Session, type TableStat } from '../bindings/github.com/anujkaushik1/SpyDB/postgres'
 import Banner, { errorMessage } from './Banner'
 import { copyText } from './clipboard'
 import ConfirmDialog from './ConfirmDialog'
 import LineChart from './LineChart'
 import {
-  bytes, cacheHit, compact, duration, gaugeSeries, hitRatioSeries, lastValue, ms, rateSeries, sortQueries, topQueries, within,
-  type QuerySort, type SampleLike,
+  bytes, cacheHit, compact, duration, flags, gaugeSeries, hitRatioSeries, lastValue, ms, rateSeries, sortQueries, topQueries, within,
+  type QueryRow, type QuerySort, type SampleLike,
 } from './monitor'
 
 type Props = {
@@ -18,6 +18,7 @@ const INTERVALS = [2, 5, 10, 30] // seconds
 const WINDOWS: [string, number][] = [['5 min', 5 * 60_000], ['15 min', 15 * 60_000], ['1 hour', 60 * 60_000]]
 const KEEP_MS = 60 * 60_000 // samples older than an hour go
 const TABLES_EVERY_MS = 30_000 // the tables and the database's size: every 30 s
+const QUERY_VIEWS: [QuerySort, string][] = [['slow', 'Slowest'], ['now', 'Busiest now'], ['total', 'Most time overall'], ['calls', 'Run most often']]
 
 // The Monitor of a Postgres server: what it does now and over the last
 // minutes, from its statistics views, sampled every few seconds while this
@@ -32,7 +33,7 @@ export default function MonitorTab({ shown, onOpenSql }: Props) {
   const [interval, setIntervalS] = useState(5)
   const [windowMs, setWindowMs] = useState(15 * 60_000)
   const [paused, setPaused] = useState(false)
-  const [sort, setSort] = useState<QuerySort>('now')
+  const [sort, setSort] = useState<QuerySort>('slow')
   const [openQuery, setOpenQuery] = useState<string | null>(null)
   const [sessionFilter, setSessionFilter] = useState<'busy' | 'all'>('busy')
   const [tableView, setTableView] = useState<'reads' | 'dead' | 'size'>('reads')
@@ -79,7 +80,10 @@ export default function MonitorTab({ shown, onOpenSql }: Props) {
   const series = useMemo(() => ({
     commits: rateSeries(win, 'commits', gap), rollbacks: rateSeries(win, 'rollbacks', gap),
     fetched: rateSeries(win, 'rowsFetched', gap), returned: rateSeries(win, 'rowsReturned', gap),
-    inserted: rateSeries(win, 'rowsInserted', gap), updated: rateSeries(win, 'rowsUpdated', gap), deleted: rateSeries(win, 'rowsDeleted', gap),
+    written: rateSeries(win, 'rowsInserted', gap).map((p, i) => {
+      const u = rateSeries(win, 'rowsUpdated', gap)[i]?.v, d = rateSeries(win, 'rowsDeleted', gap)[i]?.v
+      return { t: p.t, v: p.v === null || u == null || d == null ? null : p.v + u + d }
+    }),
     hit: hitRatioSeries(win, gap), blocksRead: rateSeries(win, 'blocksRead', gap), blocksHit: rateSeries(win, 'blocksHit', gap),
     tempBytes: rateSeries(win, 'tempBytes', gap), deadlocks: rateSeries(win, 'deadlocks', gap),
     active: gaugeSeries(win, 'active'), idleInTx: gaugeSeries(win, 'idleInTx'), waiting: gaugeSeries(win, 'waitingOnLock'), idle: gaugeSeries(win, 'idle'),
@@ -88,7 +92,23 @@ export default function MonitorTab({ shown, onOpenSql }: Props) {
   // The top queries: numbers from the window, text from the newest sample.
   const texts = useMemo(() => new Map((latest?.statements ?? []).map((st) => [st.id, st.query])), [latest])
   const queries = useMemo(() => sortQueries(topQueries(win), sort).slice(0, 50), [samples, windowMs, sort])
-  const maxNow = Math.max(0, ...queries.map((q) => q.perSecMs ?? 0))
+  // The window as words ("4 min" while it fills, then "15 min").
+  const windowLabel = duration(Math.max(1, (now - (win[0]?.at ?? now)) / 1000)).replace(/ \d+s$/, '')
+  const since = latest?.statementsSince ? new Date(latest.statementsSince).toLocaleDateString([], { day: 'numeric', month: 'short', year: 'numeric' }) : ''
+  const maxWindow = Math.max(0, ...queries.map((q) => q.windowShare ?? 0))
+  const bar = (pct: number, of: number) => <span className="mon-bar" aria-hidden="true"><span style={{ width: `${of > 0 ? (pct * 100) / of : 0}%` }} /></span>
+  const viewHelp = {
+    slow: 'The slowest queries: how long one run takes on average.',
+    now: `What keeps the database busy now: each query’s share of the database’s query time in the last ${windowLabel}.`,
+    total: `Where the database’s time has gone${since ? ` since ${since}` : ''}: each query’s share of all query time (Postgres counts from its last restart or reset).`,
+    calls: `The queries run most often${since ? ` since ${since}` : ''}.`,
+  }[sort]
+  const columns: [string, (q: QueryRow) => ReactNode][] = {
+    slow: [['Average', (q: QueryRow) => <span className={q.meanMs >= 1000 ? 'bad' : undefined}>{ms(q.meanMs)}</span>], ['Worst', (q: QueryRow) => ms(q.maxMs)], ['Runs', (q: QueryRow) => compact(q.calls)]],
+    now: [[`Share, last ${windowLabel}`, (q: QueryRow) => <>{bar(q.windowShare ?? 0, maxWindow)}{(q.windowShare ?? 0).toFixed(1)}%</>], [`Runs, last ${windowLabel}`, (q: QueryRow) => compact(q.windowCalls ?? 0)], ['Average', (q: QueryRow) => ms(q.meanMs)]],
+    total: [['Share of all time', (q: QueryRow) => <>{bar(q.share, queries[0]?.share ?? 0)}{q.share.toFixed(1)}%</>], ['Time in all', (q: QueryRow) => duration(q.totalMs / 1000)], ['Runs', (q: QueryRow) => compact(q.calls)]],
+    calls: [['Runs', (q: QueryRow) => compact(q.calls)], ['Average', (q: QueryRow) => ms(q.meanMs)], ['Share of all time', (q: QueryRow) => `${q.share.toFixed(1)}%`]],
+  }[sort] as [string, (q: QueryRow) => ReactNode][]
 
   const tps = (lastValue(series.commits) ?? 0) + (lastValue(series.rollbacks) ?? 0)
   const hit = lastValue(series.hit)
@@ -148,65 +168,69 @@ export default function MonitorTab({ shown, onOpenSql }: Props) {
         <Tile label="Database size" value={tables?.size != null ? bytes(tables.size) : '…'} sub="tables, indexes and TOAST" />
       </div>
 
+      {(win.length > 1 && ((lastValue(series.deadlocks) ?? 0) > 0 || series.deadlocks.some((p) => (p.v ?? 0) > 0))) && (
+        <p className="mon-warning bad">Deadlocks happened in this window: Postgres ended one of the transactions in each. Its log says which.</p>
+      )}
+      {(win.length > 1 && series.tempBytes.some((p) => (p.v ?? 0) > 0)) && (
+        <p className="mon-warning">Some queries wrote temporary files (a sort or hash too big for work_mem). The queries below with “spills to disk” are the ones.</p>
+      )}
       <div className="mon-charts">
-        <LineChart title="Transactions / s" from={from} to={now} format={compact} area
-                   series={[{ name: 'Commits', tone: '--ok', points: series.commits }, { name: 'Rollbacks', tone: '--error', points: series.rollbacks }]} />
-        <LineChart title="Rows / s" from={from} to={now} format={compact}
-                   series={[{ name: 'Read', tone: '--focus', points: series.fetched }, { name: 'Inserted', tone: '--ok', points: series.inserted },
-                     { name: 'Updated', tone: '--warn', points: series.updated }, { name: 'Deleted', tone: '--error', points: series.deleted }]}
-                   note="Read: rows fetched by index reads and returned to clients." />
+        <LineChart title="Transactions per second" from={from} to={now} format={compact} area
+                   series={[{ name: 'Committed', tone: '--ok', points: series.commits }, { name: 'Rolled back', tone: '--error', points: series.rollbacks }]} />
+        <LineChart title="Rows per second" from={from} to={now} format={compact}
+                   series={[{ name: 'Read', tone: '--focus', points: series.fetched }, { name: 'Written', tone: '--warn', points: series.written }]}
+                   note="Written: inserted, updated and deleted." />
         <LineChart title="Sessions" from={from} to={now} format={(v) => String(Math.round(v))}
-                   series={[{ name: 'Active', tone: '--focus', points: series.active }, { name: 'Idle in transaction', tone: '--warn', points: series.idleInTx },
-                     { name: 'Waiting on locks', tone: '--error', points: series.waiting }, { name: 'Idle', tone: '--text-subtle', points: series.idle }]} />
-        <LineChart title="Cache hit %" from={from} to={now} max={100} format={(v) => `${v.toFixed(v >= 99.5 ? 1 : 0)}%`} area
-                   series={[{ name: 'Hit', tone: '--ok', points: series.hit }]} note="Below 95% for long: the working set doesn’t fit in shared_buffers." />
-        <LineChart title="Blocks / s" from={from} to={now} format={compact}
-                   series={[{ name: 'From memory', tone: '--ok', points: series.blocksHit }, { name: 'From disk', tone: '--warn', points: series.blocksRead }]} />
+                   series={[{ name: 'Running a query', tone: '--focus', points: series.active }, { name: 'Waiting on a lock', tone: '--error', points: series.waiting },
+                     { name: 'Idle in a transaction', tone: '--warn', points: series.idleInTx }]}
+                   note="Idle in a transaction: it holds its locks while it does nothing." />
         <LineChart title="Longest running query" from={from} to={now} format={(v) => duration(v)} area
-                   series={[{ name: 'Longest', tone: '--kind-view', points: series.longest }]} />
-        <LineChart title="Temp files written / s" from={from} to={now} format={(v) => bytes(v)} floor={1024} area
-                   series={[{ name: 'Temp', tone: '--kind-matview', points: series.tempBytes }]} note="Sorts and hashes too big for work_mem spill to disk." />
-        <LineChart title="Deadlocks / s" from={from} to={now} format={(v) => v.toFixed(v < 1 && v > 0 ? 2 : 0)}
-                   series={[{ name: 'Deadlocks', tone: '--error', points: series.deadlocks }]} />
+                   series={[{ name: 'Running for', tone: '--kind-view', points: series.longest }]} />
       </div>
 
       <section className="mon-panel" aria-label="Top queries">
         <header className="mon-panel-head">
-          <h3>Queries that take the time</h3>
+          <h3>Queries</h3>
           <span className="mon-tabs" role="tablist">
-            {([['now', 'Now'], ['total', 'Total time'], ['mean', 'Slowest (mean)'], ['calls', 'Most calls'], ['reads', 'Disk reads']] as [QuerySort, string][]).map(([k, label]) => (
+            {QUERY_VIEWS.map(([k, label]) => (
               <button key={k} type="button" role="tab" aria-selected={sort === k} className="mon-tab" onClick={() => setSort(k)}>{label}</button>
             ))}
           </span>
         </header>
-        {latest?.statementsNote && <p className="mon-panel-note">{latest.statementsNote}</p>}
+        <p className="mon-panel-note">{viewHelp}</p>
+        {latest?.statementsNote && <p className="mon-panel-note warn">{latest.statementsNote}</p>}
         {queries.length > 0 && (
           <div className="mon-table-box">
             <table className="mon-table mon-queries">
-              <thead><tr><th>Query</th><th>Now</th><th>Total</th><th>Calls</th><th>Mean</th><th>Max</th><th>Rows</th><th>Cache hit</th><th>Share</th></tr></thead>
+              <thead><tr><th>Query</th>{columns.map(([h]) => <th key={h}>{h}</th>)}</tr></thead>
               <tbody>
                 {queries.map((q) => {
                   const text = texts.get(q.id) ?? ''
                   const open = openQuery === q.id
-                  const h = cacheHit(q.blocksHit, q.blocksRead)
+                  const fl = flags(q)
                   return [
                     <tr key={q.id} className={open ? 'open' : undefined} onClick={() => setOpenQuery(open ? null : q.id)}>
-                      <td className="mon-query-cell"><code>{text.replace(/\s+/g, ' ').slice(0, 160)}</code>{q.user && <span className="mon-user">{q.user}</span>}</td>
-                      <td className="num"><span className="mon-bar" aria-hidden="true"><span style={{ width: `${maxNow > 0 ? ((q.perSecMs ?? 0) * 100) / maxNow : 0}%` }} /></span>{q.perSecMs == null ? '—' : `${ms(q.perSecMs)}/s`}</td>
-                      <td className="num">{ms(q.totalMs)}</td>
-                      <td className="num">{compact(q.calls)}</td>
-                      <td className={q.meanMs > 1000 ? 'num bad' : 'num'}>{ms(q.meanMs)}</td>
-                      <td className="num">{ms(q.maxMs)}</td>
-                      <td className="num">{compact(q.rows)}</td>
-                      <td className={h !== null && h < 90 ? 'num bad' : 'num'}>{h === null ? '—' : `${h.toFixed(1)}%`}</td>
-                      <td className="num">{q.share.toFixed(1)}%</td>
+                      <td className="mon-query-cell">
+                        <code>{text.replace(/\s+/g, ' ').slice(0, 180)}</code>
+                        <span className="mon-query-meta">
+                          {q.user && <span className="mon-user">{q.user}</span>}
+                          {fl.map((f) => <span key={f.text} className={`mon-flag ${f.tone}`} title={f.why}>{f.text}</span>)}
+                        </span>
+                      </td>
+                      {columns.map(([h, cell]) => <td key={h} className="num">{cell(q)}</td>)}
                     </tr>,
                     open && (
                       <tr key={`${q.id}-open`} className="mon-query-open">
-                        <td colSpan={9}>
+                        <td colSpan={columns.length + 1}>
                           <pre>{text}</pre>
+                          <p className="mon-query-facts">
+                            Runs {compact(q.calls)} times, {ms(q.meanMs)} on average, {ms(q.maxMs)} at worst; {compact(q.calls > 0 ? q.rows / q.calls : 0)} rows per run.
+                            {cacheHit(q.blocksHit, q.blocksRead) !== null && ` ${Math.round(cacheHit(q.blocksHit, q.blocksRead) ?? 0)}% of what it reads is in memory.`}
+                            {` ${q.share.toFixed(1)}% of all query time${since ? ` since ${since}` : ''}.`}
+                            {q.windowCalls ? ` In the last ${windowLabel}: ${compact(q.windowCalls)} runs, ${(q.windowShare ?? 0).toFixed(0)}% of the time.` : ''}
+                          </p>
                           <div className="mon-query-actions">
-                            <span>{compact(q.windowCalls ?? 0)} calls and {ms(q.windowMs)} in the window · {compact(q.tempBlocks)} temp blocks · {compact(q.blocksRead)} blocks from disk</span>
+                            <span>$1, $2…: Postgres keeps one row for a query whatever its values.</span>
                             <button type="button" className="btn btn-secondary btn-sm" onClick={(e) => { e.stopPropagation(); copyText(text).then(() => setNotice({ text: 'Query copied.', error: false }), () => {}) }}>Copy</button>
                             <button type="button" className="btn btn-secondary btn-sm" onClick={(e) => { e.stopPropagation(); onOpenSql(text) }}>Open in a query tab</button>
                           </div>
@@ -219,7 +243,9 @@ export default function MonitorTab({ shown, onOpenSql }: Props) {
             </table>
           </div>
         )}
-        {latest && !latest.statementsNote && queries.length === 0 && <p className="mon-panel-note">No statements recorded yet.</p>}
+        {latest && !latest.statementsNote && queries.length === 0 && (
+          <p className="mon-panel-note">{sort === 'now' ? `No query ran in the last ${windowLabel}${win.length < 3 ? ' (it measures from when you opened the Monitor)' : ''}.` : 'No queries recorded yet.'}</p>
+        )}
       </section>
 
       <section className="mon-panel" aria-label="Sessions">

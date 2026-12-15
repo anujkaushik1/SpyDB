@@ -76,10 +76,10 @@ export function within<T extends { at: number }>(samples: T[], windowMs: number,
 // ----- Top queries -----
 
 export type QueryRow = StatementLike & {
-  share: number // % of all the statements' total time
+  share: number // % of all the statements' time since Postgres started counting
   windowMs: number | null // time spent in the window (from the oldest sample in it that has the statement)
   windowCalls: number | null
-  perSecMs: number | null // windowMs per second of the window: the load it puts on the server now
+  windowShare: number | null // % of all the statements' time in the window: what loads the server now
 }
 
 // topQueries: the newest sample's statements with their share of all time,
@@ -92,27 +92,44 @@ export function topQueries(window: SampleLike[]): QueryRow[] {
   for (const sample of window.slice(0, -1)) {
     for (const st of sample.statements ?? []) if (!first.has(st.id)) first.set(st.id, { at: sample.at, s: st })
   }
-  return last.statements.map((st) => {
+  const rows = last.statements.map((st) => {
     const then = first.get(st.id)
     const okThen = then && st.totalMs >= then.s.totalMs && st.calls >= then.s.calls
-    const windowMs = okThen ? st.totalMs - then.s.totalMs : null
-    const secs = okThen ? (last.at - then.at) / 1000 : 0
     return {
       ...st,
       share: total > 0 ? (st.totalMs * 100) / total : 0,
-      windowMs,
+      windowMs: okThen ? st.totalMs - then.s.totalMs : null,
       windowCalls: okThen ? st.calls - then.s.calls : null,
-      perSecMs: windowMs !== null && secs > 0 ? windowMs / secs : null,
+      windowShare: null as number | null,
     }
   })
+  const windowTotal = rows.reduce((sum, r) => sum + (r.windowMs ?? 0), 0)
+  for (const r of rows) r.windowShare = r.windowMs !== null && windowTotal > 0 ? (r.windowMs * 100) / windowTotal : null
+  return rows
 }
 
-export type QuerySort = 'now' | 'total' | 'mean' | 'calls' | 'rows' | 'reads'
+// The four views of the top queries.
+export type QuerySort = 'slow' | 'now' | 'total' | 'calls'
 export function sortQueries(rows: QueryRow[], by: QuerySort): QueryRow[] {
   const key: Record<QuerySort, (r: QueryRow) => number> = {
-    now: (r) => r.perSecMs ?? -1, total: (r) => r.totalMs, mean: (r) => r.meanMs, calls: (r) => r.calls, rows: (r) => r.rows, reads: (r) => r.blocksRead,
+    slow: (r) => r.meanMs, now: (r) => r.windowMs ?? -1, total: (r) => r.totalMs, calls: (r) => r.calls,
   }
-  return [...rows].sort((a, b) => key[by](b) - key[by](a) || b.totalMs - a.totalMs)
+  const sorted = [...rows].sort((a, b) => key[by](b) - key[by](a) || b.totalMs - a.totalMs)
+  // Busiest now: only what ran in the window.
+  return by === 'now' ? sorted.filter((r) => (r.windowCalls ?? 0) > 0) : sorted
+}
+
+// flags are what needs a look in a query, in plain words (none: it's fine).
+export type Flag = { tone: 'bad' | 'warn'; text: string; why?: string }
+export function flags(q: StatementLike): Flag[] {
+  const out: Flag[] = []
+  if (q.meanMs >= 1000) out.push({ tone: 'bad', text: `slow: ${ms(q.meanMs)} per run` })
+  else if (q.meanMs >= 200) out.push({ tone: 'warn', text: `${ms(q.meanMs)} per run` })
+  const hit = cacheHit(q.blocksHit, q.blocksRead)
+  if (hit !== null && hit < 90 && q.blocksRead > 1000) out.push({ tone: hit < 70 ? 'bad' : 'warn', text: `${Math.round(100 - hit)}% read from disk` })
+  if (q.tempBlocks > 0) out.push({ tone: 'warn', text: 'spills to disk', why: 'Its sort or hash doesn’t fit in work_mem, so Postgres writes temporary files.' })
+  if (q.calls > 0 && q.rows / q.calls >= 10_000) out.push({ tone: 'warn', text: `${compact(q.rows / q.calls)} rows per run` })
+  return out
 }
 
 // cacheHit is a statement's (or anything's) share of blocks found in cache, %.

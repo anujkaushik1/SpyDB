@@ -3333,3 +3333,15 @@ body.resizing-rows * { cursor: row-resize !important; user-select: none !importa
 .keys-clash { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12.5px; color: var(--warn); }
 .keys-clash b { color: var(--text); font-weight: 600; }
 .keys-footer { margin: 0; padding: 9px 16px; border-top: 1px solid var(--border); font-size: 11.5px; color: var(--text-subtle); }
+/* Monitor, plain version: flags under a query, warnings only when something happened. */
+.mon-warning { margin: 0; padding: 8px 12px; border-radius: 8px; border: 1px solid color-mix(in srgb, var(--warn) 40%, var(--border)); background: color-mix(in srgb, var(--warn) 8%, transparent); font-size: 12.5px; color: var(--text); }
+.mon-warning.bad { border-color: color-mix(in srgb, var(--error) 45%, var(--border)); background: color-mix(in srgb, var(--error) 8%, transparent); }
+.mon-panel-note.warn { color: var(--warn); }
+.mon-panel-head + .mon-panel-note { padding-bottom: 4px; }
+.mon-query-meta { display: flex; flex-wrap: wrap; gap: 4px 8px; margin-top: 3px; align-items: center; }
+.mon-query-meta .mon-user { margin-left: 0; }
+.mon-flag { font-size: 11px; padding: 0 7px; border-radius: 999px; border: 1px solid; white-space: nowrap; }
+.mon-flag.bad { color: var(--error); border-color: color-mix(in srgb, var(--error) 45%, transparent); }
+.mon-flag.warn { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 45%, transparent); }
+.mon-query-facts { margin: 0 0 8px; font-size: 12.5px; color: var(--text-muted); line-height: 1.5; }
+.mon-queries td.num .mon-bar { display: inline-block; width: 56px; margin-right: 8px; vertical-align: middle; }
