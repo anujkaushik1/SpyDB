@@ -116,7 +116,7 @@ func connectError(err error, cfg Config) error {
 		return errors.New("This Redis needs a password.")
 	case strings.Contains(msg, "DB index is out of range"):
 		return fmt.Errorf("This server has no database %d.", cfg.DB)
-	case strings.Contains(msg, "connection refused"):
+	case strings.Contains(msg, "connection refused"), strings.Contains(msg, "actively refused"): // Windows says "actively refused it"
 		return fmt.Errorf("Nothing answers at %s:%d (connection refused).", cfg.Host, cfg.Port)
 	case strings.Contains(msg, "i/o timeout"), strings.Contains(msg, "deadline exceeded"):
 		return fmt.Errorf("%s:%d didn't answer in time.", cfg.Host, cfg.Port)

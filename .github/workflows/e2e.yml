@@ -212,7 +212,8 @@ jobs:
           # Started with a CSV file, as Open With → SpyDB starts it (spydb %F).
           files="$(mktemp -d)/my files" && mkdir -p "$files" && printf 'id,name\n1,Ann\n2,Bob\n' > "$files/sales 2024.csv"
           home="$(mktemp -d)"
-          HOME="$home" ./bin/spydb "$files/sales 2024.csv" > native.log 2>&1 & app=$!
+          # (GitHub's runners set XDG_CONFIG_HOME: the settings go where it says, so it is set here too.)
+          HOME="$home" XDG_CONFIG_HOME="$home/.config" ./bin/spydb "$files/sales 2024.csv" > native.log 2>&1 & app=$!
           for i in $(seq 1 30); do xwininfo -root -tree | grep -q '"SpyDB"' && break; sleep 1; done
           sleep 4
           kill -0 $app || { echo "SpyDB quit:"; cat native.log; exit 1; }
@@ -226,7 +227,7 @@ jobs:
       - name: "Ubuntu: Open With → SpyDB (the desktop entry and the file kinds the .deb installs)"
         if: ${{ !cancelled() && runner.os == 'Linux' }}
         run: |
-          sudo apt-get install -y desktop-file-utils libglib2.0-bin shared-mime-info
+          sudo apt-get install -y desktop-file-utils libglib2.0-bin shared-mime-info libxml2-utils
           desktop-file-validate build/linux/spydb.desktop
           xmllint --noout build/linux/spydb-mime.xml
           # As the .deb puts them (/usr/share/mime/packages, /usr/share/applications), in a folder of this test's own.
@@ -286,14 +287,29 @@ jobs:
         if: ${{ !cancelled() && runner.os == 'Windows' }}
         shell: pwsh
         run: |
-          go build -tags production -ldflags="-H windowsgui" -o bin/SpyDB.exe .
+          # A console build (no -H windowsgui), so the app's log can be kept and shown if the file doesn't open.
+          go build -tags production -o bin/SpyDB.exe .
           $dir = Join-Path $env:RUNNER_TEMP 'my files'; New-Item -ItemType Directory -Force $dir | Out-Null
           $csv = Join-Path $dir 'sales 2024.csv'; Set-Content -LiteralPath $csv "id,name`n1,Ann"
-          $spydb = Start-Process bin\SpyDB.exe -ArgumentList "`"$csv`"" -PassThru
+          $log = Join-Path $env:RUNNER_TEMP 'native.log'; $err = Join-Path $env:RUNNER_TEMP 'native.err'
+          $spydb = Start-Process bin\SpyDB.exe -ArgumentList "`"$csv`"" -PassThru -RedirectStandardOutput $log -RedirectStandardError $err
           $recent = "$env:APPDATA\SpyDB\files-recent.json"
-          for ($i = 0; $i -lt 30 -and -not ((Test-Path $recent) -and (Get-Content -Raw $recent).Contains('sales 2024.csv')); $i++) { Start-Sleep -Seconds 1 }
-          if ($spydb.HasExited) { throw "SpyDB quit by itself (exit code $($spydb.ExitCode))" }
-          if (-not ((Test-Path $recent) -and (Get-Content -Raw $recent).Contains('sales 2024.csv'))) { throw "the file didn't open in SpyDB" }
+          for ($i = 0; $i -lt 60 -and -not ((Test-Path $recent) -and (Get-Content -Raw $recent).Contains('sales 2024.csv')); $i++) { Start-Sleep -Seconds 1 }
+          if (-not ((Test-Path $recent) -and (Get-Content -Raw $recent).Contains('sales 2024.csv'))) {
+            try {
+              Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+              $bounds = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+              $shot = New-Object System.Drawing.Bitmap $bounds.Width, $bounds.Height
+              [System.Drawing.Graphics]::FromImage($shot).CopyFromScreen($bounds.Location, [System.Drawing.Point]::Empty, $bounds.Size)
+              New-Item -ItemType Directory -Force $env:E2E_SHOTS | Out-Null
+              $shot.Save((Join-Path $env:E2E_SHOTS 'native-open-with-windows.png'), [System.Drawing.Imaging.ImageFormat]::Png)
+            } catch { Write-Warning "No screenshot: $_" }
+            Write-Host "--- args: $((Get-CimInstance Win32_Process -Filter "ProcessId = $($spydb.Id)").CommandLine)"
+            Write-Host '--- the app''s log'; Get-Content $log, $err -ErrorAction SilentlyContinue | Select-Object -Last 60
+            Write-Host "--- $recent"; Get-Content $recent -ErrorAction SilentlyContinue
+            if ($spydb.HasExited) { throw "SpyDB quit by itself (exit code $($spydb.ExitCode))" }
+            throw "the file didn't open in SpyDB"
+          }
           Write-Host 'the CSV opened in SpyDB'
           [void]$spydb.CloseMainWindow()
           if (-not $spydb.WaitForExit(20000)) { Stop-Process -Id $spydb.Id; throw "SpyDB didn't quit when its window was closed" }

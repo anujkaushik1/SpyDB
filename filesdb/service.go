@@ -80,7 +80,7 @@ func (s *Service) OpenDatabase(path string, create bool) (ConnectionInfo, error)
 		if !os.IsNotExist(err) || !create {
 			return ConnectionInfo{}, fmt.Errorf("Can't open %s: %v", abs, unwrapPathError(err))
 		}
-	} else if !isDuckDBFile(abs) {
+	} else if ok, err := duckDBHeader(abs); err == nil && !ok { // unreadable (locked): DuckDB's open says why
 		return ConnectionInfo{}, fmt.Errorf("%s isn't a DuckDB database.", filepath.Base(abs))
 	}
 	info, err := s.open(abs)
@@ -267,14 +267,21 @@ func (s *Service) SaveAs(path string) (ConnectionInfo, error) {
 // isDuckDBFile says whether path starts like a DuckDB database (its magic
 // bytes "DUCK" at offset 8), so a .db of another program isn't opened.
 func isDuckDBFile(path string) bool {
+	ok, _ := duckDBHeader(path)
+	return ok
+}
+
+// duckDBHeader tells if path starts as a DuckDB database does; err when it
+// can't be read (on Windows, a database DuckDB has open elsewhere).
+func duckDBHeader(path string) (bool, error) {
 	f, err := os.Open(path)
 	if err != nil {
-		return false
+		return false, err
 	}
 	defer f.Close()
 	head := make([]byte, 12)
 	n, _ := f.Read(head)
-	return n == 12 && string(head[8:12]) == "DUCK"
+	return n == 12 && string(head[8:12]) == "DUCK", nil
 }
 
 func isPermissionError(err error) bool {

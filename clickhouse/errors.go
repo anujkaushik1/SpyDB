@@ -139,7 +139,7 @@ func describeConnectError(err error, cfg Config) string {
 	case errors.Is(err, context.DeadlineExceeded), errors.As(err, &netErr) && netErr.Timeout(),
 		strings.Contains(strings.ToLower(err.Error()), "timeout"), strings.Contains(err.Error(), "deadline exceeded"):
 		return fmt.Sprintf("Timed out connecting to %s. Check the host, port and any firewall.", addr)
-	case strings.Contains(err.Error(), "connection refused"):
+	case strings.Contains(err.Error(), "connection refused"), strings.Contains(err.Error(), "actively refused"): // Windows: "actively refused it"
 		return fmt.Sprintf("Nothing is accepting connections on %s. Is ClickHouse running on that port (8123 for HTTP, 8443 for HTTPS)?", addr)
 	case strings.Contains(err.Error(), "tls") || strings.Contains(err.Error(), "certificate") || strings.Contains(err.Error(), "malformed HTTP"):
 		if cfg.Secure {

@@ -86,6 +86,13 @@ type Opened struct {
 // file is added to the open workspace (a new one in memory when none is)
 // as a view reading the file, or tables for an Excel workbook's sheets.
 func (s *Service) OpenFile(path string) (Opened, error) {
+	// The database open already: nothing to do. Checked before the file is
+	// read: Windows refuses a read of a file DuckDB holds.
+	if cur := s.ActiveConnection(); cur != nil && cur.Path != "" {
+		if abs, err := filepath.Abs(strings.TrimSpace(path)); err == nil && samePath(cur.Path, abs) {
+			return Opened{Info: *cur, Tables: []TableRef{}, Notes: []string{}, Problems: []string{}}, nil
+		}
+	}
 	abs, err := checkFile(path)
 	if err != nil {
 		return Opened{}, err
@@ -95,9 +102,6 @@ func (s *Service) OpenFile(path string) (Opened, error) {
 	case "":
 		return Opened{}, fmt.Errorf("SpyDB doesn't open %s files. It opens CSV, TSV, Excel (.xlsx), Parquet and JSON files, and DuckDB databases.", extOf(abs))
 	case kindDuckDB:
-		if cur := s.ActiveConnection(); cur != nil && cur.Path != "" && samePath(cur.Path, abs) {
-			return Opened{Info: *cur, Tables: []TableRef{}, Notes: []string{}, Problems: []string{}}, nil // open already
-		}
 		if n := s.tablesInMemory(); n > 0 {
 			return Opened{}, fmt.Errorf("%s would replace this workspace, and its %s in memory would be lost. Save it as a DuckDB database, or close it, then open %s again.",
 				filepath.Base(abs), plural(n, "table"), filepath.Base(abs))
@@ -144,6 +148,10 @@ func checkFile(path string) (string, error) {
 	}
 	f, err := os.Open(abs)
 	if err != nil {
+		ext := strings.ToLower(filepath.Ext(abs))
+		if ext == ".duckdb" || ext == ".ddb" {
+			return abs, nil // locked by DuckDB elsewhere (Windows refuses the read): DuckDB says so when it opens it
+		}
 		return "", fmt.Errorf("Can't read %s: %v", filepath.Base(abs), unwrapPathError(err))
 	}
 	f.Close()
