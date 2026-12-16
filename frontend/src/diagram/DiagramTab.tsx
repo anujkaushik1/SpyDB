@@ -36,6 +36,7 @@ type Props = {
 type View = { x: number; y: number; k: number } // screen = diagram × k + (x, y)
 const MIN_ZOOM = 0.08, MAX_ZOOM = 2.5
 const DETAIL_ZOOM = 0.42 // below this, boxes show their names only (and big)
+const TOP_BAR = 56, DOCK = 56, INSPECTOR = 300 // the floating bars' room, the inspector's width
 const hasRows = (n: number | null | undefined) => n != null && n > 0 // an estimate of 0 is "never counted" as often as "empty"
 
 // ----- The theme's colours, written into the SVG -----
@@ -97,6 +98,7 @@ type Look = {
   zoom: number // for the level of detail (1 when exported)
   visible: { x0: number; y0: number; x1: number; y1: number } | null // only boxes in here (null: all)
   live: boolean // in the window (hover marks, titles) or exported
+  soft: boolean // soft (blurred) shadows: not for a huge diagram, where they would slow every frame
 }
 
 function groupColour(look: Look, id: string): string | null {
@@ -121,8 +123,8 @@ function KeyMark({ x, y, kind, c }: { x: number; y: number; kind: 'pk' | 'fk' | 
   }
 }
 
-function KindMark({ x, y, kind, c }: { x: number; y: number; kind: string; c: Colours }) {
-  const colour = kind === 'view' ? c.view : kind === 'materialized view' ? c.matview : c.table
+function KindMark({ x, y, kind, c, colour: own }: { x: number; y: number; kind: string; c: Colours; colour?: string }) {
+  const colour = own ?? (kind === 'view' ? c.view : kind === 'materialized view' ? c.matview : c.table)
   if (kind === 'view' || kind === 'materialized view') { // an eye
     return (<g stroke={colour} strokeWidth={1.5} fill="none">
       <path d={`M ${x - 7} ${y} Q ${x} ${y - 7} ${x + 7} ${y} Q ${x} ${y + 7} ${x - 7} ${y} Z`} /><circle cx={x} cy={y} r={2} />
@@ -133,14 +135,34 @@ function KindMark({ x, y, kind, c }: { x: number; y: number; kind: string; c: Co
   </g>)
 }
 
+// A key column's badge (PK, FK, UQ) or, for any other column, a dot: filled
+// when it can't be NULL, hollow when it can. x is the badge's left edge.
+function KeyBadge({ x, y, col, c }: { x: number; y: number; col: { primaryKey: boolean; foreign: boolean; unique: boolean; nullable: boolean }; c: Colours }) {
+  const [label, colour] = col.primaryKey ? ['PK', c.pk] : col.foreign ? ['FK', c.fk] : col.unique ? ['UQ', c.unique] : ['', '']
+  if (!label) {
+    return col.nullable
+      ? <circle cx={x + 11} cy={y} r={2.6} fill="none" stroke={c.subtle} strokeWidth={1.2} />
+      : <circle cx={x + 11} cy={y} r={2.6} fill={c.subtle} />
+  }
+  return (<g>
+    <rect x={x} y={y - 7.5} width={22} height={15} rx={4} fill={colour} fillOpacity={c.dark ? 0.16 : 0.14} stroke={colour} strokeOpacity={0.35} strokeWidth={0.8} />
+    <text x={x + 11} y={y + 3.2} textAnchor="middle" fontFamily={c.fontUi} fontSize={8.6} fontWeight={750} letterSpacing={0.4} fill={colour}>{label}</text>
+    {col.primaryKey && col.foreign && <circle cx={x + 22} cy={y - 7} r={2.6} fill={c.fk} stroke={c.surface} strokeWidth={1} />}
+  </g>)
+}
+
+const RADIUS = 12
+
 function TableBox({ box, look }: { box: Box; look: Look }) {
   const c = look.colours
   const at = look.at(box.id)
   const t = box.table
-  const accent = groupColour(look, box.id) ?? c.borderHover
+  const g = look.groups.get(box.id)
+  const accent = groupColour(look, box.id) ?? c.muted
   const dim = (look.hot && !look.hot.has(box.id)) || (look.matches && !look.matches.has(box.id))
   const picked = look.picked === box.id
-  const lit = look.hot?.has(box.id) && !picked
+  const lit = !!look.hot?.has(box.id) && !picked
+  const matched = !!look.matches?.has(box.id)
   const isView = t.kind === 'view' || t.kind === 'materialized view'
   const w = box.width, h = box.height
   const small = look.zoom < DETAIL_ZOOM
@@ -152,56 +174,67 @@ function TableBox({ box, look }: { box: Box; look: Look }) {
     if (l.to === box.id) for (const col of l.link.toColumns ?? []) hotRows.add(col)
   }
   const rowsLabel = hasRows(t.estimatedRows) ? `~${compact(t.estimatedRows!)}` : null
-  const titleWidth = w - PAD * 2 - 26 - (rowsLabel ? look.measure(rowsLabel, 'small') + 24 : 0)
-  const title = fit(t.name, titleWidth - (showSchema ? Math.min(look.measure(t.schema, 'small') + 10, titleWidth * 0.4) : 0), (s) => look.measure(s, 'title'))
-  // Zoomed far out: the name alone, about 13 px on the screen, as large as fits the box.
+  const badgeW = rowsLabel ? look.measure(rowsLabel, 'small') + 16 : 0
+  const titleX = PAD + 32
+  const titleWidth = w - titleX - PAD - (rowsLabel ? badgeW + 8 : 0)
+  const schemaWidth = showSchema ? Math.min(look.measure(t.schema, 'small') + 8, titleWidth * 0.4) : 0
+  const title = fit(t.name, titleWidth - schemaWidth, (s) => look.measure(s, 'title'))
   const nameWidth = look.measure(t.name, 'title')
   const bigFont = small ? Math.max(8, Math.min(13 / look.zoom, ((w - 24) / Math.max(nameWidth, 1)) * 13, (h - 12) * 0.55)) : 13
+  const head = g === undefined ? 'url(#er-head-x)' : `url(#er-head-${g % GROUP_COLOURS.length})`
+  const top = `M 0 ${HEADER} V ${RADIUS} A ${RADIUS} ${RADIUS} 0 0 1 ${RADIUS} 0 H ${w - RADIUS} A ${RADIUS} ${RADIUS} 0 0 1 ${w} ${RADIUS} V ${HEADER} Z`
   return (
     <g transform={`translate(${at.x} ${at.y})`} opacity={dim ? 0.22 : 1} data-table={box.id} className={look.live ? 'er-box' : undefined}>
       {look.live && t.comment && <title>{`${t.schema}.${t.name} — ${t.comment}`}</title>}
-      <rect x={1} y={3} width={w} height={h} rx={10} fill="#000" opacity={c.dark ? 0.35 : 0.08} />
-      <rect width={w} height={h} rx={10} fill={c.surface} stroke={picked ? c.focus : lit ? accent : c.border}
-            strokeWidth={picked ? 2.2 : lit ? 1.6 : 1} strokeDasharray={isView ? '5 4' : undefined} />
-      {/* The title bar: the group's colour, faint, with a strong line on top. */}
-      <path d={`M 0 10 A 10 10 0 0 1 10 0 H ${w - 10} A 10 10 0 0 1 ${w} 10 V ${HEADER} H 0 Z`} fill={accent} fillOpacity={c.dark ? 0.13 : 0.1} />
-      <path d={`M 1.5 7 A 8 8 0 0 1 9 1.2 H ${w - 9} A 8 8 0 0 1 ${w - 1.5} 7`} stroke={accent} strokeWidth={2.4} fill="none" />
-      {small ? (<>
-        <rect x={1} y={HEADER} width={w - 2} height={Math.max(0, h - HEADER - 1)} fill={accent} fillOpacity={c.dark ? 0.05 : 0.04} />
+      {/* The shadow: soft (a blur) for a diagram of a few hundred tables, a plain offset copy beyond. */}
+      {look.soft
+        ? <rect width={w} height={h} rx={RADIUS} fill={c.surface} filter="url(#er-shadow)" />
+        : <rect x={0} y={3} width={w} height={h} rx={RADIUS} fill="#000" opacity={c.dark ? 0.3 : 0.07} />}
+      {(lit || picked || matched) && (
+        <rect x={-5} y={-5} width={w + 10} height={h + 10} rx={RADIUS + 5} fill="none"
+              stroke={picked ? c.focus : matched && !lit ? c.matview : accent} strokeOpacity={picked ? 0.35 : 0.28} strokeWidth={5} />
+      )}
+      <rect width={w} height={h} rx={RADIUS} fill={c.surface} stroke={picked ? c.focus : lit ? accent : c.border}
+            strokeWidth={picked ? 2 : lit ? 1.5 : 1} strokeDasharray={isView ? '6 4' : undefined} />
+      {/* The title bar: the group's colour, a band fading to the right, a strong line along the top. */}
+      <path d={top} fill={head} />
+      <path d={`M 1.2 ${RADIUS - 2.5} A ${RADIUS - 2} ${RADIUS - 2} 0 0 1 ${RADIUS - 1} 1.4 H ${w - RADIUS + 1} A ${RADIUS - 2} ${RADIUS - 2} 0 0 1 ${w - 1.2} ${RADIUS - 2.5}`}
+            stroke={accent} strokeWidth={3} fill="none" strokeLinecap="round" />
+      {small ? (
         <text x={w / 2} y={h / 2 + bigFont * 0.36} textAnchor="middle" fontFamily={c.fontUi} fontWeight={650}
               fontSize={bigFont} fill={c.text}>{fit(t.name, (w - 16) * (13 / bigFont), (s) => look.measure(s, 'title'))}</text>
-      </>) : (<>
-        <KindMark x={PAD + 7} y={HEADER / 2} kind={t.kind} c={c} />
-        <text x={PAD + 22} y={HEADER / 2 + 4.5} fontFamily={c.fontUi} fontSize={13} fontWeight={600} fill={c.text}>
+      ) : (<>
+        <rect x={PAD} y={HEADER / 2 - 11} width={22} height={22} rx={6} fill={accent} fillOpacity={c.dark ? 0.2 : 0.16} />
+        <KindMark x={PAD + 11} y={HEADER / 2} kind={t.kind} c={c} colour={isView ? undefined : accent} />
+        <text x={titleX} y={HEADER / 2 + 4.6} fontFamily={c.fontUi} fontSize={13.5} fontWeight={650} fill={c.text}>
           {title}
-          {showSchema && <tspan fill={c.subtle} fontWeight={400} fontSize={11} dx={6}>{t.schema}</tspan>}
+          {showSchema && <tspan fill={c.subtle} fontWeight={450} fontSize={11} dx={6}>{t.schema}</tspan>}
         </text>
-        {rowsLabel && (() => {
-          const label = rowsLabel
-          const bw = look.measure(label, 'small') + 14
-          return (<g>
-            <rect x={w - PAD - bw} y={HEADER / 2 - 9} width={bw} height={18} rx={9} fill={c.text} fillOpacity={0.07} />
-            <text x={w - PAD - bw / 2} y={HEADER / 2 + 3.8} textAnchor="middle" fontFamily={c.fontUi} fontSize={11} fill={c.muted}>{label}</text>
-          </g>)
-        })()}
+        {rowsLabel && (<g>
+          <rect x={w - PAD - badgeW} y={HEADER / 2 - 9} width={badgeW} height={18} rx={9} fill={c.text} fillOpacity={c.dark ? 0.07 : 0.06} />
+          <text x={w - PAD - badgeW / 2} y={HEADER / 2 + 3.8} textAnchor="middle" fontFamily={c.fontUi} fontSize={11} fontWeight={550} fill={c.muted}>{rowsLabel}</text>
+        </g>)}
       </>)}
       {(box.rows.length > 0 || box.more) && !small && <line x1={0} x2={w} y1={HEADER} y2={HEADER} stroke={c.border} />}
-      {box.rows.map((col, i) => {
+      {!small && box.rows.map((col, i) => {
         const y = HEADER + i * ROW
         const mid = y + ROW / 2
-        if (small) return null
         const hot = hotRows.has(col.name)
+        const nameWidth = look.measure(col.name, 'name')
         // The type gets the room the name leaves, and at least 42% of the box when the name is long.
-        const typeText = fit(col.type, Math.max(40, w * 0.42, w - PAD * 2 - ICON - look.measure(col.name, 'name') - 16), (s) => look.measure(s, 'type'))
+        const typeText = fit(col.type, Math.max(40, w * 0.42, w - PAD * 2 - ICON - nameWidth - 16), (s) => look.measure(s, 'type'))
         const typeWidth = look.measure(typeText, 'type')
         const nameText = fit(col.name, w - PAD * 2 - ICON - typeWidth - 16, (s) => look.measure(s, 'name'))
         return (
-          <g key={col.name}>
+          <g key={col.name} className={look.live ? 'er-row' : undefined}>
             {look.live && col.comment && <title>{`${col.name} — ${col.comment}`}</title>}
-            {hot && <rect x={2} y={y + 1} width={w - 4} height={ROW - 2} rx={5} fill={c.focus} fillOpacity={0.16} />}
-            <KeyMark x={PAD + 5} y={mid} c={c} kind={col.primaryKey ? 'pk' : col.foreign ? 'fk' : col.unique ? 'unique' : col.nullable ? 'null' : 'notnull'} />
-            <text x={PAD + ICON} y={mid + 4.3} fontFamily={c.fontUi} fontSize={12.5} fontWeight={col.primaryKey ? 600 : 400} fill={hot ? c.text : col.primaryKey ? c.text : c.muted}>{nameText}</text>
-            <text x={w - PAD} y={mid + 4} textAnchor="end" fontFamily={c.fontMono} fontSize={11.5} fill={c.subtle}>{typeText}</text>
+            {i > 0 && <line x1={PAD} x2={w - PAD} y1={y} y2={y} stroke={c.border} strokeOpacity={0.55} />}
+            {look.live && <rect className="er-row-bg" x={3} y={y + 1.5} width={w - 6} height={ROW - 3} rx={6} />}
+            {hot && <rect x={3} y={y + 1.5} width={w - 6} height={ROW - 3} rx={6} fill={c.focus} fillOpacity={0.16} />}
+            <KeyBadge x={PAD} y={mid} col={col} c={c} />
+            <text x={PAD + ICON} y={mid + 4.3} fontFamily={c.fontUi} fontSize={12.5} fontWeight={col.primaryKey ? 600 : 450}
+                  fill={hot || col.primaryKey || !col.nullable ? c.text : c.muted}>{nameText}</text>
+            <text x={w - PAD} y={mid + 4} textAnchor="end" fontFamily={c.fontMono} fontSize={11.5} fill={hot ? c.muted : c.subtle}>{typeText}</text>
           </g>
         )
       })}
@@ -223,20 +256,49 @@ function LinkPath({ line, look }: { line: Line; look: Look }) {
     ?? route(from, look.at(from.id), line.fromRow, to, look.at(to.id), line.toRow)
   const hot = look.hotLines?.has(line.id) || look.lineHover === line.id
   const dim = (look.hotLines && !hot) || (look.matches && !(look.matches.has(line.from) || look.matches.has(line.to)))
-  const colour = hot ? c.focus : c.line
-  const width = hot ? 2 : 1.3
+  // Each group's lines in its colour; lit, the focus colour, with a glow.
+  const colour = hot ? c.focus : groupColour(look, line.from) ?? c.line
+  const width = hot ? 2.2 : 1.4
   const child = childEnd(r.start, r.startDir, line.link.unique)
   const parent = parentEnd(r.end, r.endDir, line.link.nullable)
+  const label = line.link.unique ? '1 : 1' : 'N : 1'
   return (
-    <g opacity={dim ? 0.12 : hot ? 1 : 0.85} data-line={line.id}>
+    <g opacity={dim ? 0.1 : hot ? 1 : 0.62} data-line={line.id}>
+      {hot && <path d={r.d} fill="none" stroke={colour} strokeWidth={8} strokeOpacity={0.16} strokeLinecap="round" />}
       <path d={r.d} fill="none" stroke={colour} strokeWidth={width} className={look.live && hot ? 'er-line-hot' : undefined}
             strokeDasharray={look.live && hot ? '6 5' : undefined} />
       <path d={child} stroke={colour} strokeWidth={width} fill="none" strokeLinecap="round" />
       <circle cx={r.start.x + r.startDir * (line.link.unique ? 20 : 21)} cy={r.start.y} r={3.6} fill={c.surface} stroke={colour} strokeWidth={width} />
       <path d={parent.bars} stroke={colour} strokeWidth={width} fill="none" strokeLinecap="round" />
       {parent.ring && <circle cx={parent.ring.x} cy={parent.ring.y} r={3.6} fill={c.surface} stroke={colour} strokeWidth={width} />}
+      {look.live && hot && look.zoom >= DETAIL_ZOOM && (<g>
+        <rect x={r.mid.x - 19} y={r.mid.y - 10} width={38} height={20} rx={10} fill={c.surface} stroke={colour} strokeWidth={1.2} />
+        <text x={r.mid.x} y={r.mid.y + 3.8} textAnchor="middle" fontFamily={c.fontUi} fontSize={10.5} fontWeight={700} fill={colour}>{label}</text>
+      </g>)}
       {look.live && <path d={r.d} fill="none" stroke="transparent" strokeWidth={12} className="er-line-hit" />}
     </g>
+  )
+}
+
+// The gradients of the title bars (one per group colour, and one for the
+// lone tables) and the cards' soft shadow: in the drawing itself, so an
+// exported SVG has them too.
+function ShapeDefs({ c }: { c: Colours }) {
+  const band = (id: string, colour: string) => (
+    <linearGradient key={id} id={id} x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stopColor={colour} stopOpacity={c.dark ? 0.36 : 0.24} />
+      <stop offset="0.65" stopColor={colour} stopOpacity={c.dark ? 0.12 : 0.08} />
+      <stop offset="1" stopColor={colour} stopOpacity={c.dark ? 0.05 : 0.03} />
+    </linearGradient>
+  )
+  return (
+    <defs>
+      {GROUP_COLOURS.map((colour, i) => band(`er-head-${i}`, colour))}
+      {band('er-head-x', c.muted)}
+      <filter id="er-shadow" x="-20%" y="-20%" width="140%" height="150%">
+        <feDropShadow dx="0" dy="6" stdDeviation="9" floodColor="#000" floodOpacity={c.dark ? 0.45 : 0.12} />
+      </filter>
+    </defs>
   )
 }
 
@@ -252,6 +314,7 @@ function DiagramShapes({ look }: { look: Look }) {
   const boxes = look.boxes.filter(inView)
   const ordered = look.hot ? [...boxes.filter((b) => !look.hot!.has(b.id)), ...boxes.filter((b) => look.hot!.has(b.id))] : boxes
   return (<>
+    <ShapeDefs c={look.colours} />
     <g>{lines.map((l) => <LinkPath key={l.id} line={l} look={look} />)}</g>
     <g>{ordered.map((b) => <TableBox key={b.id} box={b} look={look} />)}</g>
   </>)
@@ -396,17 +459,20 @@ export default function DiagramTab({ schemas, allSchemas, level: initialLevel, m
 
   const fitView = useCallback(() => {
     if (boxes.length === 0 || size.w < 50) return
-    const pad = 48, bottom = 44 // more room at the bottom: the Notation button sits there
-    const k = Math.max(MIN_ZOOM, Math.min(1.1, (size.w - pad * 2) / Math.max(bounds.w, 1), (size.h - pad * 2 - bottom) / Math.max(bounds.h, 1)))
-    setView({ k, x: (size.w - bounds.w * k) / 2 - bounds.x * k, y: (size.h - bottom - bounds.h * k) / 2 - bounds.y * k })
+    // Room for the floating bars: the top one, the zoom dock below.
+    const side = 40, top = TOP_BAR + 20, bottom = DOCK + 20
+    const k = Math.max(MIN_ZOOM, Math.min(1.1, (size.w - side * 2) / Math.max(bounds.w, 1), (size.h - top - bottom) / Math.max(bounds.h, 1)))
+    setView({ k, x: (size.w - bounds.w * k) / 2 - bounds.x * k, y: top + (size.h - top - bottom - bounds.h * k) / 2 - bounds.y * k })
   }, [boxes.length, bounds, size])
   const goTo = useCallback((id: string) => {
     const b = boxById.get(id)
     if (!b) return false
     const p = at(id)
+    // In the middle of what the inspector (opened by picking it) leaves free.
+    const free = size.w - (size.w > 900 ? INSPECTOR + 24 : 0)
     setView((v) => {
       const k = Math.max(v.k, 0.8)
-      return { k, x: size.w / 2 - (p.x + b.width / 2) * k, y: size.h / 2 - (p.y + Math.min(b.height, size.h / k * 0.6) / 2) * k }
+      return { k, x: free / 2 - (p.x + b.width / 2) * k, y: (size.h + TOP_BAR) / 2 - (p.y + Math.min(b.height, size.h / k * 0.6) / 2) * k }
     })
     setSelected(id)
     return true
@@ -548,7 +614,7 @@ export default function DiagramTab({ schemas, allSchemas, level: initialLevel, m
   const visible = { x0: -view.x / view.k - margin, y0: -view.y / view.k - margin, x1: (size.w - view.x) / view.k + margin, y1: (size.h - view.y) / view.k + margin }
   const look: Look = {
     boxes, lines, at, bendsOf, groups, colours, measure, multiSchema: picked.length > 1, hot, hotLines, matches,
-    picked: selected, lineHover: lineHover?.id ?? null, zoom: view.k, visible, live: true,
+    picked: selected, lineHover: lineHover?.id ?? null, zoom: view.k, visible, live: true, soft: boxes.length <= 250,
   }
 
   // ----- Export -----
@@ -595,40 +661,62 @@ export default function DiagramTab({ schemas, allSchemas, level: initialLevel, m
   const toggleSchema = (name: string) => setPicked((p) => (p.includes(name) ? (p.length > 1 ? p.filter((n) => n !== name) : p) : [...p, name]))
   const grid = 24 * view.k
 
+  const inspected = selected ? boxById.get(selected) : undefined
+  const keys = lines.length
+
   return (
-    <div className="er">
-      <div className="er-toolbar">
-        <button type="button" className="er-schema-btn" title="The schemas drawn"
-                onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); setMenu({ x: r.left, y: r.bottom + 4, items: schemaChoices.map((n) => ({ label: `${picked.includes(n) ? '✓ ' : '   '}${n}`, onClick: () => toggleSchema(n) })) }) }}>
-          <DiagramIcon /><span>{picked.join(', ')}</span><span className="er-caret">▾</span>
-        </button>
-        <div className="er-search">
-          <SearchIcon />
-          <input ref={searchBox} value={search} placeholder="Find a table" aria-label="Find a table in the diagram" spellCheck={false}
-                 onChange={(e) => setSearch(e.target.value)}
-                 onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); nextMatch(e.shiftKey) } else if (e.key === 'Escape') { setSearch(''); canvas.current?.focus() } }} />
-          {query && <span className="er-search-count">{matchList.length === 0 ? 'none' : `${matchList.length}`}</span>}
-          {query && <button type="button" className="er-icon-btn" aria-label="Clear" onClick={() => setSearch('')}><XIcon /></button>}
+    <div className={inspected ? 'er inspecting' : 'er'}>
+      <div ref={canvas} className="er-canvas" tabIndex={0} aria-label="ER diagram" style={{ backgroundColor: colours.bg }}
+           onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={() => { drag.current = null }}
+           onPointerLeave={() => { if (!drag.current) { setHover(null); setLineHover(null) } }}
+           onDoubleClick={onDoubleClick} onContextMenu={onContextMenu} onKeyDown={onKeyDown}>
+        <svg className="er-svg" width="100%" height="100%">
+          <defs>
+            <pattern id="er-dots" width={grid} height={grid} patternUnits="userSpaceOnUse" x={view.x % grid} y={view.y % grid}>
+              <circle cx={1} cy={1} r={Math.max(0.6, Math.min(1.3, view.k * 1.1))} fill={colours.text} opacity={colours.dark ? 0.1 : 0.16} />
+            </pattern>
+          </defs>
+          {grid > 5 && <rect width="100%" height="100%" fill="url(#er-dots)" />}
+          <g transform={`translate(${view.x} ${view.y}) scale(${view.k})`} className={diagram ? 'er-stage' : undefined} key={pickedKey}>
+            <DiagramShapes look={look} />
+          </g>
+        </svg>
+
+        {loading && !diagram && <div className="er-message"><Spinner /> Reading the schema…</div>}
+        {error && <div className="er-message error er-overlay">{error} <button type="button" className="link-btn" onClick={() => load(picked)}>Try again</button></div>}
+        {diagram && boxes.length === 0 && !loading && (
+          <div className="er-message"><div className="er-empty"><DiagramIcon /><strong>No tables in {picked.join(', ')}</strong><span>Pick another schema above, or make a table first.</span></div></div>
+        )}
+        {lineTip && <div className="er-tip" style={{ left: lineHover!.x + 14, top: lineHover!.y + 14 }}>{linkText(lineTip.link)}</div>}
+      </div>
+
+      {/* ----- Floating bars: over the canvas, outside it (their clicks never start a drag) ----- */}
+      <div className="er-topbar">
+        <div className="er-island">
+          <button type="button" className="er-schema-btn" title="The schemas drawn"
+                  onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); setMenu({ x: r.left, y: r.bottom + 6, items: schemaChoices.map((n) => ({ label: `${picked.includes(n) ? '✓ ' : '   '}${n}`, onClick: () => toggleSchema(n) })) }) }}>
+            <span className="er-schema-icon"><DiagramIcon /></span>
+            <span className="er-schema-name">{picked.join(', ')}</span><span className="er-caret">▾</span>
+          </button>
+          <span className="er-island-sep" />
+          <div className="er-search">
+            <SearchIcon />
+            <input ref={searchBox} value={search} placeholder="Find a table or column" aria-label="Find a table in the diagram" spellCheck={false}
+                   onChange={(e) => setSearch(e.target.value)}
+                   onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); nextMatch(e.shiftKey) } else if (e.key === 'Escape') { setSearch(''); canvas.current?.focus() } }} />
+            {query && <span className="er-search-count">{matchList.length === 0 ? 'none' : `${matchList.length}`}</span>}
+            {query ? <button type="button" className="er-icon-btn er-search-clear" aria-label="Clear" onClick={() => setSearch('')}><XIcon /></button> : <kbd className="er-kbd">/</kbd>}
+          </div>
         </div>
-        <div className="er-levels" role="radiogroup" aria-label="Detail">
+        <div className="er-island er-levels" role="radiogroup" aria-label="Detail">
           {LEVELS.map((l) => (
             <button key={l.id} type="button" role="radio" aria-checked={level === l.id} className={level === l.id ? 'active' : ''} title={l.title} onClick={() => setLevel(l.id)}>{l.label}</button>
           ))}
         </div>
-        <span className="er-stats">
-          {diagram && `${tables} table${tables === 1 ? '' : 's'}${views ? ` (${views} view${views === 1 ? '' : 's'})` : ''} · ${lines.length} key${lines.length === 1 ? '' : 's'}`}
-        </span>
-        <div className="er-tools">
-          <button type="button" className="er-icon-btn" onClick={rearrange} disabled={Object.keys(moved).length === 0} aria-label="Arrange again" title="Arrange again: put the tables you moved back"><WandIcon /></button>
-          <span className="er-sep" />
-          <button type="button" className="er-icon-btn" onClick={() => zoomAt(1 / 1.25, size.w / 2, size.h / 2)} aria-label="Zoom out" title="Zoom out (−)"><MinusIcon /></button>
-          <button type="button" className="er-zoom" onClick={() => setView((v) => { const f = 1 / v.k; return { k: 1, x: size.w / 2 - (size.w / 2 - v.x) * f, y: size.h / 2 - (size.h / 2 - v.y) * f } })} title="Zoom to 100%">{Math.round(view.k * 100)}%</button>
-          <button type="button" className="er-icon-btn" onClick={() => zoomAt(1.25, size.w / 2, size.h / 2)} aria-label="Zoom in" title="Zoom in (+)"><PlusIcon /></button>
-          <button type="button" className="er-icon-btn" onClick={fitView} aria-label="Fit to window" title="Fit to window (F)"><FitIcon /></button>
-          <span className="er-sep" />
+        <div className="er-island er-island-end">
           <button type="button" className="er-icon-btn" onClick={() => load(picked)} disabled={loading} aria-label="Read the schema again" title="Read the schema again">{loading ? <Spinner /> : <RefreshIcon />}</button>
-          <button type="button" className="btn er-export" disabled={boxes.length === 0}
-                  onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); setMenu({ x: r.right - 200, y: r.bottom + 4, items: [
+          <button type="button" className="er-export" disabled={boxes.length === 0}
+                  onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); setMenu({ x: r.right - 220, y: r.bottom + 6, items: [
                     { label: 'PNG image', note: 'twice the size, sharp', onClick: () => { setMenu(null); exportAs('png') } },
                     { label: 'SVG image', note: 'any size, editable', onClick: () => { setMenu(null); exportAs('svg') } },
                   ] }) }}>
@@ -637,50 +725,115 @@ export default function DiagramTab({ schemas, allSchemas, level: initialLevel, m
         </div>
       </div>
 
-      <div ref={canvas} className="er-canvas" tabIndex={0} aria-label="ER diagram" style={{ background: colours.bg }}
-           onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={() => { drag.current = null }}
-           onPointerLeave={() => { if (!drag.current) { setHover(null); setLineHover(null) } }}
-           onDoubleClick={onDoubleClick} onContextMenu={onContextMenu} onKeyDown={onKeyDown}>
-        <svg className="er-svg" width="100%" height="100%">
-          <defs>
-            <pattern id="er-dots" width={grid} height={grid} patternUnits="userSpaceOnUse" x={view.x % grid} y={view.y % grid}>
-              <circle cx={1} cy={1} r={Math.max(0.6, Math.min(1.2, view.k))} fill={colours.text} opacity={colours.dark ? 0.08 : 0.12} />
-            </pattern>
-          </defs>
-          {grid > 5 && <rect width="100%" height="100%" fill="url(#er-dots)" />}
-          <g transform={`translate(${view.x} ${view.y}) scale(${view.k})`}>
-            <DiagramShapes look={look} />
-          </g>
-        </svg>
+      {diagram && diagram.leftOut > 0 && <div className="er-banner">{diagram.leftOut} more table{diagram.leftOut === 1 ? ' is' : 's are'} left out: a diagram draws the first 600.</div>}
+      {notice && <div className={notice.error ? 'er-notice error' : 'er-notice'} role="status">{notice.text}</div>}
 
-        {loading && !diagram && <div className="er-message"><Spinner /> Reading the schema…</div>}
-        {error && <div className="er-message error er-overlay">{error} <button type="button" className="link-btn" onClick={() => load(picked)}>Try again</button></div>}
-        {diagram && boxes.length === 0 && !loading && <div className="er-message">No tables in {picked.join(', ')}.</div>}
-        {diagram && diagram.leftOut > 0 && <div className="er-banner">{diagram.leftOut} more table{diagram.leftOut === 1 ? ' is' : 's are'} left out: a diagram draws the first 600.</div>}
-
-        {lineTip && <div className="er-tip" style={{ left: lineHover!.x + 14, top: lineHover!.y + 14 }}>{linkText(lineTip.link)}</div>}
-        {notice && <div className={notice.error ? 'er-notice error' : 'er-notice'} role="status">{notice.text}</div>}
-
-        <div className="er-legend-wrap er-overlay">
-          {legend && <Legend c={colours} />}
-          <button type="button" className="er-legend-btn" onClick={() => setLegend((l) => !l)} aria-expanded={legend}>{legend ? 'Hide notation' : 'Notation'}</button>
-        </div>
-
-        {boxes.length > 1 && (
-          <svg className="er-minimap" width={MINI_W} height={MINI_H} onPointerDown={(e) => { e.stopPropagation(); e.currentTarget.setPointerCapture(e.pointerId); miniMove(e) }}
-               onPointerMove={(e) => { if (e.buttons === 1) miniMove(e) }} aria-label="Overview: click to go there">
-            <rect width={MINI_W} height={MINI_H} rx={8} fill={colours.surface} fillOpacity={0.92} stroke={colours.border} />
-            {boxes.map((b) => { const p = at(b.id); const g = groupColour(look, b.id); return (
-              <rect key={b.id} x={miniOff.x + p.x * miniK} y={miniOff.y + p.y * miniK} width={Math.max(1.5, b.width * miniK)} height={Math.max(1.5, b.height * miniK)} rx={1}
-                    fill={g ?? colours.subtle} opacity={matches && !matches.has(b.id) ? 0.2 : 0.75} />
-            ) })}
-            <rect x={miniOff.x + (-view.x / view.k) * miniK} y={miniOff.y + (-view.y / view.k) * miniK} width={size.w / view.k * miniK} height={size.h / view.k * miniK}
-                  fill={colours.focus} fillOpacity={0.08} stroke={colours.focus} strokeWidth={1.2} rx={2} />
-          </svg>
-        )}
+      <div className="er-dock er-island">
+        <button type="button" className="er-icon-btn" onClick={() => zoomAt(1 / 1.25, size.w / 2, size.h / 2)} aria-label="Zoom out" title="Zoom out (−)"><MinusIcon /></button>
+        <button type="button" className="er-zoom" onClick={() => setView((v) => { const f = 1 / v.k; return { k: 1, x: size.w / 2 - (size.w / 2 - v.x) * f, y: size.h / 2 - (size.h / 2 - v.y) * f } })} title="Zoom to 100%">{Math.round(view.k * 100)}%</button>
+        <button type="button" className="er-icon-btn" onClick={() => zoomAt(1.25, size.w / 2, size.h / 2)} aria-label="Zoom in" title="Zoom in (+)"><PlusIcon /></button>
+        <span className="er-island-sep" />
+        <button type="button" className="er-icon-btn" onClick={fitView} aria-label="Fit to window" title="Fit to window (F)"><FitIcon /></button>
+        <button type="button" className="er-icon-btn" onClick={rearrange} disabled={Object.keys(moved).length === 0} aria-label="Arrange again" title="Arrange again: put the tables you moved back"><WandIcon /></button>
       </div>
+
+      <div className="er-corner">
+        {legend && <Legend c={colours} />}
+        <div className="er-corner-row">
+          <button type="button" className="er-legend-btn er-island" onClick={() => setLegend((l) => !l)} aria-expanded={legend}>{legend ? 'Hide notation' : 'Notation'}</button>
+          {diagram && (
+            <span className="er-stats er-island">
+              <span><b>{tables}</b> table{tables === 1 ? '' : 's'}{views ? <> · <b>{views}</b> view{views === 1 ? '' : 's'}</> : null} · <b>{keys}</b> key{keys === 1 ? '' : 's'}</span>
+            </span>
+          )}
+        </div>
+      </div>
+
+      {boxes.length > 1 && (
+        <svg className="er-minimap" width={MINI_W} height={MINI_H} onPointerDown={(e) => { e.currentTarget.setPointerCapture(e.pointerId); miniMove(e) }}
+             onPointerMove={(e) => { if (e.buttons === 1) miniMove(e) }} aria-label="Overview: click to go there">
+          {boxes.map((b) => { const p = at(b.id); const g = groupColour(look, b.id); return (
+            <rect key={b.id} x={miniOff.x + p.x * miniK} y={miniOff.y + p.y * miniK} width={Math.max(1.5, b.width * miniK)} height={Math.max(1.5, b.height * miniK)} rx={1.5}
+                  fill={g ?? colours.subtle} opacity={(matches && !matches.has(b.id)) ? 0.15 : b.id === selected ? 1 : 0.6} />
+          ) })}
+          <rect x={miniOff.x + (-view.x / view.k) * miniK} y={miniOff.y + (-view.y / view.k) * miniK} width={size.w / view.k * miniK} height={size.h / view.k * miniK}
+                fill={colours.focus} fillOpacity={0.1} stroke={colours.focus} strokeWidth={1.2} rx={3} />
+        </svg>
+      )}
+
+      {inspected && (
+        <Inspector box={inspected} lines={lines} boxById={boxById} colours={colours} accent={groupColour(look, inspected.id)}
+                   onClose={() => setSelected(null)} onGo={goTo} onOpen={() => onOpenTable(inspected.table.schema, inspected.table.name)} />
+      )}
       {menu && <ContextMenu x={menu.x} y={menu.y} onClose={() => setMenu(null)} items={menu.items} />}
     </div>
+  )
+}
+
+// The table picked: its columns and its links both ways (click one to go
+// there), with Open and Copy.
+function Inspector({ box, lines, boxById, colours: c, accent, onClose, onGo, onOpen }: {
+  box: Box; lines: Line[]; boxById: Map<string, Box>; colours: Colours; accent: string | null
+  onClose: () => void; onGo: (id: string) => void; onOpen: () => void
+}) {
+  const t = box.table
+  const cols = t.columns ?? []
+  const out = lines.filter((l) => l.from === box.id && l.to !== box.id)
+  const into = lines.filter((l) => l.to === box.id && l.from !== box.id)
+  const self = lines.filter((l) => l.from === box.id && l.to === box.id)
+  const [copied, setCopied] = useState(false)
+  useEffect(() => { setCopied(false) }, [box.id])
+  const name = (id: string) => { const b = boxById.get(id); return b ? (b.table.outside ? `${b.table.schema}.${b.table.name}` : b.table.name) : id }
+  const link = (l: Line, other: string, dir: 'out' | 'in') => (
+    <li key={l.id}>
+      <button type="button" className="er-insp-link" onClick={() => onGo(other)} title={linkText(l.link)}>
+        <span className="er-insp-arrow" aria-hidden="true">{dir === 'out' ? '→' : '←'}</span>
+        <span className="er-insp-link-main">
+          <span className="er-insp-link-table">{name(other)}</span>
+          <span className="er-insp-link-cols">{dir === 'out' ? `${(l.link.fromColumns ?? []).join(', ')} → ${(l.link.toColumns ?? []).join(', ')}` : `${(l.link.fromColumns ?? []).join(', ')} → ${(l.link.toColumns ?? []).join(', ')}`}</span>
+        </span>
+        <span className="er-insp-card">{l.link.unique ? '1:1' : dir === 'out' ? 'N:1' : '1:N'}</span>
+      </button>
+    </li>
+  )
+  return (
+    <aside className="er-inspector" aria-label={`${t.name}: details`} style={{ ['--er-accent' as string]: accent ?? c.muted }}>
+      <header className="er-insp-head">
+        <div className="er-insp-title">
+          <span className="er-insp-kind">{t.kind}{t.outside ? ' · another schema' : ''}</span>
+          <h3>{t.name}</h3>
+          <span className="er-insp-schema">{t.schema}</span>
+        </div>
+        <button type="button" className="er-icon-btn" aria-label="Close" title="Close (Esc)" onClick={onClose}><XIcon /></button>
+      </header>
+      <div className="er-insp-facts">
+        <span><b>{cols.length}</b> column{cols.length === 1 ? '' : 's'}</span>
+        {hasRows(t.estimatedRows) && <span><b>~{compact(t.estimatedRows!)}</b> rows</span>}
+        <span><b>{out.length + into.length + self.length}</b> link{out.length + into.length + self.length === 1 ? '' : 's'}</span>
+      </div>
+      {t.comment && <p className="er-insp-comment">{t.comment}</p>}
+      <div className="er-insp-actions">
+        <button type="button" className="btn btn-primary btn-sm" onClick={onOpen}>Open table</button>
+        <button type="button" className="btn btn-secondary btn-sm" onClick={() => { navigator.clipboard?.writeText(t.qualifiedName).then(() => setCopied(true), () => {}) }}>{copied ? 'Copied' : 'Copy name'}</button>
+      </div>
+      <div className="er-insp-body">
+        {out.length > 0 && (<section><h4>Points to</h4><ul>{out.map((l) => link(l, l.to, 'out'))}</ul></section>)}
+        {into.length > 0 && (<section><h4>Pointed at by</h4><ul>{into.map((l) => link(l, l.from, 'in'))}</ul></section>)}
+        {self.length > 0 && (<section><h4>Points to itself</h4><ul>{self.map((l) => <li key={l.id} className="er-insp-self">{(l.link.fromColumns ?? []).join(', ')} → {(l.link.toColumns ?? []).join(', ')}</li>)}</ul></section>)}
+        <section>
+          <h4>Columns</h4>
+          <ul className="er-insp-cols">
+            {cols.map((col) => (
+              <li key={col.name} title={col.comment || undefined}>
+                <span className={`er-insp-badge ${col.primaryKey ? 'pk' : col.foreign ? 'fk' : col.unique ? 'uq' : col.nullable ? 'null' : 'plain'}`}>{col.primaryKey ? 'PK' : col.foreign ? 'FK' : col.unique ? 'UQ' : ''}</span>
+                <span className="er-insp-col">{col.name}</span>
+                <span className="er-insp-type">{col.type}{col.nullable ? '' : ' · not null'}</span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      </div>
+    </aside>
   )
 }
 

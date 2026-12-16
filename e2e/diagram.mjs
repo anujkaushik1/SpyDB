@@ -17,7 +17,8 @@ export default async function diagramTest(p, { shots, pg }) {
   // The diagram's own mouse: no scrolling into view (that would move the canvas), real events at a point.
   const pointOf = (js, fx = 0.5, fy = 0.3) => evaluate(`(() => { const el = (${js}); if (!el) return null; const r = el.getBoundingClientRect(); return { x: r.x + r.width * ${fx}, y: r.y + r.height * ${fy} } })()`)
   const mouse = (type, at, extra = {}) => send('Input.dispatchMouseEvent', { type, x: at.x, y: at.y, button: 'left', buttons: type === 'mouseMoved' ? 0 : 1, clickCount: 1, ...extra })
-  const emptySpot = () => evaluate(`(() => { const r = document.querySelector('.er-canvas').getBoundingClientRect(); return { x: r.x + 30, y: r.y + 30 } })()`)
+  // A spot of bare canvas: no table, no line, no floating bar over it.
+  const emptySpot = () => evaluate(`(() => { const c = document.querySelector('.er-canvas'); const r = c.getBoundingClientRect(); for (let y = r.y + 80; y < r.bottom - 80; y += 20) for (let x = r.x + 20; x < r.right - 20; x += 20) { const el = document.elementFromPoint(x, y); if (el && c.contains(el) && !el.closest('[data-table], [data-line]')) return { x, y } } return null })()`)
   const level = (name) => click(`[...document.querySelectorAll('.er-levels button')].find((b) => b.innerText === ${JSON.stringify(name)})`)
 
   // ----- Connect, then the schema's menu: ER diagram -----
@@ -31,7 +32,7 @@ export default async function diagramTest(p, { shots, pg }) {
   const drawn = await waitFor(`document.querySelectorAll('.er-svg [data-table]').length === 7`, 15000)
   check('the schema’s menu opens its diagram in a tab: 7 boxes (6 tables, 1 view)', drawn && (await active()) === title,
     [await active(), await evaluate(`[...document.querySelectorAll('.er-svg [data-table]')].map((b) => b.dataset.table)`)])
-  check('the toolbar counts tables, views and keys', await waitFor(`document.querySelector('.er-stats')?.innerText === '7 tables (1 view) · 5 keys'`), await evaluate(`document.querySelector('.er-stats')?.innerText`))
+  check('the toolbar counts tables, views and keys', await waitFor(`document.querySelector('.er-stats')?.innerText === '7 tables · 1 view · 5 keys'`), await evaluate(`document.querySelector('.er-stats')?.innerText`))
   check('a line for each foreign key', (await evaluate(`document.querySelectorAll('.er-svg [data-line]').length`)) === 5, await evaluate(`[...document.querySelectorAll('.er-svg [data-line]')].map((l) => l.dataset.line)`))
   // order_lines → customers jumps over the column of orders: it runs level through a lane there.
   const lane = await evaluate(`document.querySelector('.er-svg [data-line="${S}.order_lines|order_lines_customer_id_fkey"] path')?.getAttribute('d') ?? ''`)

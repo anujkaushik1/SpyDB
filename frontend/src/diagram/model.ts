@@ -16,7 +16,7 @@ export const HEADER = 44 // a box's title bar
 export const ROW = 24 // one column's line
 export const MORE = 24 // the "+ 12 more" line
 export const PAD = 12 // inside a box, left and right
-export const ICON = 18 // a row's key mark
+export const ICON = 30 // a row's key badge (PK, FK, UQ) and the gap after it
 export const MIN_WIDTH = 200
 export const MAX_WIDTH = 380
 
