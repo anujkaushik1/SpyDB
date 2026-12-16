@@ -13,7 +13,7 @@ func TestTableAnalytics(t *testing.T) {
 	s := connectForTest(t)
 	exec(t, s,
 		"DROP TABLE IF EXISTS spydb_test.an_events", "DROP TABLE IF EXISTS spydb_test.an_events_old",
-		"CREATE TABLE spydb_test.an_events (id UInt32, kind String, at Date) ENGINE = MergeTree PARTITION BY toYYYYMM(at) ORDER BY id",
+		"CREATE TABLE spydb_test.an_events (id UInt32, kind String, at Date) ENGINE = MergeTree PARTITION BY toYYYYMM(at) ORDER BY id SETTINGS min_bytes_for_wide_part = 0", // wide parts: a compact part has no size per column
 		"CREATE TABLE spydb_test.an_events_old (id UInt32) ENGINE = MergeTree ORDER BY id",
 		"INSERT INTO spydb_test.an_events SELECT number, toString(number % 7), toDate('2025-01-01') + number % 60 FROM numbers(5000)",
 		"INSERT INTO spydb_test.an_events SELECT number + 5000, 'x', toDate('2025-03-01') FROM numbers(10)",
@@ -38,6 +38,14 @@ func TestTableAnalytics(t *testing.T) {
 	}
 	if len(a.Columns) != 3 || a.Columns[0].Bytes < a.Columns[2].Bytes {
 		t.Fatalf("columns: %+v", a.Columns)
+	}
+	// A server whose settings have no query_log (ClickHouse's own Mac download, run as is): a note, no numbers.
+	if scalar(t, s, "EXISTS TABLE system.query_log") != "1" {
+		if !strings.Contains(a.LogNote, "keeps no query log") || len(a.Kinds) != 0 || a.Kinds == nil {
+			t.Fatalf("no query_log: note %q, kinds %v", a.LogNote, a.Kinds)
+		}
+		t.Log("this server has no system.query_log: the query numbers weren't checked")
+		return
 	}
 	if a.LogNote != "" {
 		t.Fatalf("the log wasn't read: %s", a.LogNote)

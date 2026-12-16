@@ -211,7 +211,7 @@ func kindGroup(kind string) string {
 func logNote(err error) string {
 	msg := toQueryError(err).Message
 	switch {
-	case strings.Contains(msg, "UNKNOWN_TABLE") || strings.Contains(msg, "query_log") && strings.Contains(msg, "doesn't exist"):
+	case strings.Contains(msg, "UNKNOWN_TABLE") || strings.Contains(msg, "query_log") && (strings.Contains(msg, "doesn't exist") || strings.Contains(msg, "Unknown table")):
 		return "ClickHouse keeps no query log here (system.query_log is missing: query_log is off in the server's settings), so there are no query numbers."
 	case strings.Contains(msg, "ACCESS_DENIED") || strings.Contains(msg, "Not enough privileges"):
 		return "This user can’t read system.query_log, so there are no query numbers. A grant of SELECT on system.query_log gives them."

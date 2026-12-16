@@ -79,9 +79,17 @@ export default async function analyticsTest(p, { shots, pg, sql }) {
   await waitFor(`document.querySelector('.tab.active .tab-title')?.innerText === 'spydb_ui_test' && ${pane}?.querySelectorAll('.grid-wrap tbody tr').length > 0`, 15000)
   await switchTo('Analytics')
   check('CH · Analytics: 20 rows, the size, the parts', await waitFor(`${tile('Rows')}?.querySelector('.mon-tile-value')?.innerText === '20' && !!(${tile('Size on disk')}) && !!(${tile('Parts')})`, 20000), await evaluate(`${ta}?.innerText.slice(0, 400)`))
-  check('CH · the read queries from the log, and the one this tab ran', await waitFor(`Number((${tile('Read queries')})?.querySelector('.mon-tile-value')?.innerText ?? 0) >= 2`, 15000), await tileValue('Read queries'))
-  check('CH · the queries list has the probe', await waitFor(`[...(${ta})?.querySelectorAll('.ta-queries tbody tr') ?? []].some((r) => r.innerText.includes('n > 0'))`, 15000), await evaluate(`${ta}?.querySelector('[aria-label="Queries on this table"]')?.innerText.slice(0, 300)`))
-  check('CH · columns by size', await waitFor(`(${ta})?.querySelector('[aria-label="Columns by size"]')?.innerText.includes('wide1')`), null)
+  // ClickHouse's own Mac download, run as is, has no query_log: then a note says so.
+  if (await ch('EXISTS TABLE system.query_log') === '1') {
+    check('CH · the read queries from the log, and the one this tab ran', await waitFor(`Number((${tile('Read queries')})?.querySelector('.mon-tile-value')?.innerText ?? 0) >= 2`, 15000), await tileValue('Read queries'))
+    check('CH · the queries list has the probe', await waitFor(`[...(${ta})?.querySelectorAll('.ta-queries tbody tr') ?? []].some((r) => r.innerText.includes('n > 0'))`, 15000), await evaluate(`${ta}?.querySelector('[aria-label="Queries on this table"]')?.innerText.slice(0, 300)`))
+  } else {
+    check('CH · no query_log on this server: a note says so, no raw error', await waitFor(`/keeps no query log/.test(${ta}?.innerText ?? '') && !/Couldn’t read system.query_log/.test(${ta}?.innerText ?? '')`, 15000), await evaluate(`${ta}?.innerText.slice(0, 500)`))
+  }
+  // Sizes per column exist only for wide parts; this small table's parts are compact.
+  const wide = await ch(`SELECT count() FROM system.parts WHERE database = 'spydb_ui' AND table = 'spydb_ui_test' AND active AND part_type = 'Wide'`)
+  if (wide !== '0') check('CH · columns by size', await waitFor(`(${ta})?.querySelector('[aria-label="Columns by size"]')?.innerText.includes('wide1')`), null)
+  else check('CH · compact parts: no column sizes, so no Columns panel', await evaluate(`!(${ta})?.querySelector('[aria-label="Columns by size"]')`), null)
   await evaluate(`(() => { const s = ${ta}.querySelector('.ta-window'); const set = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set; set.call(s, '168'); s.dispatchEvent(new Event('change', { bubbles: true })) })()`)
   check('CH · the window: last 7 days', await waitFor(`${ta}?.querySelector('.ta-sub')?.innerText.includes('last 7 days')`, 15000), await evaluate(`${ta}?.querySelector('.ta-sub')?.innerText`))
   await sleep(300)
