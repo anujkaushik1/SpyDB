@@ -41,9 +41,36 @@ export default async function diagramTest(p, { shots, pg }) {
   check('the view is drawn dashed; customers shows its rows estimate', await evaluate(`${box('v_orders')}.querySelector('rect[stroke-dasharray]') !== null && ${box('customers')}.textContent.includes('~')`), null)
   await shot(`${shots}/1-diagram.png`)
 
+  // ----- Full view: the diagram opens over the whole window (the sidebar's and the tabs' room too) -----
+  const fullNow = () => evaluate(`(() => { const e = document.querySelector('.er'); const r = e.getBoundingClientRect(); return { full: e.classList.contains('er-full'), left: Math.round(r.left), sidebarCovered: document.elementFromPoint(150, 300)?.closest('.er') !== null } })()`)
+  check('the diagram opens in full view, over the sidebar', await waitFor(`document.querySelector('.er')?.classList.contains('er-full')`) && (await fullNow()).left === 0 && (await fullNow()).sidebarCovered, await fullNow())
+  for (const [theme, name] of [['light', '1b-full-light'], ['', '1c-full-no-titlebar']]) {
+    const was = await evaluate(`[document.documentElement.dataset.theme ?? '', document.documentElement.dataset.platform ?? '']`)
+    if (theme) await evaluate(`document.documentElement.dataset.theme = 'light'`)
+    else await evaluate(`document.documentElement.dataset.platform = 'linux'`)
+    await sleep(450)
+    await shot(`${shots}/${name}.png`)
+    await evaluate(`document.documentElement.dataset.theme = ${JSON.stringify(was[0])}; document.documentElement.dataset.platform = ${JSON.stringify(was[1])}`)
+  }
+  // The icon's hover label says what it does.
+  await mouse('mouseMoved', await pointOf(`document.querySelector('.er-full-btn')`, 0.5, 0.5))
+  check('pointing at the full view icon shows its label', await waitFor(`document.querySelector('.tip.on')?.innerText.startsWith('Exit full view')`, 3000), await evaluate(`document.querySelector('.tip')?.innerText ?? null`))
+  await shot(`${shots}/1d-tooltip.png`)
+  await click(`document.querySelector('.er-full-btn')`)
+  check('the full view button goes back to the normal view: the sidebar shows', await waitFor(`!document.querySelector('.er').classList.contains('er-full')`) && !(await fullNow()).sidebarCovered, await fullNow())
+  await click(`document.querySelector('.er-full-btn')`)
+  check('…and to full view again', await waitFor(`document.querySelector('.er').classList.contains('er-full')`), null)
+  const spot = await emptySpot() // the canvas, off any table (a click on a table picks it, and Esc would clear that first)
+  await mouse('mousePressed', spot); await mouse('mouseReleased', spot)
+  await key('Escape')
+  check('Esc on the diagram, with nothing to clear, leaves full view', await waitFor(`!document.querySelector('.er').classList.contains('er-full')`), null)
+  await click(`document.querySelector('.er-full-btn')`)
+  await waitFor(`document.querySelector('.er').classList.contains('er-full')`)
+
   // ----- Point at a table: its links light up -----
   await mouse('mouseMoved', await pointOf(box('customers'), 0.5, 0.1))
   check('pointing at customers lights its 3 links', await waitFor(`document.querySelectorAll('.er-svg .er-line-hot').length === 3`), await evaluate(`document.querySelectorAll('.er-svg .er-line-hot').length`))
+  check('…and the other tables stay as they are (none faded)', (await evaluate(`document.querySelectorAll('.er-svg .er-veil').length`)) === 0, await evaluate(`document.querySelectorAll('.er-svg .er-veil').length`))
   await mouse('mouseMoved', await emptySpot())
   check('…and they go out when the pointer leaves', await waitFor(`document.querySelectorAll('.er-svg .er-line-hot').length === 0`), null)
 
@@ -58,9 +85,10 @@ export default async function diagramTest(p, { shots, pg }) {
   // ----- Search -----
   await click(`document.querySelector('.er-search input')`)
   await type('lines')
-  check('search finds order_lines; the others are dimmed', await waitFor(`document.querySelector('.er-search-count')?.innerText === '1' && ${box('customers')}.getAttribute('opacity') === '0.22' && ${box('order_lines')}.getAttribute('opacity') === '1'`), await evaluate(`document.querySelector('.er-search-count')?.innerText`))
+  check('search finds order_lines; the others are dimmed', await waitFor(`document.querySelector('.er-search-count')?.innerText === '1' && !!${box('customers')}.querySelector('.er-veil') && !${box('order_lines')}.querySelector('.er-veil')`), await evaluate(`document.querySelector('.er-search-count')?.innerText`))
+  await shot(`${shots}/1e-search.png`)
   await key('Escape')
-  check('Esc clears the search', await waitFor(`!document.querySelector('.er-search-count') && ${box('customers')}.getAttribute('opacity') === '1'`), null)
+  check('Esc clears the search (full view stays)', await waitFor(`!document.querySelector('.er-search-count') && !${box('customers')}.querySelector('.er-veil')`) && await evaluate(`document.querySelector('.er').classList.contains('er-full')`), null)
 
   // ----- The notation -----
   await click(`document.querySelector('.er-legend-btn')`)

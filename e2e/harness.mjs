@@ -50,7 +50,11 @@ export function startServer(name, args = [], extraEnv = {}) {
 
 export function startChrome(name) {
   const flags = ['--headless=new', `--remote-debugging-port=${debugPort}`, `--user-data-dir=${join(work, name, 'chrome')}`,
-    '--no-first-run', '--no-default-browser-check', '--disable-extensions', '--window-size=1280,860', 'about:blank']
+    '--no-first-run', '--no-default-browser-check', '--disable-extensions', '--window-size=1280,860',
+    // No slowing down of a page in the background (the share suite's second app) or of an idle Chrome:
+    // a slowed page answers the test's input late, or not for minutes.
+    '--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows',
+    'about:blank']
   if (process.platform === 'linux') flags.unshift('--no-sandbox')
   return spawn(chrome, flags, { stdio: 'ignore' })
 }

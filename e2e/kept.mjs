@@ -20,7 +20,7 @@ function steps(p) {
       if (await waitFor(`!!document.querySelector('.save-query[role="alertdialog"] .btn-danger')`, 900)) await click(`document.querySelector('.save-query[role="alertdialog"] .btn-danger')`)
       await waitFor(`!document.querySelector('.tabbar .tab')`)
     },
-    showTables: () => click(`[...document.querySelectorAll('.rail-btn')].find((b) => b.title === 'Tables & views' || b.title === 'Tables')`),
+    showTables: () => click(`[...document.querySelectorAll('.rail-btn')].find((b) => ['Tables & views', 'Tables'].includes(b.title || b.dataset.tip)) /* a hover label sets the title aside: data-tip keeps it */`),
     openHistory: async () => { await click(`document.querySelector('.rail-history')`); await waitFor(`!!document.querySelector('.hist-panel') && !!document.querySelector('.hist-list')`) },
     items: () => evaluate(`[...document.querySelectorAll('.hist-item')].map((li) => ({ sql: [...li.querySelectorAll('.hist-line')].map((l) => l.innerText).join('\\n'), rows: li.querySelector('.hist-rows')?.innerText ?? '', error: li.querySelector('.hist-error')?.innerText ?? '', when: li.querySelector('.hist-when')?.innerText.trim() ?? '', duration: li.querySelector('.hist-duration')?.innerText ?? '', label: li.querySelector('.sq-db')?.innerText ?? '' }))`),
     // The shown tab's editor: its whole text, and a run of new text in it.

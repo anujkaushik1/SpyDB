@@ -7,13 +7,13 @@
 // the toolbar to zoom. Drag a table to move it (kept with the tab). Point at
 // a table to light up its links; click to keep them lit; double-click to
 // open it. Search finds a table, Enter goes to the next one.
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { FileService } from '../../bindings/github.com/anujkaushik1/SpyDB'
 import { DBService, type Diagram } from '../../bindings/github.com/anujkaushik1/SpyDB/postgres'
 import { errorMessage } from '../Banner'
 import ContextMenu, { type MenuItem } from '../ContextMenu'
-import { DiagramIcon, DownloadIcon, FitIcon, MinusIcon, PlusIcon, RefreshIcon, SearchIcon, Spinner, WandIcon, XIcon } from '../icons'
+import { DiagramIcon, DownloadIcon, ExpandIcon, FitIcon, MinusIcon, PlusIcon, RefreshIcon, SearchIcon, ShrinkIcon, Spinner, WandIcon, XIcon } from '../icons'
 import { edgeKey, layoutDiagram, type Bend, type Point } from './layout'
 import {
   buildBoxes, buildLines, childEnd, compact, fit, GROUP_COLOURS, groupsOf, HEADER, ICON, LEVELS, linkText, MORE, neighboursOf, PAD,
@@ -87,21 +87,27 @@ function useMeasure(c: Colours): Measure {
 }
 
 // ----- The SVG: boxes and lines (also rendered alone for Export) -----
-type Look = {
-  boxes: Box[]; lines: Line[]; at: (id: string) => Point; bendsOf: (line: Line) => Bend[] | undefined; groups: Map<string, number>; colours: Colours; measure: Measure
+// Base: what changes seldom (the theme, the zoom step, the groups). Each box and line is drawn again
+// only when Base or its own state changes, so a pan or a zoom only moves the drawing.
+type Base = {
+  groups: Map<string, number>; colours: Colours; measure: Measure
   multiSchema: boolean
+  zoom: number // a step of the zoom, for the level of detail (1 when exported)
+  live: boolean // in the window (hover marks, titles) or exported
+  soft: boolean // soft (blurred) shadows: not for a big diagram, where they would slow every frame
+  motion: boolean // the lit lines' moving dashes: not for a big diagram either
+}
+type Look = Base & {
+  boxes: Box[]; lines: Line[]; at: (id: string) => Point; bendsOf: (line: Line) => Bend[] | undefined
   hot: Set<string> | null // the tables lit (a pointed or picked table and its neighbours); null: none
   hotLines: Set<string> | null
   matches: Set<string> | null // search matches; null: no search
   picked: string | null
   lineHover: string | null
-  zoom: number // for the level of detail (1 when exported)
   visible: { x0: number; y0: number; x1: number; y1: number } | null // only boxes in here (null: all)
-  live: boolean // in the window (hover marks, titles) or exported
-  soft: boolean // soft (blurred) shadows: not for a huge diagram, where they would slow every frame
 }
 
-function groupColour(look: Look, id: string): string | null {
+function groupColour(look: Base, id: string): string | null {
   const g = look.groups.get(id)
   return g === undefined ? null : GROUP_COLOURS[g % GROUP_COLOURS.length]
 }
@@ -153,26 +159,20 @@ function KeyBadge({ x, y, col, c }: { x: number; y: number; col: { primaryKey: b
 
 const RADIUS = 12
 
-function TableBox({ box, look }: { box: Box; look: Look }) {
+// A box's own state, worked out by DiagramShapes. hotRows: the lit columns, joined by \0.
+type BoxState = { x: number; y: number; dim: boolean; picked: boolean; lit: boolean; matched: boolean; hotRows: string }
+
+const TableBox = memo(function TableBox({ box, look, x, y, dim, picked, lit, matched, hotRows: hotRowsKey }: { box: Box; look: Base } & BoxState) {
   const c = look.colours
-  const at = look.at(box.id)
+  const at = { x, y }
   const t = box.table
   const g = look.groups.get(box.id)
   const accent = groupColour(look, box.id) ?? c.muted
-  const dim = (look.hot && !look.hot.has(box.id)) || (look.matches && !look.matches.has(box.id))
-  const picked = look.picked === box.id
-  const lit = !!look.hot?.has(box.id) && !picked
-  const matched = !!look.matches?.has(box.id)
   const isView = t.kind === 'view' || t.kind === 'materialized view'
   const w = box.width, h = box.height
   const small = look.zoom < DETAIL_ZOOM
   const showSchema = t.outside || look.multiSchema
-  const hotRows = new Set<string>()
-  if (look.hotLines) for (const l of look.lines) {
-    if (!look.hotLines.has(l.id)) continue
-    if (l.from === box.id) for (const col of l.link.fromColumns ?? []) hotRows.add(col)
-    if (l.to === box.id) for (const col of l.link.toColumns ?? []) hotRows.add(col)
-  }
+  const hotRows = new Set(hotRowsKey ? hotRowsKey.split('\u0000') : [])
   const rowsLabel = hasRows(t.estimatedRows) ? `~${compact(t.estimatedRows!)}` : null
   const badgeW = rowsLabel ? look.measure(rowsLabel, 'small') + 16 : 0
   const titleX = PAD + 32
@@ -184,7 +184,7 @@ function TableBox({ box, look }: { box: Box; look: Look }) {
   const head = g === undefined ? 'url(#er-head-x)' : `url(#er-head-${g % GROUP_COLOURS.length})`
   const top = `M 0 ${HEADER} V ${RADIUS} A ${RADIUS} ${RADIUS} 0 0 1 ${RADIUS} 0 H ${w - RADIUS} A ${RADIUS} ${RADIUS} 0 0 1 ${w} ${RADIUS} V ${HEADER} Z`
   return (
-    <g transform={`translate(${at.x} ${at.y})`} opacity={dim ? 0.22 : 1} data-table={box.id} className={look.live ? 'er-box' : undefined}>
+    <g transform={`translate(${at.x} ${at.y})`} data-table={box.id} className={look.live ? 'er-box' : undefined}>
       {look.live && t.comment && <title>{`${t.schema}.${t.name} — ${t.comment}`}</title>}
       {/* The shadow: soft (a blur) for a diagram of a few hundred tables, a plain offset copy beyond. */}
       {look.soft
@@ -192,7 +192,7 @@ function TableBox({ box, look }: { box: Box; look: Look }) {
         : <rect x={0} y={3} width={w} height={h} rx={RADIUS} fill="#000" opacity={c.dark ? 0.3 : 0.07} />}
       {(lit || picked || matched) && (
         <rect x={-5} y={-5} width={w + 10} height={h + 10} rx={RADIUS + 5} fill="none"
-              stroke={picked ? c.focus : matched && !lit ? c.matview : accent} strokeOpacity={picked ? 0.35 : 0.28} strokeWidth={5} />
+              stroke={picked || (matched && !lit) ? c.focus : accent} strokeOpacity={picked ? 0.35 : matched && !lit ? 0.3 : 0.28} strokeWidth={picked ? 5 : matched && !lit ? 3.5 : 5} />
       )}
       <rect width={w} height={h} rx={RADIUS} fill={c.surface} stroke={picked ? c.focus : lit ? accent : c.border}
             strokeWidth={picked ? 2 : lit ? 1.5 : 1} strokeDasharray={isView ? '6 4' : undefined} />
@@ -243,19 +243,19 @@ function TableBox({ box, look }: { box: Box; look: Look }) {
           {box.rows.length === 0 ? `${box.hidden} column${box.hidden === 1 ? '' : 's'}, none a key` : `+ ${box.hidden} more column${box.hidden === 1 ? '' : 's'}`}
         </text>
       )}
+      {/* Faded by a search: a veil of the canvas's colour over the card, which stays solid (a see-through
+          card shows the lines and cards behind it through its text). */}
+      {dim && <rect className="er-veil" width={w} height={h} rx={RADIUS} fill={c.bg} opacity={c.dark ? 0.6 : 0.62} pointerEvents="none" />}
     </g>
   )
-}
+})
 
-function LinkPath({ line, look }: { line: Line; look: Look }) {
+type LineState = { from: Box; to: Box; fromAt: Point; toAt: Point; bends: Bend[] | undefined; hot: boolean; quiet: boolean; dim: boolean }
+
+const LinkPath = memo(function LinkPath({ line, look, from, to, fromAt, toAt, bends, hot, quiet, dim }: { line: Line; look: Base } & LineState) {
   const c = look.colours
-  const from = look.boxes.find((b) => b.id === line.from)!
-  const to = look.boxes.find((b) => b.id === line.to)!
-  const bends = look.bendsOf(line)
-  const r = (bends && routeThrough(from, look.at(from.id), line.fromRow, to, look.at(to.id), line.toRow, bends))
-    ?? route(from, look.at(from.id), line.fromRow, to, look.at(to.id), line.toRow)
-  const hot = look.hotLines?.has(line.id) || look.lineHover === line.id
-  const dim = (look.hotLines && !hot) || (look.matches && !(look.matches.has(line.from) || look.matches.has(line.to)))
+  const r = (bends && routeThrough(from, fromAt, line.fromRow, to, toAt, line.toRow, bends))
+    ?? route(from, fromAt, line.fromRow, to, toAt, line.toRow)
   // Each group's lines in its colour; lit, the focus colour, with a glow.
   const colour = hot ? c.focus : groupColour(look, line.from) ?? c.line
   const width = hot ? 2.2 : 1.4
@@ -263,10 +263,10 @@ function LinkPath({ line, look }: { line: Line; look: Look }) {
   const parent = parentEnd(r.end, r.endDir, line.link.nullable)
   const label = line.link.unique ? '1 : 1' : 'N : 1'
   return (
-    <g opacity={dim ? 0.1 : hot ? 1 : 0.62} data-line={line.id}>
+    <g opacity={hot ? 1 : dim ? 0.16 : quiet ? 0.34 : 0.62} data-line={line.id}>
       {hot && <path d={r.d} fill="none" stroke={colour} strokeWidth={8} strokeOpacity={0.16} strokeLinecap="round" />}
-      <path d={r.d} fill="none" stroke={colour} strokeWidth={width} className={look.live && hot ? 'er-line-hot' : undefined}
-            strokeDasharray={look.live && hot ? '6 5' : undefined} />
+      <path d={r.d} fill="none" stroke={colour} strokeWidth={width} className={look.live && look.motion && hot ? 'er-line-hot' : undefined}
+            strokeDasharray={look.live && look.motion && hot ? '6 5' : undefined} />
       <path d={child} stroke={colour} strokeWidth={width} fill="none" strokeLinecap="round" />
       <circle cx={r.start.x + r.startDir * (line.link.unique ? 20 : 21)} cy={r.start.y} r={3.6} fill={c.surface} stroke={colour} strokeWidth={width} />
       <path d={parent.bars} stroke={colour} strokeWidth={width} fill="none" strokeLinecap="round" />
@@ -278,7 +278,7 @@ function LinkPath({ line, look }: { line: Line; look: Look }) {
       {look.live && <path d={r.d} fill="none" stroke="transparent" strokeWidth={12} className="er-line-hit" />}
     </g>
   )
-}
+})
 
 // The gradients of the title bars (one per group colour, and one for the
 // lone tables) and the cards' soft shadow: in the drawing itself, so an
@@ -302,7 +302,8 @@ function ShapeDefs({ c }: { c: Colours }) {
   )
 }
 
-function DiagramShapes({ look }: { look: Look }) {
+// base: the Base part of look, the same object while it doesn't change (memo compares it).
+function DiagramShapes({ look, base }: { look: Look; base: Base }) {
   const v = look.visible
   const inView = (b: Box) => {
     if (!v) return true
@@ -312,11 +313,33 @@ function DiagramShapes({ look }: { look: Look }) {
   // Lit lines on top of the others, lit boxes on top of theirs.
   const lines = look.hotLines ? [...look.lines.filter((l) => !look.hotLines!.has(l.id)), ...look.lines.filter((l) => look.hotLines!.has(l.id))] : look.lines
   const boxes = look.boxes.filter(inView)
+  const byId = new Map(look.boxes.map((b) => [b.id, b]))
+  // The columns of the lit lines, by box.
+  const hotRows = new Map<string, string>()
+  if (look.hotLines) {
+    const rows = new Map<string, string[]>()
+    const add = (id: string, cols: string[] | null | undefined) => { if (cols?.length) rows.set(id, [...(rows.get(id) ?? []), ...cols]) }
+    for (const l of look.lines) if (look.hotLines.has(l.id)) { add(l.from, l.link.fromColumns); add(l.to, l.link.toColumns) }
+    for (const [id, cols] of rows) hotRows.set(id, cols.join('\u0000'))
+  }
   const ordered = look.hot ? [...boxes.filter((b) => !look.hot!.has(b.id)), ...boxes.filter((b) => look.hot!.has(b.id))] : boxes
   return (<>
     <ShapeDefs c={look.colours} />
-    <g>{lines.map((l) => <LinkPath key={l.id} line={l} look={look} />)}</g>
-    <g>{ordered.map((b) => <TableBox key={b.id} box={b} look={look} />)}</g>
+    <g>{lines.map((l) => {
+      const from = byId.get(l.from), to = byId.get(l.to)
+      if (!from || !to) return null
+      const hot = !!look.hotLines?.has(l.id) || look.lineHover === l.id
+      return <LinkPath key={l.id} line={l} look={base} from={from} to={to} fromAt={look.at(l.from)} toAt={look.at(l.to)} bends={look.bendsOf(l)}
+                       hot={hot} quiet={!!look.hotLines && !hot} dim={!!look.matches && !(look.matches.has(l.from) || look.matches.has(l.to))} />
+    })}</g>
+    <g>{ordered.map((b) => {
+      const p = look.at(b.id)
+      const picked = look.picked === b.id
+      return <TableBox key={b.id} box={b} look={base} x={p.x} y={p.y} picked={picked} lit={!!look.hot?.has(b.id) && !picked}
+                       // Only a search fades tables (the ones it doesn't match); a pointed or picked table lights
+                       // itself and its neighbours, and the rest stay as they are.
+                       dim={!!look.matches && !look.matches.has(b.id)} matched={!!look.matches?.has(b.id)} hotRows={hotRows.get(b.id) ?? ''} />
+    })}</g>
   </>)
 }
 
@@ -330,7 +353,10 @@ function diagramSvg(look: Look, bounds: { x: number; y: number; w: number; h: nu
       <rect width={W} height={H} fill={c.bg} />
       <text x={pad} y={pad - 8} fontFamily={c.fontUi} fontSize={15} fontWeight={600} fill={c.text}>{title}</text>
       <g transform={`translate(${pad - bounds.x} ${pad + 22 - bounds.y})`}>
-        <DiagramShapes look={{ ...look, hot: null, hotLines: null, matches: null, picked: null, lineHover: null, zoom: 1, visible: null, live: false }} />
+        {(() => {
+          const flat: Look = { ...look, hot: null, hotLines: null, matches: null, picked: null, lineHover: null, zoom: 1, visible: null, live: false, motion: false }
+          return <DiagramShapes look={flat} base={flat} />
+        })()}
       </g>
     </svg>,
   )
@@ -401,6 +427,9 @@ export default function DiagramTab({ schemas, allSchemas, level: initialLevel, m
   const [menu, setMenu] = useState<{ x: number; y: number; items: MenuItem[] } | null>(null)
   const [notice, setNotice] = useState<{ text: string; error: boolean } | null>(null)
   const [legend, setLegend] = useState(false)
+  // Full view: the diagram over the whole window (not the sidebar's and the tabs' room), as it opens.
+  const [full, setFull] = useState(true)
+  const refit = useRef(false) // full view switched: fit again once the canvas has its new size
   const [size, setSize] = useState({ w: 800, h: 600 })
   const canvas = useRef<HTMLDivElement>(null)
   const searchBox = useRef<HTMLInputElement>(null)
@@ -477,6 +506,27 @@ export default function DiagramTab({ schemas, allSchemas, level: initialLevel, m
     setSelected(id)
     return true
   }, [boxById, at, size])
+  useEffect(() => {
+    if (!refit.current || size.w < 50) return
+    refit.current = false
+    fitView()
+  }, [size]) // eslint-disable-line react-hooks/exhaustive-deps
+  const toggleFull = () => { refit.current = true; setFull((f) => !f) }
+  // Esc leaves full view, when it has nothing else to clear (a picked table, a search, a menu).
+  useEffect(() => {
+    if (!full || !shown) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.defaultPrevented) return
+      const t = e.target as HTMLElement
+      if (t.closest('input, textarea, [role="dialog"], [role="alertdialog"], .row-menu')) return
+      e.preventDefault()
+      refit.current = true
+      setFull(false)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [full, shown])
+
   // First drawn (and shown, so the canvas has a size): fit, or go to the table asked for.
   useEffect(() => {
     if (!diagram || !shown || size.w < 50 || fitted.current) return
@@ -585,7 +635,9 @@ export default function DiagramTab({ schemas, allSchemas, level: initialLevel, m
     else if (e.key === '-' || e.key === '_') { e.preventDefault(); zoomAt(1 / 1.2, ...mid()) }
     else if (e.key === 'f' && !e.metaKey && !e.ctrlKey) { e.preventDefault(); fitView() }
     else if (e.key === '/' && !e.metaKey && !e.ctrlKey) { e.preventDefault(); searchBox.current?.focus() }
-    else if (e.key === 'Escape') { setSelected(null); setSearch('') }
+    else if (e.key === 'Escape') {
+      if (selected || search || menu) { e.preventDefault(); setSelected(null); setSearch(''); setMenu(null) } // else full view goes (above)
+    }
     else if (e.key.startsWith('Arrow')) {
       e.preventDefault()
       const step = e.shiftKey ? 240 : 60
@@ -610,11 +662,21 @@ export default function DiagramTab({ schemas, allSchemas, level: initialLevel, m
   const hot = useMemo(() => (focusId && boxById.has(focusId) ? neighboursOf(focusId, lines) : null), [focusId, lines, boxById])
   const hotLines = useMemo(() => (focusId ? new Set(lines.filter((l) => l.from === focusId || l.to === focusId).map((l) => l.id)) : null), [focusId, lines])
 
-  const margin = 200 / view.k
-  const visible = { x0: -view.x / view.k - margin, y0: -view.y / view.k - margin, x1: (size.w - view.x) / view.k + margin, y1: (size.h - view.y) / view.k + margin }
+  // The zoom in steps (about 19% apart) for the level of detail: the boxes are drawn again at a step,
+  // not at each wheel tick. At full detail the zoom doesn't change the drawing at all.
+  const zoomStep = view.k >= DETAIL_ZOOM ? 1 : Math.min(DETAIL_ZOOM * 0.999, 2 ** (Math.round(Math.log2(view.k) * 4) / 4))
+  const big = boxes.length > 60
+  const base: Base = useMemo(() => ({ groups, colours, measure, multiSchema: picked.length > 1, zoom: zoomStep, live: true, soft: !big, motion: !big }),
+    [groups, colours, measure, picked.length, zoomStep, big])
+  // The boxes drawn: what is on screen and a screen round it, in screen-sized blocks, so a pan draws
+  // more boxes only when it crosses into the next block.
+  const tile = Math.max(size.w, size.h, 400) / 2 ** (Math.round(Math.log2(Math.max(view.k, 0.02)) * 4) / 4) // the zoom in steps too
+  const snap = (v: number, up: boolean) => (up ? Math.ceil(v / tile) : Math.floor(v / tile)) * tile
+  const vx0 = snap(-view.x / view.k - tile, false), vy0 = snap(-view.y / view.k - tile, false)
+  const vx1 = snap((size.w - view.x) / view.k + tile, true), vy1 = snap((size.h - view.y) / view.k + tile, true)
+  const visible = useMemo(() => ({ x0: vx0, y0: vy0, x1: vx1, y1: vy1 }), [vx0, vy0, vx1, vy1])
   const look: Look = {
-    boxes, lines, at, bendsOf, groups, colours, measure, multiSchema: picked.length > 1, hot, hotLines, matches,
-    picked: selected, lineHover: lineHover?.id ?? null, zoom: view.k, visible, live: true, soft: boxes.length <= 250,
+    ...base, boxes, lines, at, bendsOf, hot, hotLines, matches, picked: selected, lineHover: lineHover?.id ?? null, visible,
   }
 
   // ----- Export -----
@@ -665,7 +727,7 @@ export default function DiagramTab({ schemas, allSchemas, level: initialLevel, m
   const keys = lines.length
 
   return (
-    <div className={inspected ? 'er inspecting' : 'er'}>
+    <div className={`er${inspected ? ' inspecting' : ''}${full && shown ? ' er-full' : ''}`}>
       <div ref={canvas} className="er-canvas" tabIndex={0} aria-label="ER diagram" style={{ backgroundColor: colours.bg }}
            onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={() => { drag.current = null }}
            onPointerLeave={() => { if (!drag.current) { setHover(null); setLineHover(null) } }}
@@ -677,8 +739,8 @@ export default function DiagramTab({ schemas, allSchemas, level: initialLevel, m
             </pattern>
           </defs>
           {grid > 5 && <rect width="100%" height="100%" fill="url(#er-dots)" />}
-          <g transform={`translate(${view.x} ${view.y}) scale(${view.k})`} className={diagram ? 'er-stage' : undefined} key={pickedKey}>
-            <DiagramShapes look={look} />
+          <g transform={`translate(${view.x} ${view.y}) scale(${view.k})`} className={diagram && !big ? 'er-stage' : undefined} key={pickedKey}>
+            <DiagramShapes look={look} base={base} />
           </g>
         </svg>
 
@@ -714,6 +776,10 @@ export default function DiagramTab({ schemas, allSchemas, level: initialLevel, m
           ))}
         </div>
         <div className="er-island er-island-end">
+          <button type="button" className="er-icon-btn er-full-btn" onClick={toggleFull} aria-pressed={full}
+                  aria-label={full ? 'Exit full view' : 'Full view'} title={full ? 'Exit full view: show the sidebar and the tabs (Esc)' : 'Full view: the diagram over the whole window'}>
+            {full ? <ShrinkIcon /> : <ExpandIcon />}
+          </button>
           <button type="button" className="er-icon-btn" onClick={() => load(picked)} disabled={loading} aria-label="Read the schema again" title="Read the schema again">{loading ? <Spinner /> : <RefreshIcon />}</button>
           <button type="button" className="er-export" disabled={boxes.length === 0}
                   onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); setMenu({ x: r.right - 220, y: r.bottom + 6, items: [

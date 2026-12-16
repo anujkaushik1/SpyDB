@@ -79,6 +79,7 @@ import { NearbyProvider, useNearbyState } from './nearby/useNearby'
 import { NearbyButton } from './nearby/NearbyPanel'
 import SendDialog from './nearby/SendDialog'
 import NearbyCorner from './nearby/NearbyCorner'
+import Tooltips from './Tooltips'
 import { firstName } from './nearby/nearby'
 import type { Offer } from '../bindings/github.com/anujkaushik1/SpyDB/share'
 import { dynamoFilter, sqlFilter, type FindEngine, type Hit, type Outcome } from './valueSearch'
@@ -2184,6 +2185,7 @@ function App() {
       )}
       {nearby.compose && <SendDialog />}
       <NearbyCorner onOpen={acceptOffer} />
+      <Tooltips />
     </div>
     </NearbyProvider>
     </MarksProvider>
