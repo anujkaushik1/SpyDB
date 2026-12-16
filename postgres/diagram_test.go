@@ -25,7 +25,9 @@ func TestSchemaDiagram(t *testing.T) {
 		`CREATE TABLE spydb_er.events_2024 PARTITION OF spydb_er.events FOR VALUES FROM ('2024-01-01') TO ('2025-01-01')`,
 		`CREATE VIEW spydb_er.big_orders AS SELECT * FROM spydb_er.orders`,
 	)
-	t.Cleanup(func() { s.pool.Exec(context.Background(), `DROP SCHEMA spydb_er CASCADE; DROP SCHEMA spydb_er_ref CASCADE`) })
+	t.Cleanup(func() {
+		s.pool.Exec(context.Background(), `DROP SCHEMA spydb_er CASCADE; DROP SCHEMA spydb_er_ref CASCADE`)
+	})
 
 	d, err := s.SchemaDiagram(t.Context(), []string{"spydb_er", " "})
 	if err != nil {

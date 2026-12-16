@@ -6,8 +6,9 @@ import ExportMenu, { type ExportChoice } from './ExportMenu'
 import ImportDialog from './ImportDialog'
 import SqlEditor from './SqlEditor'
 import FieldPicker from './FieldPicker'
-import { BoltIcon, ChevronIcon, ChevronLeftIcon, CodeIcon, PlusIcon, RefreshIcon, SearchIcon, Spinner, UploadIcon, XIcon } from './icons'
+import { BoltIcon, ChartIcon, ChevronIcon, ChevronLeftIcon, CodeIcon, PlusIcon, RefreshIcon, SearchIcon, Spinner, UploadIcon, XIcon } from './icons'
 import TriggersDialog from './TriggersDialog'
+import TableAnalytics from './TableAnalytics'
 import type { SqlApi, TablePageLike } from './sqlApi'
 import { LIST_OPERATORS, linesAsList } from './filterList'
 import ColumnsPicker from './ColumnsPicker'
@@ -62,12 +63,13 @@ type Props = {
   refreshSignal?: number // ⌘R / Ctrl+R: a change reloads the rows, as ↻ does
   onView?: (view: GridView) => void // Compare: the rows loaded
   marks?: GridMarks // Compare: the differences to draw
+  onOpenSql?: (sql: string) => void // Analytics: a query's text in a new query tab
 }
 
 // One table or view: rows a page at a time with sorting and filters
 // (api.TableData). Clicking </> swaps the filter bar for a SQL editor;
 // the rows stay below until a query returns rows of its own.
-export default function TableTab({ api, table, tabId, preset, onSchemaChange, onDirtyChange, onFollow, onFiltersChange, onViewChange, refreshSignal, onView, marks }: Props) {
+export default function TableTab({ api, table, tabId, preset, onSchemaChange, onDirtyChange, onFollow, onFiltersChange, onViewChange, refreshSignal, onView, marks, onOpenSql }: Props) {
   const [sqlMode, setSqlMode] = useState(false)
   // Unsaved edits in the table's rows and in query results, shown as a dot on the tab.
   const [rowsDirty, setRowsDirty] = useState(false)
@@ -116,6 +118,7 @@ export default function TableTab({ api, table, tabId, preset, onSchemaChange, on
           onDirtyChange={setRowsDirty}
           onView={onView}
           marks={marks}
+          onOpenSql={onOpenSql}
         />
       )}
     </SqlEditor>
@@ -140,9 +143,10 @@ type TableViewProps = {
   onDirtyChange: (dirty: boolean) => void
   onView?: (view: GridView) => void
   marks?: GridMarks
+  onOpenSql?: (sql: string) => void
 }
 
-function TableView({ api, table, tabId, preset, onFollow, onFiltersChange, onViewChange, onImported, toggle, reloadSignal, top, notice, results, showResults, onDirtyChange, onView, marks }: TableViewProps) {
+function TableView({ api, table, tabId, preset, onFollow, onFiltersChange, onViewChange, onImported, toggle, reloadSignal, top, notice, results, showResults, onDirtyChange, onView, marks, onOpenSql }: TableViewProps) {
   const { keyOf } = useShortcuts() // the keys set in Keyboard shortcuts, for the hints
   const [importOpen, setImportOpen] = useState(false)
   const [page, setPage] = useState(0)
@@ -157,6 +161,17 @@ function TableView({ api, table, tabId, preset, onFollow, onFiltersChange, onVie
   // Postgres: the table's triggers (their count on the Triggers button), read
   // when the tab opens; the Triggers panel shows and changes them.
   const canTrigger = api.engine === 'postgres' && table.kind !== 'materialized view'
+  // Rows | Analytics (TableAnalytics.tsx): Postgres and ClickHouse keep numbers about a table; not in Compare.
+  const canAnalyze = (api.engine === 'postgres' || api.engine === 'clickhouse') && !marks
+  const [analytics, setAnalytics] = useState(false)
+  const showAnalytics = canAnalyze && analytics && !top
+  const viewSwitch = canAnalyze && (
+    <span className="view-switch" role="tablist" aria-label="Show">
+      <button type="button" role="tab" aria-selected={!analytics} className={!analytics ? 'active' : ''} onClick={() => setAnalytics(false)}>Rows</button>
+      <button type="button" role="tab" aria-selected={analytics} className={analytics ? 'active' : ''} onClick={() => setAnalytics(true)}
+              title="How much this table is read and written, its heaviest and slowest queries, its size and indexes"><ChartIcon /> Analytics</button>
+    </span>
+  )
   const [triggers, setTriggers] = useState<Trigger[] | null>(null)
   const [triggersOpen, setTriggersOpen] = useState(false)
   useEffect(() => {
@@ -429,6 +444,7 @@ function TableView({ api, table, tabId, preset, onFollow, onFiltersChange, onVie
                   <BoltIcon /> Triggers{triggers && triggers.length > 0 && <span className="sidebar-count">{triggers.length}</span>}
                 </button>
               )}
+              {viewSwitch}
             </>
           )}
         </div>
@@ -538,6 +554,16 @@ function TableView({ api, table, tabId, preset, onFollow, onFiltersChange, onVie
     </div>
   )
 
+  if (showAnalytics) {
+    return (
+      <div className="table-view">
+        <div className="filter-bar analytics-bar"><div className="filter-row">{toggle}{viewSwitch}</div></div>
+        {/* The rows stay (hidden): their filters, page and edits are there when you go back. */}
+        <div hidden>{rowsView}</div>
+        <TableAnalytics engine={api.engine as 'postgres' | 'clickhouse'} table={table} onOpenSql={onOpenSql} />
+      </div>
+    )
+  }
   return (
     <div className="table-view">
       {top ?? filterBar}

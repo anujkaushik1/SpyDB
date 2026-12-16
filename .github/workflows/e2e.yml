@@ -64,7 +64,8 @@ jobs:
       - name: "Ubuntu: Postgres, DynamoDB Local, ClickHouse, MongoDB and Redis in Docker"
         if: runner.os == 'Linux'
         run: |
-          docker run -d --name pg -p 5432:5432 -e POSTGRES_HOST_AUTH_METHOD=trust postgres:16
+          # pg_stat_statements loaded here (not on Windows and Mac): the tests read its numbers on Ubuntu, its "how to add it" note elsewhere.
+          docker run -d --name pg -p 5432:5432 -e POSTGRES_HOST_AUTH_METHOD=trust postgres:16 -c shared_preload_libraries=pg_stat_statements
           docker run -d --name ddb -p 8000:8000 amazon/dynamodb-local:latest -jar DynamoDBLocal.jar -inMemory -sharedDb # one database for every access key, as on the other runners
           # SKIP_USER_SETUP keeps the image's own users.xml: the default user, no password, from any address
           # (the app and the tests reach the container from Docker's bridge, not from localhost).
@@ -161,6 +162,10 @@ jobs:
           redis_up || echo "Redis: no answer"
           exit 1
 
+      - name: "Ubuntu: pg_stat_statements in the test database"
+        if: runner.os == 'Linux'
+        run: psql -h localhost -U postgres -d postgres -c 'CREATE EXTENSION IF NOT EXISTS pg_stat_statements'
+
       # ----- Build ----------------------------------------------------------------
       - name: "Ubuntu: window libraries (to build against)"
         if: runner.os == 'Linux'
@@ -200,7 +205,7 @@ jobs:
       - name: The app in Chrome (e2e/run.mjs)
         if: ${{ !cancelled() }} # even if a Go test failed: this says what works for a person
         run: |
-          if [ "$RUNNER_OS" = Windows ]; then node e2e/run.mjs postgres diagram dynamo mongo redis reopen duckdb; else node e2e/run.mjs; fi
+          if [ "$RUNNER_OS" = Windows ]; then node e2e/run.mjs postgres diagram analytics dynamo mongo redis reopen duckdb; else node e2e/run.mjs; fi
 
       - name: "Ubuntu: the real window opens, on a virtual screen"
         if: ${{ !cancelled() && runner.os == 'Linux' }}

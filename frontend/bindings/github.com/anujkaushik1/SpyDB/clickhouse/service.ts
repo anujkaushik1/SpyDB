@@ -240,6 +240,13 @@ export function SwitchDatabase(database: string): $CancellablePromise<$models.Co
 }
 
 /**
+ * TableAnalytics reads one table's numbers over the last hours (1 to 720).
+ */
+export function TableAnalytics(schema: string, table: string, hours: number): $CancellablePromise<$models.TableAnalytics> {
+    return $Call.ByID(3220978124, schema, table, hours);
+}
+
+/**
  * TableData returns one page of a table or view, sorted and filtered.
  * Wails cancels ctx when the frontend cancels the call.
  */

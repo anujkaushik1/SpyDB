@@ -3,7 +3,7 @@
 // person would: clicks, typing, keys. The same on macOS, Ubuntu and Windows
 // (.github/workflows/e2e.yml runs it on each).
 //
-//   node e2e/run.mjs [postgres] [diagram] [dynamo] [clickhouse] [mongo] [redis] [reopen] [duckdb] …   (default: all)
+//   node e2e/run.mjs [postgres] [diagram] [analytics] [dynamo] [clickhouse] [mongo] [redis] [reopen] [duckdb] …   (default: all)
 //
 // Needs, already running: Postgres (E2E_PG_USER, E2E_PG_DB, E2E_PG_PASSWORD;
 // psql on the PATH or E2E_PSQL), DynamoDB Local (E2E_DDB, default
@@ -34,6 +34,19 @@ const pg = { user: env.E2E_PG_USER ?? env.USER ?? 'postgres', db: env.E2E_PG_DB 
 // last keeps a \r, and a row stops being last when rows are added after it.
 const sql = (q) => execFileSync(env.E2E_PSQL ?? 'psql', ['-h', 'localhost', '-U', pg.user, '-d', pg.db, '-v', 'ON_ERROR_STOP=1', '-Atc', q],
   { encoding: 'utf8', env: { ...env, PGPASSWORD: pg.password } }).replace(/\r\n/g, '\n').trim()
+
+// The ER diagram's and Analytics' schema: a key of each kind, a view, a table with no key.
+const erSchema = () => sql(`DROP SCHEMA IF EXISTS spydb_ui_er CASCADE; CREATE SCHEMA spydb_ui_er;
+      CREATE TABLE spydb_ui_er.customers (id bigint PRIMARY KEY, email text UNIQUE, full_name text);
+      INSERT INTO spydb_ui_er.customers SELECT i, 'c' || i || '@example.com', 'Customer ' || i FROM generate_series(1, 500) i;
+      CREATE TABLE spydb_ui_er.profiles (customer_id bigint PRIMARY KEY REFERENCES spydb_ui_er.customers (id), bio text);
+      CREATE TABLE spydb_ui_er.products (id bigint PRIMARY KEY, name text NOT NULL, price numeric(10,2));
+      CREATE TABLE spydb_ui_er.orders (id bigint PRIMARY KEY, customer_id bigint NOT NULL REFERENCES spydb_ui_er.customers (id) ON DELETE CASCADE, placed_at timestamptz);
+      CREATE TABLE spydb_ui_er.order_lines (order_id bigint REFERENCES spydb_ui_er.orders (id), n int, product_id bigint REFERENCES spydb_ui_er.products (id),
+        customer_id bigint REFERENCES spydb_ui_er.customers (id), qty int, PRIMARY KEY (order_id, n));
+      CREATE TABLE spydb_ui_er.lone (id int PRIMARY KEY, note text);
+      CREATE VIEW spydb_ui_er.v_orders AS SELECT o.id, o.customer_id FROM spydb_ui_er.orders o;
+      ANALYZE spydb_ui_er.customers`)
 
 // What each test needs ready before the app opens, and puts back after.
 const suites = {
@@ -71,18 +84,13 @@ END $fn$;
   },
   // The ER diagram: a schema of its own, with a key of each kind.
   diagram: {
-    before: () => sql(`DROP SCHEMA IF EXISTS spydb_ui_er CASCADE; CREATE SCHEMA spydb_ui_er;
-      CREATE TABLE spydb_ui_er.customers (id bigint PRIMARY KEY, email text UNIQUE, full_name text);
-      INSERT INTO spydb_ui_er.customers SELECT i, 'c' || i || '@example.com', 'Customer ' || i FROM generate_series(1, 500) i;
-      CREATE TABLE spydb_ui_er.profiles (customer_id bigint PRIMARY KEY REFERENCES spydb_ui_er.customers (id), bio text);
-      CREATE TABLE spydb_ui_er.products (id bigint PRIMARY KEY, name text NOT NULL, price numeric(10,2));
-      CREATE TABLE spydb_ui_er.orders (id bigint PRIMARY KEY, customer_id bigint NOT NULL REFERENCES spydb_ui_er.customers (id) ON DELETE CASCADE, placed_at timestamptz);
-      CREATE TABLE spydb_ui_er.order_lines (order_id bigint REFERENCES spydb_ui_er.orders (id), n int, product_id bigint REFERENCES spydb_ui_er.products (id),
-        customer_id bigint REFERENCES spydb_ui_er.customers (id), qty int, PRIMARY KEY (order_id, n));
-      CREATE TABLE spydb_ui_er.lone (id int PRIMARY KEY, note text);
-      CREATE VIEW spydb_ui_er.v_orders AS SELECT o.id, o.customer_id FROM spydb_ui_er.orders o;
-      ANALYZE spydb_ui_er.customers`),
+    before: () => erSchema(),
     after: () => sql('DROP SCHEMA IF EXISTS spydb_ui_er CASCADE'),
+  },
+  // A table's Analytics: the same schema in Postgres; ClickHouse's tables too (not on Windows: no ClickHouse there).
+  analytics: {
+    before: async () => { erSchema(); if (process.platform !== 'win32' && !env.E2E_SKIP_CH) await seedClickHouse() },
+    after: async () => { sql('DROP SCHEMA IF EXISTS spydb_ui_er CASCADE'); if (process.platform !== 'win32' && !env.E2E_SKIP_CH) await dropClickHouse() },
   },
   dynamo: { before: seed, after: () => {} },
   clickhouse: { before: seedClickHouse, after: dropClickHouse },

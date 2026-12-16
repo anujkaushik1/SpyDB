@@ -1926,7 +1926,7 @@ function App() {
                             onDirtyChange={(dirty) => setTabDirty(tab.id, dirty)} onFollow={followKey}
                             onFiltersChange={(filters) => { tabState.current[tab.id] = { ...tabState.current[tab.id], filters }; kept.schedule() }}
                             onViewChange={(view) => { tabState.current[tab.id] = { ...tabState.current[tab.id], ...view }; kept.schedule() }}
-                            refreshSignal={refreshes[tab.id]} />
+                            refreshSignal={refreshes[tab.id]} onOpenSql={openSqlInTab} />
                 )}
                 {tab.kind === 'query' && (
                   <QueryTab api={apiFor(tab.engine)} tabId={tab.id} title={tab.title} initialSql={tab.initialSql ?? ''} linked={!!tab.savedQueryId}

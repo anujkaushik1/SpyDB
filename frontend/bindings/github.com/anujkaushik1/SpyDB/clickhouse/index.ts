@@ -11,10 +11,12 @@ export type {
     Column,
     ColumnCount,
     ColumnDescription,
+    ColumnSize,
     Config,
     ConnectionInfo,
     ConnectionLists,
     EditTarget,
+    KindTotal,
     QueryResult,
     ResultPage,
     RowDelete,
@@ -26,6 +28,7 @@ export type {
     SearchColumn,
     SearchTarget,
     StatementResult,
+    TableAnalytics,
     TableColumn,
     TableColumns,
     TableDescription,
@@ -35,5 +38,7 @@ export type {
     TablePage,
     TableQuery,
     TableSearch,
+    TableStatement,
+    TimelinePoint,
     ValueSearch
 } from "./models.js";

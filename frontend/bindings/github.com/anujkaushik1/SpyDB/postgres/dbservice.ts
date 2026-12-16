@@ -443,6 +443,14 @@ export function SwitchDatabase(database: string): $CancellablePromise<$models.Co
 }
 
 /**
+ * TableAnalytics reads one table's numbers (schema.name; a view gives only
+ * its size and statements).
+ */
+export function TableAnalytics(schema: string, name: string): $CancellablePromise<$models.TableAnalytics> {
+    return $Call.ByID(176303219, schema, name);
+}
+
+/**
  * TableData returns one page of a table or view, sorted and filtered, using
  * the open pool. Wails cancels ctx when the frontend cancels the call.
  */

@@ -555,6 +555,39 @@ export interface IndexDescription {
 }
 
 /**
+ * IndexUse is one index of the table and how often it is used.
+ */
+export interface IndexUse {
+    "name": string;
+    "definition": string;
+    "primary": boolean;
+    "unique": boolean;
+    "scans": number;
+
+    /**
+     * index entries read
+     */
+    "rowsRead": number;
+    "bytes": number;
+
+    /**
+     * Postgres 16+
+     */
+    "lastScan": string;
+
+    /**
+     * false: a CREATE INDEX CONCURRENTLY that failed; it is kept up but never used
+     */
+    "valid": boolean;
+    "constraint": boolean;
+
+    /**
+     * its numbers are its partitions' indexes added up
+     */
+    "partitioned": boolean;
+}
+
+/**
  * MonitorRequest says which of the heavier parts a sample reads: the top
  * queries (pg_stat_statements) and the tables' sizes are read less often.
  */
@@ -1078,6 +1111,134 @@ export interface StatementStat {
 }
 
 /**
+ * TableAnalytics is one table's numbers at one moment.
+ */
+export interface TableAnalytics {
+    /**
+     * the server's clock, Unix milliseconds
+     */
+    "at": number;
+    "schema": string;
+    "name": string;
+    "kind": string;
+
+    /**
+     * a partitioned table's partitions (leaves), 0 for any other
+     */
+    "partitions": number;
+
+    /**
+     * Postgres keeps read and write counts for it (not for a view)
+     */
+    "counted": boolean;
+
+    /**
+     * when this database's statistics were last reset, RFC 3339; "" if never
+     */
+    "statsSince": string;
+
+    /**
+     * Reads.
+     * full reads of the table
+     */
+    "seqScans": number;
+
+    /**
+     * rows those read
+     */
+    "seqRows": number;
+
+    /**
+     * reads through an index
+     */
+    "indexScans": number;
+
+    /**
+     * rows those fetched
+     */
+    "indexRows": number;
+
+    /**
+     * Postgres 16+, RFC 3339
+     */
+    "lastSeqScan": string;
+
+    /**
+     * Postgres 16+
+     */
+    "lastIndexScan": string;
+
+    /**
+     * Writes.
+     */
+    "inserted": number;
+    "updated": number;
+
+    /**
+     * updates that touched no index (HOT)
+     */
+    "hotUpdated": number;
+    "deleted": number;
+
+    /**
+     * Rows and upkeep.
+     */
+    "liveRows": number;
+    "deadRows": number;
+
+    /**
+     * changed since the last ANALYZE
+     */
+    "modifiedRows": number;
+
+    /**
+     * the later of VACUUM and autovacuum, RFC 3339
+     */
+    "lastVacuum": string;
+    "lastAutovacuum": boolean;
+    "lastAnalyze": string;
+    "lastAutoanalyze": boolean;
+
+    /**
+     * VACUUMs and autovacuums
+     */
+    "vacuums": number;
+    "analyzes": number;
+
+    /**
+     * Blocks (8 kB) found in Postgres's shared buffers (hit) or read from disk or the OS cache.
+     */
+    "heapHit": number;
+    "heapRead": number;
+    "indexHit": number;
+    "indexRead": number;
+
+    /**
+     * Size on disk.
+     * with its TOAST
+     */
+    "tableBytes": number;
+    "indexBytes": number;
+    "totalBytes": number;
+    "indexes": IndexUse[] | null;
+
+    /**
+     * the statements that name the table, the most time first
+     */
+    "statements": TableStatement[] | null;
+
+    /**
+     * why there are none (no pg_stat_statements…), or a word about them
+     */
+    "statementsNote": string;
+
+    /**
+     * when pg_stat_statements last started counting (Postgres 14+)
+     */
+    "statementsSince": string;
+}
+
+/**
  * TableColumn describes a column for the grid header.
  */
 export interface TableColumn {
@@ -1360,6 +1521,32 @@ export interface TableStat {
     "vacuumedS": number | null;
     "analyzedS": number | null;
     "sizeBytes": number;
+}
+
+/**
+ * TableStatement is a statement of pg_stat_statements that names the
+ * table, and whether it reads or writes.
+ */
+export interface TableStatement {
+    /**
+     * queryid (with the user, as pg_stat_statements keys it)
+     */
+    "id": string;
+    "query": string;
+    "user": string;
+    "calls": number;
+    "totalMs": number;
+    "meanMs": number;
+    "maxMs": number;
+    "rows": number;
+    "blocksHit": number;
+    "blocksRead": number;
+    "tempBlocks": number;
+
+    /**
+     * read, write or other
+     */
+    "kind": string;
 }
 
 /**

@@ -283,43 +283,17 @@ func readTables(ctx context.Context, tx pgx.Tx, out *MonitorSample) error {
 // database from pg_stat_statements, wherever its extension lives. Without
 // the extension it returns how to add it.
 func readStatements(ctx context.Context, tx pgx.Tx, major int, out *MonitorSample) (string, error) {
-	var schema string
-	err := tx.QueryRow(ctx, monitorMark+`SELECT n.nspname FROM pg_extension e JOIN pg_namespace n ON n.oid = e.extnamespace WHERE e.extname = 'pg_stat_statements'`).Scan(&schema)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return "pg_stat_statements isn’t installed in this database, so there are no per-query times. To add it: put pg_stat_statements in shared_preload_libraries (on RDS: the parameter group), restart, then run CREATE EXTENSION pg_stat_statements;", nil
+	schema, since, note, err := statementsSource(ctx, tx, major)
+	if err != nil || note != "" {
+		return note, err
 	}
-	if err != nil {
-		return "", err
-	}
-	// Since when it has counted (pg_stat_statements_info, Postgres 14+): the totals are since then.
-	// Its own savepoint: an older extension (before 1.9) hasn't the view, and the error mustn't spoil the reads after it.
-	if major >= 14 {
-		if _, err := tx.Exec(ctx, "SAVEPOINT spydb_since"); err != nil {
-			return "", err
-		}
-		var since *time.Time
-		err := tx.QueryRow(ctx, fmt.Sprintf(monitorMark+"SELECT stats_reset FROM %s.pg_stat_statements_info", pgx.Identifier{schema}.Sanitize())).Scan(&since)
-		if err == nil && since != nil {
-			out.StatementsSince = since.UTC().Format(time.RFC3339)
-		}
-		undo := "RELEASE SAVEPOINT spydb_since"
-		if err != nil {
-			undo = "ROLLBACK TO SAVEPOINT spydb_since"
-		}
-		if _, err := tx.Exec(ctx, undo); err != nil {
-			return "", err
-		}
-	}
-	// Postgres 13 named the times total_exec_time…; before, total_time….
-	total, mean, max := "total_exec_time", "mean_exec_time", "max_exec_time"
-	if major > 0 && major < 13 {
-		total, mean, max = "total_time", "mean_time", "max_time"
-	}
+	out.StatementsSince = since
+	total, mean, max := statementTimes(major)
 	sql := fmt.Sprintf(monitorMark+`SELECT s.queryid::text || ':' || s.userid::text, left(COALESCE(s.query, ''), 8000), COALESCE(r.rolname, ''),
 	       s.calls, s.%[2]s, s.%[3]s, s.%[4]s, s.rows, s.shared_blks_hit, s.shared_blks_read, s.temp_blks_written
 	FROM %[1]s.pg_stat_statements s LEFT JOIN pg_catalog.pg_roles r ON r.oid = s.userid
 	WHERE s.dbid = (SELECT oid FROM pg_catalog.pg_database WHERE datname = current_database()) AND s.queryid IS NOT NULL
-	  AND s.query NOT LIKE '%%/* spydb monitor */%%' AND s.query NOT LIKE 'SAVEPOINT spydb_%%' AND s.query NOT LIKE 'ROLLBACK TO SAVEPOINT spydb_%%' AND s.query NOT LIKE 'RELEASE SAVEPOINT spydb_%%'
+	  AND s.query NOT LIKE '%%/* spydb monitor */%%' AND s.query NOT LIKE '%%/* spydb analytics */%%' AND s.query NOT LIKE 'SAVEPOINT spydb_%%' AND s.query NOT LIKE 'ROLLBACK TO SAVEPOINT spydb_%%' AND s.query NOT LIKE 'RELEASE SAVEPOINT spydb_%%'
 	ORDER BY s.%[2]s DESC LIMIT 200`, pgx.Identifier{schema}.Sanitize(), total, mean, max)
 	rows, err := tx.Query(ctx, sql)
 	if err != nil {

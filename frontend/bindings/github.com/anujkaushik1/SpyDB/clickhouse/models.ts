@@ -74,6 +74,16 @@ export interface ColumnDescription {
 }
 
 /**
+ * ColumnSize is one column's size on disk.
+ */
+export interface ColumnSize {
+    "name": string;
+    "type": string;
+    "bytes": number;
+    "uncompressed": number;
+}
+
+/**
  * Config is the connection form. Only exported fields reach the frontend,
  * under the names in their json tags.
  */
@@ -173,6 +183,28 @@ export interface EditTarget {
      * after a reconnect, maybe to another server, their keys mean nothing.
      */
     "conn": number;
+}
+
+/**
+ * KindTotal is one kind of query against the table in the window.
+ */
+export interface KindTotal {
+    /**
+     * ClickHouse's query_kind: Select, Insert, Alter…
+     */
+    "kind": string;
+
+    /**
+     * read, write or other
+     */
+    "group": string;
+    "queries": number;
+    "failed": number;
+    "rowsRead": number;
+    "bytesRead": number;
+    "rowsWritten": number;
+    "bytesWritten": number;
+    "totalMs": number;
 }
 
 /**
@@ -360,6 +392,78 @@ export interface StatementResult {
      * e.g. "SELECT", "INSERT 3", "CREATE TABLE"
      */
     "command": string;
+}
+
+/**
+ * TableAnalytics is one table's numbers over a window of time.
+ */
+export interface TableAnalytics {
+    /**
+     * the server's clock, Unix milliseconds
+     */
+    "at": number;
+    "schema": string;
+    "name": string;
+    "engine": string;
+
+    /**
+     * the window: the last this many hours
+     */
+    "hours": number;
+
+    /**
+     * Size now (active parts).
+     */
+    "rows": number | null;
+
+    /**
+     * compressed, on disk
+     */
+    "bytes": number | null;
+
+    /**
+     * the data before compression
+     */
+    "uncompressed": number | null;
+    "parts": number;
+    "partitions": number;
+
+    /**
+     * the newest part, RFC 3339
+     */
+    "lastModified": string;
+    "pendingMutations": number;
+
+    /**
+     * the largest first, at most 12
+     */
+    "columns": ColumnSize[] | null;
+
+    /**
+     * In the window.
+     * per query kind (Select, Insert…)
+     */
+    "kinds": KindTotal[] | null;
+
+    /**
+     * queries per stretch of the window
+     */
+    "timeline": TimelinePoint[] | null;
+
+    /**
+     * each point's stretch, seconds
+     */
+    "bucketS": number;
+
+    /**
+     * the queries that used the table, grouped as ClickHouse normalizes them, the most time first
+     */
+    "statements": TableStatement[] | null;
+
+    /**
+     * why there is nothing from the log (no access, logging off), "" if it was read
+     */
+    "logNote": string;
 }
 
 /**
@@ -608,6 +712,53 @@ export interface TableSearch {
     "error": string;
     "timeLimitMs": number;
     "durationMs": number;
+}
+
+/**
+ * TableStatement is one normalized query that used the table.
+ */
+export interface TableStatement {
+    /**
+     * normalized_query_hash
+     */
+    "id": string;
+    "query": string;
+    "user": string;
+
+    /**
+     * read, write or other
+     */
+    "kind": string;
+    "calls": number;
+    "failed": number;
+    "totalMs": number;
+    "meanMs": number;
+    "maxMs": number;
+    "rowsRead": number;
+    "rowsWritten": number;
+
+    /**
+     * the most memory one run took, bytes
+     */
+    "maxMemory": number;
+
+    /**
+     * its latest run, RFC 3339
+     */
+    "last": string;
+}
+
+/**
+ * TimelinePoint is the queries that started in one stretch of the window.
+ */
+export interface TimelinePoint {
+    /**
+     * the stretch's start, Unix milliseconds
+     */
+    "at": number;
+    "reads": number;
+    "writes": number;
+    "failed": number;
 }
 
 /**
