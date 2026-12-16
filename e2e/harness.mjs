@@ -55,12 +55,12 @@ export function startChrome(name) {
   return spawn(chrome, flags, { stdio: 'ignore' })
 }
 
-export async function waitForServer() {
+export async function waitForServer(on = port) {
   for (let i = 0; i < 120; i++) {
-    try { if ((await fetch(`http://localhost:${port}/`)).ok) return } catch { /* not up yet */ }
+    try { if ((await fetch(`http://localhost:${on}/`)).ok) return } catch { /* not up yet */ }
     await sleep(250)
   }
-  throw new Error(`the app didn't start on port ${port}`)
+  throw new Error(`the app didn't start on port ${on}`)
 }
 
 

@@ -19,6 +19,7 @@ type Props = {
   onDirtyChange: (dirty: boolean) => void
   onSaveQuery: (sql: string, name: string | null) => Promise<void> // name null: update the linked query
   onSqlChange?: (sql: string) => void // the editor's text as typed, for Duplicate
+  onSend?: (sql: string, selection: string) => void // Send to SpyDB nearby (nearby/)
 }
 
 // What the results area lists before anything has run.
@@ -37,7 +38,7 @@ const SHORTCUTS: [string, string[]][] = [
 // a divider between them to drag. Results that come straight from one table
 // (with its primary key) can be edited in place. Save keeps the SQL as a
 // saved query: the first time it asks for a name.
-export default function QueryTab({ api, tabId, title, initialSql, linked, database, active, onSchemaChange, onDirtyChange, onSaveQuery, onSqlChange }: Props) {
+export default function QueryTab({ api, tabId, title, initialSql, linked, database, active, onSchemaChange, onDirtyChange, onSaveQuery, onSqlChange, onSend }: Props) {
   const [dialogSql, setDialogSql] = useState<string | null>(null) // asking for a name
   const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved'>('idle')
   const [saveError, setSaveError] = useState<string | null>(null)
@@ -78,6 +79,7 @@ export default function QueryTab({ api, tabId, title, initialSql, linked, databa
         onSqlChange={onSqlChange}
         onSave={save}
         saveState={saveState}
+        onSend={onSend}
         layout="playground"
       >
         {(sql) => (

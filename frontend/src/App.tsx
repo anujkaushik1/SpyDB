@@ -75,6 +75,12 @@ import FindValueDialog from './FindValueDialog'
 import { markHex, markKeys, sshHostOf } from './marks'
 import { MarksProvider, ProdPill, useMarksState } from './MarkPicker'
 import { ShieldIcon } from './icons'
+import { NearbyProvider, useNearbyState } from './nearby/useNearby'
+import { NearbyButton } from './nearby/NearbyPanel'
+import SendDialog from './nearby/SendDialog'
+import NearbyCorner from './nearby/NearbyCorner'
+import { firstName } from './nearby/nearby'
+import type { Offer } from '../bindings/github.com/anujkaushik1/SpyDB/share'
 import { dynamoFilter, sqlFilter, type FindEngine, type Hit, type Outcome } from './valueSearch'
 
 // The start's reopening of the connections runs once, not again when React
@@ -208,6 +214,10 @@ function App() {
   // the shown one's on the tabs, the title bar and the sidebar. Files are on
   // this computer, so they have none.
   const marksState = useMarksState()
+  const nearby = useNearbyState()
+  // A query someone nearby sent, accepted: it opens in a new query tab once
+  // its engine is shown and connected (at once, when it already is).
+  const [sharedSql, setSharedSql] = useState<{ sql: string; title: string; engine: SqlEngine } | null>(null)
   const markKeyOf: Record<Engine, string | null> = {
     postgres: connection ? markKeys.postgres(connection.host, connection.port) : null,
     dynamo: dynamo ? markKeys.dynamo(dynamo.connection.profile) : null,
@@ -1076,6 +1086,24 @@ function App() {
       ?? { schema, name, kind: 'table', qualifiedName: `${schema}.${name}`, estimatedRows: null } as TableInfo
     openTable(table)
   }
+  // Open in new tab, on a query sent from nearby: show its engine; the
+  // effect below opens the tab when that engine is connected.
+  const acceptOffer = (o: Offer) => {
+    const want = o.engine as SqlEngine
+    const appEngine: Engine = want === 'duckdb' ? 'files' : want
+    setSharedSql({ sql: o.sql, title: `From ${firstName(o.from.name)}`, engine: want })
+    showEngine(appEngine)
+    if (!connectedTo[appEngine]) {
+      const label = want === 'postgres' ? 'PostgreSQL' : want === 'clickhouse' ? 'ClickHouse' : 'Files'
+      setNotice({ text: `Connect to ${label}: the query opens in a new tab when you do.`, error: false })
+    }
+  }
+  useEffect(() => {
+    if (!sharedSql || !workspace || sqlEngine !== sharedSql.engine) return
+    queryNumber.current += 1
+    openTab({ id: `query-${queryNumber.current}`, workspace, kind: 'query', engine: sqlEngine, title: sharedSql.title, initialSql: sharedSql.sql })
+    setSharedSql(null)
+  }, [sharedSql, workspace, sqlEngine]) // eslint-disable-line react-hooks/exhaustive-deps
   // A query's text (the Monitor's top queries) in a new query tab.
   const openSqlInTab = (sql: string) => {
     if (!workspace || !sqlEngine) return
@@ -1595,6 +1623,7 @@ function App() {
   return (
     <ShortcutsContext.Provider value={shortcutsState}>
     <MarksProvider value={marksState}>
+    <NearbyProvider value={nearby}>
     <div className={`app${shownMarkHex ? ' marked' : ''}${shownMark?.production ? ' production' : ''}`}
          style={shownMarkHex ? { ['--mark' as string]: shownMarkHex } : undefined}>
       {/* Sits under the macOS traffic lights; drags the window. */}
@@ -1662,6 +1691,7 @@ function App() {
                 </button>
               </>
             )}
+            <NearbyButton />
             <button type="button" className="rail-btn rail-more" aria-label="More" aria-haspopup="menu" aria-expanded={!!moreMenu}
                     title="More: new window, import a SQL file, copy the connection string"
                     onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); setMoreMenu({ x: r.right + 6, y: r.bottom }) }}>
@@ -1961,7 +1991,8 @@ function App() {
                             database={(ch ? clickhouse?.database : duck ? files?.database : connection?.database) ?? ''} active={shown} onSchemaChange={onSchemaChange}
                             onDirtyChange={(dirty) => setTabDirty(tab.id, dirty)}
                             onSaveQuery={(sql, name) => saveQueryFromTab(tab.id, sql, name)}
-                            onSqlChange={(sql) => { tabState.current[tab.id] = { ...tabState.current[tab.id], sql }; kept.schedule() }} />
+                            onSqlChange={(sql) => { tabState.current[tab.id] = { ...tabState.current[tab.id], sql }; kept.schedule() }}
+                            onSend={(sql, selection) => nearby.openCompose({ sql, selection, engine: tab.engine, database: (ch ? clickhouse?.database : duck ? files?.database : connection?.database) ?? '' })} />
                 )}
                 {tab.kind === 'connections' && (
                   <ServerConnectionsPanel config={tab.config} temporary={false} />
@@ -2151,7 +2182,10 @@ function App() {
       {shortcutsOpen && (
         <KeyboardShortcutsDialog bindings={bindings} onChange={changeBindings} recording={recordingKeys} onClose={() => setShortcutsOpen(false)} />
       )}
+      {nearby.compose && <SendDialog />}
+      <NearbyCorner onOpen={acceptOffer} />
     </div>
+    </NearbyProvider>
     </MarksProvider>
     </ShortcutsContext.Provider>
   )

@@ -2,7 +2,7 @@ import { useContext, useEffect, useMemo, useRef, useState, type ReactNode } from
 import Banner, { errorMessage } from './Banner'
 import DataGrid, { type GridColumn } from './DataGrid'
 import ExportMenu, { type ExportChoice } from './ExportMenu'
-import { ChevronIcon, ChevronLeftIcon, ExplainIcon, PlayIcon, Spinner } from './icons'
+import { ChevronIcon, ChevronLeftIcon, ExplainIcon, PlayIcon, SendIcon, Spinner } from './icons'
 import ExplainView, { type ExplainLike } from './ExplainView'
 import { typeCategory } from './tableMeta'
 import type { QueryResultLike, SqlApi, StatementResultLike } from './sqlApi'
@@ -55,6 +55,7 @@ type Props = {
   onSqlChange?: (sql: string) => void // the text, on every change
   onSave?: (sql: string) => void // query tabs: a Save button and ⌘S / Ctrl+S in the editor
   saveState?: 'idle' | 'saving' | 'saved'
+  onSend?: (sql: string, selection: string) => void // query tabs: Send to SpyDB nearby (nearby/)
   // 'bar': a compact editor in place of the table tab's filter bar.
   // 'playground': a query tab's full editor pane, Save / Run at its foot.
   layout?: 'bar' | 'playground'
@@ -64,7 +65,7 @@ type Props = {
 // Runs any SQL on the connection opened by Connect (api.RunQuery). It
 // keeps its text and last result while the tab is open; the table tab decides
 // where the pieces go.
-export default function SqlEditor({ api, tabId, initialSql, active, leading, onSchemaChange, onRan, onDirtyChange, onSqlChange, onSave, saveState = 'idle', layout = 'bar', children }: Props) {
+export default function SqlEditor({ api, tabId, initialSql, active, leading, onSchemaChange, onRan, onDirtyChange, onSqlChange, onSave, saveState = 'idle', onSend, layout = 'bar', children }: Props) {
   const { keyOf } = useShortcuts() // the keys set in Keyboard shortcuts, for the hints
   const [sql, setSql] = useState(initialSql)
   const [hasSelection, setHasSelection] = useState(false)
@@ -218,6 +219,16 @@ export default function SqlEditor({ api, tabId, initialSql, active, leading, onS
       {saveState === 'saving' ? <><Spinner /> Saving…</> : saveState === 'saved' ? 'Saved' : 'Save'}
     </button>
   )
+  const sendButton = onSend && (
+    <button type="button" className="btn btn-secondary btn-sm sql-send" disabled={!sql.trim()}
+            onClick={() => {
+              const range = code.current?.selection()
+              onSend(sql, range && range.from !== range.to ? sql.slice(range.from, range.to) : '')
+            }}
+            title={hasSelection ? 'Send the selection to someone nearby' : 'Send this query to someone nearby'} aria-label="Send to someone nearby">
+      <SendIcon /> Send
+    </button>
+  )
   const explainButton = api.explain && !running && (
     <button type="button" className="btn btn-secondary btn-sm sql-explain" onClick={explain} disabled={!sql.trim()}
             title={`Visual explain: draw how Postgres runs ${hasSelection ? 'the selected statement' : 'the statement at the cursor'} (${keyOf('explain')})`}>
@@ -241,6 +252,7 @@ export default function SqlEditor({ api, tabId, initialSql, active, leading, onS
         <p className="sql-pane-hint">
           {running ? 'Esc to cancel' : `${keyOf('run')} run · ${keyOf('runCurrent')} run the statement at the cursor${explainHint} · ${api.editorHint}`}
         </p>
+        {sendButton}
         {saveButton}
         {explainButton}
         {runButton}

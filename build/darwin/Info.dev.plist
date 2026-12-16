@@ -167,6 +167,14 @@
             <string>true</string>
         <key>NSHumanReadableCopyright</key>
             <string>© 2026, Anuj Kaushik</string>
+        <!-- Nearby (share/): macOS asks once before SpyDB may find and talk to
+             SpyDB on the same network; these say why, and which service it looks for. -->
+        <key>NSLocalNetworkUsageDescription</key>
+            <string>SpyDB finds SpyDB on this network so that you can send queries to each other.</string>
+        <key>NSBonjourServices</key>
+            <array>
+                <string>_spydb._tcp</string>
+            </array>
         <key>NSAppTransportSecurity</key>
         <dict>
             <key>NSAllowsLocalNetworking</key>

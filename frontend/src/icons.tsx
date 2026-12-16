@@ -149,6 +149,33 @@ export const ClockIcon = () => (
   </Icon>
 )
 
+// A paper plane: send a query to SpyDB nearby (nearby/).
+export const SendIcon = () => (
+  <Icon>
+    <path d="M21 3 10.5 13.5"/>
+    <path d="M21 3 14.5 21l-4-7.5L3 9.5 21 3z"/>
+  </Icon>
+)
+
+// A dot with waves: Nearby, the SpyDBs on this network (nearby/).
+export const NearbyIcon = () => (
+  <Icon>
+    <circle cx="12" cy="12" r="1.6"/>
+    <path d="M8.4 15.6a5 5 0 0 1 0-7.2"/>
+    <path d="M15.6 8.4a5 5 0 0 1 0 7.2"/>
+    <path d="M5.6 18.4a9 9 0 0 1 0-12.8"/>
+    <path d="M18.4 5.6a9 9 0 0 1 0 12.8"/>
+  </Icon>
+)
+
+// Two sheets: copy (nearby/).
+export const CopyIcon = () => (
+  <Icon>
+    <rect x="9" y="9" width="12" height="12" rx="2"/>
+    <path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1"/>
+  </Icon>
+)
+
 // A shield: a server marked Production (MarkPicker.tsx).
 export const ShieldIcon = () => (
   <Icon>

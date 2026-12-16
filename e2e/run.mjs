@@ -3,7 +3,7 @@
 // person would: clicks, typing, keys. The same on macOS, Ubuntu and Windows
 // (.github/workflows/e2e.yml runs it on each).
 //
-//   node e2e/run.mjs [postgres] [diagram] [analytics] [marks] [dynamo] [clickhouse] [mongo] [redis] [reopen] [duckdb] …   (default: all)
+//   node e2e/run.mjs [postgres] [diagram] [analytics] [marks] [share] [dynamo] [clickhouse] [mongo] [redis] [reopen] [duckdb] …   (default: all)
 //
 // Needs, already running: Postgres (E2E_PG_USER, E2E_PG_DB, E2E_PG_PASSWORD;
 // psql on the PATH or E2E_PSQL), DynamoDB Local (E2E_DDB, default
@@ -97,6 +97,14 @@ END $fn$;
     before: () => erSchema(),
     after: () => sql('DROP SCHEMA IF EXISTS spydb_ui_er CASCADE'),
   },
+  // Nearby: a second SpyDB (its own settings folder and port) to send to. No
+  // mDNS in the tests: each is told the other's address.
+  share: {
+    before: () => erSchema(),
+    env: () => shareEnv(47870, 47880, 'Anuj Kaushik'),
+    peer: () => startServer('share-peer', [], { WAILS_SERVER_PORT: String(peerPort), ...shareEnv(47880, 47870, 'Vishal Sharma') }),
+    after: () => sql('DROP SCHEMA IF EXISTS spydb_ui_er CASCADE'),
+  },
   dynamo: { before: seed, after: () => {} },
   clickhouse: { before: seedClickHouse, after: dropClickHouse },
   mongo: {
@@ -131,6 +139,10 @@ END $fn$;
     after: () => rmSync(filesDir, { recursive: true, force: true, maxRetries: 5 }),
   },
 }
+const peerPort = port + 2 // port + 1 is Chrome's
+function shareEnv(own, other, name) {
+  return { SPYDB_SHARE_PORT: String(own), SPYDB_SHARE_PEERS: `127.0.0.1:${other}`, SPYDB_SHARE_MDNS: '0', SPYDB_SHARE_NAME: name }
+}
 // Files (duckdb): the files to open, in a folder of the test's own; filesseed
 // makes them and reads the DuckDB databases the app saves.
 const filesDir = join(work, 'files-data')
@@ -158,6 +170,7 @@ for (const name of picked) {
   console.log(`\n=== ${name} (${process.platform})`)
   await suite.before()
   let app = startServer(name, suite.args?.() ?? [], suite.env?.() ?? {})
+  const peer = suite.peer?.()
   // SpyDB quits and starts again, with the same settings folder (reopen.mjs).
   const restart = async () => {
     const exited = new Promise((done) => app.once('exit', done))
@@ -175,7 +188,8 @@ for (const name of picked) {
     const page = await open(debugPort, `http://localhost:${port}/`)
     try {
       const test = (await import(`./${name}.mjs`)).default
-      await test(page, { shots: join(shots, name), pg, sql, root, ch: CH, mongoUrl, redisAddr, filesDir, filesseed, restart })
+      const openPeer = async () => { await waitForServer(peerPort); return open(debugPort, `http://localhost:${peerPort}/`, { fresh: true }) }
+      await test(page, { shots: join(shots, name), pg, sql, root, ch: CH, mongoUrl, redisAddr, filesDir, filesseed, restart, openPeer })
     } finally {
       page.close()
     }
@@ -185,6 +199,7 @@ for (const name of picked) {
     process.exitCode = 1
   } finally {
     app.kill()
+    peer?.kill()
     browser.kill()
     await sleep(800)
     try { await suite.after() } catch (err) { console.log(`(couldn't clean up after ${name}: ${err.message})`) }
@@ -193,6 +208,7 @@ for (const name of picked) {
   if (stopped || failed > 0) {
     const log = readFileSync(join(work, name, 'app.log'), 'utf8').split('\n').filter((l) => !l.includes('AssetFileServerFS'))
     console.log(`--- the app's log (last 40 lines)\n${log.slice(-40).join('\n')}`)
+    if (peer) console.log(`--- the second app's log (last 40 lines)\n${readFileSync(join(work, 'share-peer', 'app.log'), 'utf8').split('\n').filter((l) => !l.includes('AssetFileServerFS')).slice(-40).join('\n')}`)
   }
   results.push(`${name}: ${stopped ? 'stopped' : failed === 0 ? 'passed' : `${failed} failed`}`)
 }

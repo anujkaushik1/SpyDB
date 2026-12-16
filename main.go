@@ -15,6 +15,7 @@ import (
 	"github.com/anujkaushik1/SpyDB/postgres"
 	"github.com/anujkaushik1/SpyDB/redisdb"
 	"github.com/anujkaushik1/SpyDB/reopen"
+	"github.com/anujkaushik1/SpyDB/share"
 	"github.com/anujkaushik1/SpyDB/updater"
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/events"
@@ -75,6 +76,7 @@ func main() {
 			application.NewService(&HistoryService{}),  // the queries you ran (history.go)
 			application.NewService(&SessionService{}),  // the tabs to reopen (session.go)
 			application.NewService(&MarkService{}),     // each server's colour and Production flag (marks.go)
+			application.NewService(&share.Service{}),   // Nearby: send a query to SpyDB on the same network (share/)
 			application.NewService(&FileService{}),
 			application.NewService(&updater.Service{}),
 		},
