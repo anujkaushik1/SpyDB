@@ -160,6 +160,100 @@ export interface DeleteEffects {
 }
 
 /**
+ * Diagram is what the ER diagram draws.
+ */
+export interface Diagram {
+    /**
+     * the schemas asked for
+     */
+    "schemas": string[] | null;
+
+    /**
+     * theirs, then the tables of other schemas their keys point to (Outside)
+     */
+    "tables": DiagramTable[] | null;
+    "links": DiagramLink[] | null;
+
+    /**
+     * tables not drawn (over maxDiagramTables)
+     */
+    "leftOut": number;
+}
+
+/**
+ * DiagramColumn is one line of a box.
+ */
+export interface DiagramColumn {
+    "name": string;
+
+    /**
+     * as Postgres writes it: character varying(20), timestamp with time zone…
+     */
+    "type": string;
+    "nullable": boolean;
+    "primaryKey": boolean;
+
+    /**
+     * a one-column UNIQUE constraint or unique index
+     */
+    "unique": boolean;
+
+    /**
+     * part of a foreign key
+     */
+    "foreign": boolean;
+    "comment": string;
+}
+
+/**
+ * DiagramLink is one foreign key: From's columns point at To's.
+ */
+export interface DiagramLink {
+    "name": string;
+    "fromSchema": string;
+    "fromTable": string;
+    "fromColumns": string[] | null;
+    "toSchema": string;
+    "toTable": string;
+    "toColumns": string[] | null;
+
+    /**
+     * Nullable: a row may point at nothing (a FROM column can be NULL): zero
+     * or one, drawn with a ring. Unique: at most one row points at each (a
+     * one-to-one), drawn without the crow's foot.
+     */
+    "nullable": boolean;
+    "unique": boolean;
+
+    /**
+     * CASCADE, SET NULL, SET DEFAULT, RESTRICT, or "" (NO ACTION)
+     */
+    "onDelete": string;
+}
+
+/**
+ * DiagramTable is one box of the diagram.
+ */
+export interface DiagramTable {
+    "schema": string;
+    "name": string;
+
+    /**
+     * table, partitioned table, foreign table, view, materialized view
+     */
+    "kind": string;
+    "qualifiedName": string;
+    "estimatedRows": number | null;
+    "comment": string;
+
+    /**
+     * in another schema: only there because a key points to or from it
+     */
+    "outside": boolean;
+    "columns": DiagramColumn[] | null;
+}
+
+/**
  * EditTarget is the table that edited cells are saved to, and how each row
  * is found again.
  */

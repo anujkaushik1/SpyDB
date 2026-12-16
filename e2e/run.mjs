@@ -3,7 +3,7 @@
 // person would: clicks, typing, keys. The same on macOS, Ubuntu and Windows
 // (.github/workflows/e2e.yml runs it on each).
 //
-//   node e2e/run.mjs [postgres] [dynamo] [clickhouse] [mongo] [redis] [reopen] [duckdb] …   (default: all)
+//   node e2e/run.mjs [postgres] [diagram] [dynamo] [clickhouse] [mongo] [redis] [reopen] [duckdb] …   (default: all)
 //
 // Needs, already running: Postgres (E2E_PG_USER, E2E_PG_DB, E2E_PG_PASSWORD;
 // psql on the PATH or E2E_PSQL), DynamoDB Local (E2E_DDB, default
@@ -68,6 +68,21 @@ END $fn$;
         amount numeric(10,2), made timestamptz DEFAULT '2020-01-01 00:00:00+00', name_len int GENERATED ALWAYS AS (length(name)) STORED);
       INSERT INTO spydb_ui_auto (code, name, amount, made) VALUES ('A', 'alpha', 1.50, '2024-05-01 10:00:00+00'), ('B', 'beta', 2.00, '2024-05-02 10:00:00+00'), ('C', 'gamma', NULL, '2024-05-03 10:00:00+00')`),
     after: () => sql('DROP TABLE IF EXISTS spydb_ui_trig; DROP TABLE IF EXISTS spydb_ui_trig_log; DROP FUNCTION IF EXISTS spydb_ui_trig_notify() CASCADE; DROP FUNCTION IF EXISTS spydb_ui_trig_after_update() CASCADE; DROP TABLE IF EXISTS spydb_ui_gone; DROP TABLE IF EXISTS spydb_ui_made; DROP TABLE IF EXISTS spydb_ui_test; DROP TABLE IF EXISTS spydb_ui_parent; DROP TABLE IF EXISTS spydb_ui_big; DROP TABLE IF EXISTS spydb_ui_nokey; DROP TABLE IF EXISTS spydb_ui_pair; DROP TABLE IF EXISTS spydb_ui_huge; DROP TABLE IF EXISTS spydb_ui_auto'),
+  },
+  // The ER diagram: a schema of its own, with a key of each kind.
+  diagram: {
+    before: () => sql(`DROP SCHEMA IF EXISTS spydb_ui_er CASCADE; CREATE SCHEMA spydb_ui_er;
+      CREATE TABLE spydb_ui_er.customers (id bigint PRIMARY KEY, email text UNIQUE, full_name text);
+      INSERT INTO spydb_ui_er.customers SELECT i, 'c' || i || '@example.com', 'Customer ' || i FROM generate_series(1, 500) i;
+      CREATE TABLE spydb_ui_er.profiles (customer_id bigint PRIMARY KEY REFERENCES spydb_ui_er.customers (id), bio text);
+      CREATE TABLE spydb_ui_er.products (id bigint PRIMARY KEY, name text NOT NULL, price numeric(10,2));
+      CREATE TABLE spydb_ui_er.orders (id bigint PRIMARY KEY, customer_id bigint NOT NULL REFERENCES spydb_ui_er.customers (id) ON DELETE CASCADE, placed_at timestamptz);
+      CREATE TABLE spydb_ui_er.order_lines (order_id bigint REFERENCES spydb_ui_er.orders (id), n int, product_id bigint REFERENCES spydb_ui_er.products (id),
+        customer_id bigint REFERENCES spydb_ui_er.customers (id), qty int, PRIMARY KEY (order_id, n));
+      CREATE TABLE spydb_ui_er.lone (id int PRIMARY KEY, note text);
+      CREATE VIEW spydb_ui_er.v_orders AS SELECT o.id, o.customer_id FROM spydb_ui_er.orders o;
+      ANALYZE spydb_ui_er.customers`),
+    after: () => sql('DROP SCHEMA IF EXISTS spydb_ui_er CASCADE'),
   },
   dynamo: { before: seed, after: () => {} },
   clickhouse: { before: seedClickHouse, after: dropClickHouse },

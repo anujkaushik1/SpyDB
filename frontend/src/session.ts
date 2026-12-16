@@ -6,10 +6,15 @@ import type { DBConfig, TableFilter, TableInfo } from '../bindings/github.com/an
 import type { Sort } from './DataGrid'
 import type { SqlEngine } from './sqlApi'
 import type { Tab } from './TabBar'
+import type { Level } from './diagram/model'
+import type { Point } from './diagram/layout'
 
 // What App knows of each open tab beyond the Tab itself: a table tab's
 // applied filters, sort and hidden columns, a query or PartiQL tab's text.
-export type TabState = { filters?: TableFilter[]; sql?: string; sort?: Sort; hidden?: string[] }
+export type TabState = { filters?: TableFilter[]; sql?: string; sort?: Sort; hidden?: string[]; diagram?: DiagramState }
+
+// An ER diagram tab as kept: its schemas, its detail level, and the tables moved by hand (where to).
+export type DiagramState = { schemas: string[]; level: Level; moved: Record<string, Point> }
 
 export type StoredTable = { schema: string; name: string }
 
@@ -23,6 +28,7 @@ export type StoredTab =
   | { kind: 'dynamo-query'; title: string; statement: string }
   | { kind: 'connections' }
   | { kind: 'monitor' }
+  | { kind: 'diagram'; schemas: string[]; level: Level; moved: Record<string, Point> }
 
 // A connection's tabs, in their order, and the index of the active one (-1: none).
 export type StoredSession = { tabs: StoredTab[]; active: number }
@@ -62,6 +68,11 @@ export function toStored(tabs: readonly Tab[], activeId: string, state: Readonly
       case 'monitor':
         stored = { kind: 'monitor' }
         break
+      case 'diagram': {
+        const d = s.diagram
+        stored = { kind: 'diagram', schemas: d?.schemas ?? tab.schemas, level: d?.level ?? tab.level ?? 'all', moved: d?.moved ?? tab.moved ?? {} }
+        break
+      }
       default:
         continue
     }
@@ -96,6 +107,17 @@ const filtersOf = (x: unknown): TableFilter[] =>
     .map((f) => ({ column: f.column as string, operator: f.operator as string, value: text(f.value) })) : []
 const sortOf = (x: unknown): Sort =>
   isObject(x) && typeof x.column === 'string' && x.column !== '' ? { column: x.column, desc: x.desc === true } : null
+const LEVEL_IDS: readonly string[] = ['all', 'keys', 'names']
+const levelOf = (x: unknown): Level => (typeof x === 'string' && LEVEL_IDS.includes(x) ? x as Level : 'all')
+// Tables moved by hand: finite numbers only, at most 2000 of them.
+const movedOf = (x: unknown): Record<string, Point> => {
+  const out: Record<string, Point> = {}
+  if (!isObject(x)) return out
+  for (const [k, v] of Object.entries(x).slice(0, 2000)) {
+    if (isObject(v) && Number.isFinite(v.x) && Number.isFinite(v.y)) out[k] = { x: v.x as number, y: v.y as number }
+  }
+  return out
+}
 const namesOf = (x: unknown): string[] => (Array.isArray(x) ? x.filter((n): n is string => typeof n === 'string') : [])
 export const tableName = (t: StoredTable) => (t.schema ? `${t.schema}.${t.name}` : t.name)
 
@@ -179,6 +201,12 @@ export function fromStored(raw: unknown, ctx: RestoreContext): Restored {
       tab = { id: unique(`${ws}|connections`), workspace: ws, kind: 'connections', title: 'Connections', config: { ...ctx.config, password: '' } }
     } else if (t.kind === 'monitor' && ctx.engine === 'postgres') {
       tab = { id: unique(`${ws}|monitor`), workspace: ws, kind: 'monitor', title: 'Monitor' }
+    } else if (t.kind === 'diagram' && ctx.engine === 'postgres') {
+      const schemas = namesOf(t.schemas).filter((n) => n !== '')
+      if (schemas.length === 0) return
+      const diagram = { schemas, level: levelOf(t.level), moved: movedOf(t.moved) }
+      tab = { id: unique(`${ws}|diagram`), workspace: ws, kind: 'diagram', title: diagramTitle(schemas), schemas, level: diagram.level, moved: diagram.moved }
+      state[tab.id] = { diagram }
     }
     if (!tab) return
     if (i === active) activeId = tab.id
@@ -199,3 +227,6 @@ export function highestNumber(tabs: readonly Tab[]): number {
   }
   return top
 }
+
+// An ER diagram tab's title: "ER · public", "ER · public, sales".
+export const diagramTitle = (schemas: readonly string[]) => `ER · ${schemas.join(', ')}`

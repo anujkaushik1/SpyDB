@@ -1,0 +1,709 @@
+// A Postgres schema's ER diagram: its tables as boxes with their columns
+// and keys, its foreign keys as lines between the columns, in crow's foot
+// notation. Laid out by layout.ts; drawn as one SVG, with every colour
+// written in (read from the theme), so Export saves exactly what is shown.
+//
+// Drag the background (or scroll) to move around; pinch, ⌘/Ctrl + scroll or
+// the toolbar to zoom. Drag a table to move it (kept with the tab). Point at
+// a table to light up its links; click to keep them lit; double-click to
+// open it. Search finds a table, Enter goes to the next one.
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+import { FileService } from '../../bindings/github.com/anujkaushik1/SpyDB'
+import { DBService, type Diagram } from '../../bindings/github.com/anujkaushik1/SpyDB/postgres'
+import { errorMessage } from '../Banner'
+import ContextMenu, { type MenuItem } from '../ContextMenu'
+import { DiagramIcon, DownloadIcon, FitIcon, MinusIcon, PlusIcon, RefreshIcon, SearchIcon, Spinner, WandIcon, XIcon } from '../icons'
+import { edgeKey, layoutDiagram, type Bend, type Point } from './layout'
+import {
+  buildBoxes, buildLines, childEnd, compact, fit, GROUP_COLOURS, groupsOf, HEADER, ICON, LEVELS, linkText, MORE, neighboursOf, PAD,
+  parentEnd, route, routeThrough, ROW, type Box, type Level, type Line, type Measure,
+} from './model'
+
+export type DiagramState = { schemas: string[]; level: Level; moved: Record<string, Point> }
+
+type Props = {
+  schemas: string[] // what to draw (the tab's)
+  allSchemas: string[] // what can be picked
+  level?: Level
+  moved?: Record<string, Point>
+  focus?: { table: string; seq: number } // a table to go to (Show in ER diagram)
+  shown: boolean
+  onStateChange: (state: DiagramState) => void
+  onOpenTable: (schema: string, name: string) => void
+}
+
+type View = { x: number; y: number; k: number } // screen = diagram × k + (x, y)
+const MIN_ZOOM = 0.08, MAX_ZOOM = 2.5
+const DETAIL_ZOOM = 0.42 // below this, boxes show their names only (and big)
+const hasRows = (n: number | null | undefined) => n != null && n > 0 // an estimate of 0 is "never counted" as often as "empty"
+
+// ----- The theme's colours, written into the SVG -----
+type Colours = {
+  bg: string; surface: string; sunken: string; border: string; borderHover: string; text: string; muted: string; subtle: string
+  focus: string; pk: string; fk: string; unique: string; view: string; matview: string; table: string; line: string
+  fontUi: string; fontMono: string; dark: boolean
+}
+function readColours(): Colours {
+  const css = getComputedStyle(document.documentElement)
+  const v = (name: string, fallback: string) => css.getPropertyValue(name).trim() || fallback
+  const dark = document.documentElement.dataset.theme !== 'light'
+  return {
+    bg: v('--bg', '#0e0e10'), surface: v('--surface', '#18181b'), sunken: v('--surface-sunken', '#121214'),
+    border: v('--border', '#2a2a2f'), borderHover: v('--border-hover', '#3a3a41'),
+    text: v('--text', '#ececef'), muted: v('--text-muted', '#a1a1aa'), subtle: v('--text-subtle', '#6b6b74'),
+    focus: v('--focus', '#7aa2f7'), pk: v('--fk', '#e2b65f'), fk: v('--focus', '#7aa2f7'), unique: v('--v-json', '#79cfc0'),
+    view: v('--kind-view', '#c4a7e7'), matview: v('--kind-matview', '#e5c07b'), table: v('--kind-table', '#8fb8e0'),
+    line: v('--text-subtle', '#6b6b74'),
+    fontUi: v('--font-ui', 'system-ui, sans-serif'), fontMono: v('--font-mono', 'ui-monospace, monospace'), dark,
+  }
+}
+function useColours(): Colours {
+  const [colours, setColours] = useState(readColours)
+  useEffect(() => {
+    const watch = new MutationObserver(() => setColours(readColours()))
+    watch.observe(document.documentElement, { attributes: true, attributeFilter: ['style', 'data-theme', 'data-theme-id'] })
+    return () => watch.disconnect()
+  }, [])
+  return colours
+}
+
+const FONTS = { title: (c: Colours) => `600 13px ${c.fontUi}`, name: (c: Colours) => `12.5px ${c.fontUi}`, type: (c: Colours) => `11.5px ${c.fontMono}`, small: (c: Colours) => `11px ${c.fontUi}` }
+function useMeasure(c: Colours): Measure {
+  return useMemo(() => {
+    const ctx = document.createElement('canvas').getContext('2d')
+    const cache = new Map<string, number>()
+    return (text, font) => {
+      const key = `${font}\u0000${text}`
+      let w = cache.get(key)
+      if (w === undefined) {
+        if (ctx) { ctx.font = FONTS[font](c); w = ctx.measureText(text).width } else w = text.length * 7
+        cache.set(key, w)
+      }
+      return w
+    }
+  }, [c.fontUi, c.fontMono]) // eslint-disable-line react-hooks/exhaustive-deps
+}
+
+// ----- The SVG: boxes and lines (also rendered alone for Export) -----
+type Look = {
+  boxes: Box[]; lines: Line[]; at: (id: string) => Point; bendsOf: (line: Line) => Bend[] | undefined; groups: Map<string, number>; colours: Colours; measure: Measure
+  multiSchema: boolean
+  hot: Set<string> | null // the tables lit (a pointed or picked table and its neighbours); null: none
+  hotLines: Set<string> | null
+  matches: Set<string> | null // search matches; null: no search
+  picked: string | null
+  lineHover: string | null
+  zoom: number // for the level of detail (1 when exported)
+  visible: { x0: number; y0: number; x1: number; y1: number } | null // only boxes in here (null: all)
+  live: boolean // in the window (hover marks, titles) or exported
+}
+
+function groupColour(look: Look, id: string): string | null {
+  const g = look.groups.get(id)
+  return g === undefined ? null : GROUP_COLOURS[g % GROUP_COLOURS.length]
+}
+
+function KeyMark({ x, y, kind, c }: { x: number; y: number; kind: 'pk' | 'fk' | 'unique' | 'notnull' | 'null'; c: Colours }) {
+  switch (kind) {
+    case 'pk': // a key
+      return (<g stroke={c.pk} strokeWidth={1.6} fill="none" strokeLinecap="round">
+        <circle cx={x - 2.5} cy={y} r={3} /><path d={`M ${x + 0.5} ${y} H ${x + 6.5} M ${x + 4.5} ${y} V ${y + 2.6} M ${x + 6.5} ${y} V ${y + 2.2}`} />
+      </g>)
+    case 'fk': // an arrow out
+      return <path d={`M ${x - 3.5} ${y + 3.5} L ${x + 3.5} ${y - 3.5} M ${x - 0.5} ${y - 3.5} H ${x + 3.5} V ${y + 0.5}`} stroke={c.fk} strokeWidth={1.6} fill="none" strokeLinecap="round" strokeLinejoin="round" />
+    case 'unique': // a diamond
+      return <path d={`M ${x} ${y - 3.8} L ${x + 3.8} ${y} L ${x} ${y + 3.8} L ${x - 3.8} ${y} Z`} stroke={c.unique} strokeWidth={1.4} fill="none" />
+    case 'notnull':
+      return <circle cx={x} cy={y} r={2.2} fill={c.subtle} />
+    default:
+      return <circle cx={x} cy={y} r={2.2} fill="none" stroke={c.subtle} strokeWidth={1.1} />
+  }
+}
+
+function KindMark({ x, y, kind, c }: { x: number; y: number; kind: string; c: Colours }) {
+  const colour = kind === 'view' ? c.view : kind === 'materialized view' ? c.matview : c.table
+  if (kind === 'view' || kind === 'materialized view') { // an eye
+    return (<g stroke={colour} strokeWidth={1.5} fill="none">
+      <path d={`M ${x - 7} ${y} Q ${x} ${y - 7} ${x + 7} ${y} Q ${x} ${y + 7} ${x - 7} ${y} Z`} /><circle cx={x} cy={y} r={2} />
+    </g>)
+  }
+  return (<g stroke={colour} strokeWidth={1.5} fill="none">
+    <rect x={x - 6.5} y={y - 5.5} width={13} height={11} rx={2} /><path d={`M ${x - 6.5} ${y - 1.5} H ${x + 6.5} M ${x - 1.5} ${y - 1.5} V ${y + 5.5}`} />
+  </g>)
+}
+
+function TableBox({ box, look }: { box: Box; look: Look }) {
+  const c = look.colours
+  const at = look.at(box.id)
+  const t = box.table
+  const accent = groupColour(look, box.id) ?? c.borderHover
+  const dim = (look.hot && !look.hot.has(box.id)) || (look.matches && !look.matches.has(box.id))
+  const picked = look.picked === box.id
+  const lit = look.hot?.has(box.id) && !picked
+  const isView = t.kind === 'view' || t.kind === 'materialized view'
+  const w = box.width, h = box.height
+  const small = look.zoom < DETAIL_ZOOM
+  const showSchema = t.outside || look.multiSchema
+  const hotRows = new Set<string>()
+  if (look.hotLines) for (const l of look.lines) {
+    if (!look.hotLines.has(l.id)) continue
+    if (l.from === box.id) for (const col of l.link.fromColumns ?? []) hotRows.add(col)
+    if (l.to === box.id) for (const col of l.link.toColumns ?? []) hotRows.add(col)
+  }
+  const rowsLabel = hasRows(t.estimatedRows) ? `~${compact(t.estimatedRows!)}` : null
+  const titleWidth = w - PAD * 2 - 26 - (rowsLabel ? look.measure(rowsLabel, 'small') + 24 : 0)
+  const title = fit(t.name, titleWidth - (showSchema ? Math.min(look.measure(t.schema, 'small') + 10, titleWidth * 0.4) : 0), (s) => look.measure(s, 'title'))
+  // Zoomed far out: the name alone, about 13 px on the screen, as large as fits the box.
+  const nameWidth = look.measure(t.name, 'title')
+  const bigFont = small ? Math.max(8, Math.min(13 / look.zoom, ((w - 24) / Math.max(nameWidth, 1)) * 13, (h - 12) * 0.55)) : 13
+  return (
+    <g transform={`translate(${at.x} ${at.y})`} opacity={dim ? 0.22 : 1} data-table={box.id} className={look.live ? 'er-box' : undefined}>
+      {look.live && t.comment && <title>{`${t.schema}.${t.name} — ${t.comment}`}</title>}
+      <rect x={1} y={3} width={w} height={h} rx={10} fill="#000" opacity={c.dark ? 0.35 : 0.08} />
+      <rect width={w} height={h} rx={10} fill={c.surface} stroke={picked ? c.focus : lit ? accent : c.border}
+            strokeWidth={picked ? 2.2 : lit ? 1.6 : 1} strokeDasharray={isView ? '5 4' : undefined} />
+      {/* The title bar: the group's colour, faint, with a strong line on top. */}
+      <path d={`M 0 10 A 10 10 0 0 1 10 0 H ${w - 10} A 10 10 0 0 1 ${w} 10 V ${HEADER} H 0 Z`} fill={accent} fillOpacity={c.dark ? 0.13 : 0.1} />
+      <path d={`M 1.5 7 A 8 8 0 0 1 9 1.2 H ${w - 9} A 8 8 0 0 1 ${w - 1.5} 7`} stroke={accent} strokeWidth={2.4} fill="none" />
+      {small ? (<>
+        <rect x={1} y={HEADER} width={w - 2} height={Math.max(0, h - HEADER - 1)} fill={accent} fillOpacity={c.dark ? 0.05 : 0.04} />
+        <text x={w / 2} y={h / 2 + bigFont * 0.36} textAnchor="middle" fontFamily={c.fontUi} fontWeight={650}
+              fontSize={bigFont} fill={c.text}>{fit(t.name, (w - 16) * (13 / bigFont), (s) => look.measure(s, 'title'))}</text>
+      </>) : (<>
+        <KindMark x={PAD + 7} y={HEADER / 2} kind={t.kind} c={c} />
+        <text x={PAD + 22} y={HEADER / 2 + 4.5} fontFamily={c.fontUi} fontSize={13} fontWeight={600} fill={c.text}>
+          {title}
+          {showSchema && <tspan fill={c.subtle} fontWeight={400} fontSize={11} dx={6}>{t.schema}</tspan>}
+        </text>
+        {rowsLabel && (() => {
+          const label = rowsLabel
+          const bw = look.measure(label, 'small') + 14
+          return (<g>
+            <rect x={w - PAD - bw} y={HEADER / 2 - 9} width={bw} height={18} rx={9} fill={c.text} fillOpacity={0.07} />
+            <text x={w - PAD - bw / 2} y={HEADER / 2 + 3.8} textAnchor="middle" fontFamily={c.fontUi} fontSize={11} fill={c.muted}>{label}</text>
+          </g>)
+        })()}
+      </>)}
+      {(box.rows.length > 0 || box.more) && !small && <line x1={0} x2={w} y1={HEADER} y2={HEADER} stroke={c.border} />}
+      {box.rows.map((col, i) => {
+        const y = HEADER + i * ROW
+        const mid = y + ROW / 2
+        if (small) return null
+        const hot = hotRows.has(col.name)
+        // The type gets the room the name leaves, and at least 42% of the box when the name is long.
+        const typeText = fit(col.type, Math.max(40, w * 0.42, w - PAD * 2 - ICON - look.measure(col.name, 'name') - 16), (s) => look.measure(s, 'type'))
+        const typeWidth = look.measure(typeText, 'type')
+        const nameText = fit(col.name, w - PAD * 2 - ICON - typeWidth - 16, (s) => look.measure(s, 'name'))
+        return (
+          <g key={col.name}>
+            {look.live && col.comment && <title>{`${col.name} — ${col.comment}`}</title>}
+            {hot && <rect x={2} y={y + 1} width={w - 4} height={ROW - 2} rx={5} fill={c.focus} fillOpacity={0.16} />}
+            <KeyMark x={PAD + 5} y={mid} c={c} kind={col.primaryKey ? 'pk' : col.foreign ? 'fk' : col.unique ? 'unique' : col.nullable ? 'null' : 'notnull'} />
+            <text x={PAD + ICON} y={mid + 4.3} fontFamily={c.fontUi} fontSize={12.5} fontWeight={col.primaryKey ? 600 : 400} fill={hot ? c.text : col.primaryKey ? c.text : c.muted}>{nameText}</text>
+            <text x={w - PAD} y={mid + 4} textAnchor="end" fontFamily={c.fontMono} fontSize={11.5} fill={c.subtle}>{typeText}</text>
+          </g>
+        )
+      })}
+      {box.more && !small && (
+        <text x={PAD + ICON} y={HEADER + box.rows.length * ROW + MORE / 2 + 4} fontFamily={c.fontUi} fontSize={11.5} fontStyle="italic" fill={c.subtle}>
+          {box.rows.length === 0 ? `${box.hidden} column${box.hidden === 1 ? '' : 's'}, none a key` : `+ ${box.hidden} more column${box.hidden === 1 ? '' : 's'}`}
+        </text>
+      )}
+    </g>
+  )
+}
+
+function LinkPath({ line, look }: { line: Line; look: Look }) {
+  const c = look.colours
+  const from = look.boxes.find((b) => b.id === line.from)!
+  const to = look.boxes.find((b) => b.id === line.to)!
+  const bends = look.bendsOf(line)
+  const r = (bends && routeThrough(from, look.at(from.id), line.fromRow, to, look.at(to.id), line.toRow, bends))
+    ?? route(from, look.at(from.id), line.fromRow, to, look.at(to.id), line.toRow)
+  const hot = look.hotLines?.has(line.id) || look.lineHover === line.id
+  const dim = (look.hotLines && !hot) || (look.matches && !(look.matches.has(line.from) || look.matches.has(line.to)))
+  const colour = hot ? c.focus : c.line
+  const width = hot ? 2 : 1.3
+  const child = childEnd(r.start, r.startDir, line.link.unique)
+  const parent = parentEnd(r.end, r.endDir, line.link.nullable)
+  return (
+    <g opacity={dim ? 0.12 : hot ? 1 : 0.85} data-line={line.id}>
+      <path d={r.d} fill="none" stroke={colour} strokeWidth={width} className={look.live && hot ? 'er-line-hot' : undefined}
+            strokeDasharray={look.live && hot ? '6 5' : undefined} />
+      <path d={child} stroke={colour} strokeWidth={width} fill="none" strokeLinecap="round" />
+      <circle cx={r.start.x + r.startDir * (line.link.unique ? 20 : 21)} cy={r.start.y} r={3.6} fill={c.surface} stroke={colour} strokeWidth={width} />
+      <path d={parent.bars} stroke={colour} strokeWidth={width} fill="none" strokeLinecap="round" />
+      {parent.ring && <circle cx={parent.ring.x} cy={parent.ring.y} r={3.6} fill={c.surface} stroke={colour} strokeWidth={width} />}
+      {look.live && <path d={r.d} fill="none" stroke="transparent" strokeWidth={12} className="er-line-hit" />}
+    </g>
+  )
+}
+
+function DiagramShapes({ look }: { look: Look }) {
+  const v = look.visible
+  const inView = (b: Box) => {
+    if (!v) return true
+    const p = look.at(b.id)
+    return p.x < v.x1 && p.x + b.width > v.x0 && p.y < v.y1 && p.y + b.height > v.y0
+  }
+  // Lit lines on top of the others, lit boxes on top of theirs.
+  const lines = look.hotLines ? [...look.lines.filter((l) => !look.hotLines!.has(l.id)), ...look.lines.filter((l) => look.hotLines!.has(l.id))] : look.lines
+  const boxes = look.boxes.filter(inView)
+  const ordered = look.hot ? [...boxes.filter((b) => !look.hot!.has(b.id)), ...boxes.filter((b) => look.hot!.has(b.id))] : boxes
+  return (<>
+    <g>{lines.map((l) => <LinkPath key={l.id} line={l} look={look} />)}</g>
+    <g>{ordered.map((b) => <TableBox key={b.id} box={b} look={look} />)}</g>
+  </>)
+}
+
+// The whole diagram as an SVG file: every table at full detail, nothing lit.
+function diagramSvg(look: Look, bounds: { x: number; y: number; w: number; h: number }, title: string): string {
+  const pad = 48
+  const W = Math.ceil(bounds.w + pad * 2), H = Math.ceil(bounds.h + pad * 2 + 34)
+  const c = look.colours
+  const markup = renderToStaticMarkup(
+    <svg xmlns="http://www.w3.org/2000/svg" width={W} height={H} viewBox={`0 0 ${W} ${H}`}>
+      <rect width={W} height={H} fill={c.bg} />
+      <text x={pad} y={pad - 8} fontFamily={c.fontUi} fontSize={15} fontWeight={600} fill={c.text}>{title}</text>
+      <g transform={`translate(${pad - bounds.x} ${pad + 22 - bounds.y})`}>
+        <DiagramShapes look={{ ...look, hot: null, hotLines: null, matches: null, picked: null, lineHover: null, zoom: 1, visible: null, live: false }} />
+      </g>
+    </svg>,
+  )
+  return `<?xml version="1.0" encoding="UTF-8"?>\n${markup}`
+}
+
+// The SVG drawn on a canvas at scale, as PNG bytes (base64). A canvas has a
+// size limit: a huge diagram is drawn smaller rather than not at all.
+async function svgToPng(svg: string): Promise<{ base64: string; blob: Blob }> {
+  const size = /width="(\d+)" height="(\d+)"/.exec(svg)
+  const w = Number(size?.[1] ?? 1000), h = Number(size?.[2] ?? 800)
+  let scale = 2
+  while (scale > 0.25 && (w * scale > 16000 || h * scale > 16000 || w * h * scale * scale > 120e6)) scale /= 1.25
+  const url = URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml;charset=utf-8' }))
+  try {
+    const img = new Image()
+    await new Promise<void>((done, fail) => { img.onload = () => done(); img.onerror = () => fail(new Error('The diagram couldn’t be drawn as a picture.')); img.src = url })
+    const canvas = document.createElement('canvas')
+    canvas.width = Math.round(w * scale); canvas.height = Math.round(h * scale)
+    const ctx = canvas.getContext('2d')
+    if (!ctx) throw new Error('This window can’t draw pictures.')
+    ctx.scale(scale, scale)
+    ctx.drawImage(img, 0, 0, w, h)
+    const blob = await new Promise<Blob>((done, fail) => canvas.toBlob((b) => (b ? done(b) : fail(new Error('The picture is too large.'))), 'image/png'))
+    return { base64: await toBase64(blob), blob }
+  } finally {
+    URL.revokeObjectURL(url)
+  }
+}
+const toBase64 = (blob: Blob) => new Promise<string>((done, fail) => {
+  const r = new FileReader()
+  r.onload = () => done(String(r.result).replace(/^data:[^,]*,/, ''))
+  r.onerror = () => fail(r.error)
+  r.readAsDataURL(blob)
+})
+
+// Saves a picture: the Save dialog in the app; a download in the browser build.
+async function savePicture(name: string, kind: 'png' | 'svg', base64: string, blob: Blob): Promise<string | null> {
+  try {
+    const path = await FileService.SaveImage(name, kind, base64)
+    return path || null
+  } catch (err) {
+    if (!/dialogs are for the desktop app/i.test(errorMessage(err))) throw err
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url; a.download = `${name}.${kind}`
+    document.body.append(a); a.click(); a.remove()
+    setTimeout(() => URL.revokeObjectURL(url), 10000)
+    return `${name}.${kind}`
+  }
+}
+
+export default function DiagramTab({ schemas, allSchemas, level: initialLevel, moved: initialMoved, focus, shown, onStateChange, onOpenTable }: Props) {
+  const colours = useColours()
+  const measure = useMeasure(colours)
+  const [picked, setPicked] = useState<string[]>(schemas)
+  const [diagram, setDiagram] = useState<Diagram | null>(null)
+  const [loading, setLoading] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [level, setLevel] = useState<Level>(initialLevel ?? 'all')
+  const [moved, setMoved] = useState<Record<string, Point>>(initialMoved ?? {})
+  const [view, setView] = useState<View>({ x: 40, y: 40, k: 1 })
+  const [hover, setHover] = useState<string | null>(null)
+  const [lineHover, setLineHover] = useState<{ id: string; x: number; y: number } | null>(null)
+  const [selected, setSelected] = useState<string | null>(null)
+  const [search, setSearch] = useState('')
+  const [matchAt, setMatchAt] = useState(0)
+  const [menu, setMenu] = useState<{ x: number; y: number; items: MenuItem[] } | null>(null)
+  const [notice, setNotice] = useState<{ text: string; error: boolean } | null>(null)
+  const [legend, setLegend] = useState(false)
+  const [size, setSize] = useState({ w: 800, h: 600 })
+  const canvas = useRef<HTMLDivElement>(null)
+  const searchBox = useRef<HTMLInputElement>(null)
+  const fitted = useRef(false) // the first load is fitted to the window
+  const pendingFocus = useRef<string | null>(focus?.table ?? null)
+
+  // The tab's schemas changed (Show in ER diagram from another schema).
+  const schemasKey = schemas.join('\u0000')
+  useEffect(() => { setPicked(schemas) }, [schemasKey]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (focus) { pendingFocus.current = focus.table; if (diagram) goTo(focus.table) } }, [focus?.seq]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  const load = useCallback(async (names: string[]) => {
+    setLoading(true)
+    try {
+      const d = await DBService.SchemaDiagram(names)
+      setDiagram(d)
+      setError(null)
+    } catch (err) {
+      setError(errorMessage(err))
+    } finally {
+      setLoading(false)
+    }
+  }, [])
+  const pickedKey = picked.join('\u0000')
+  useEffect(() => { fitted.current = false; load(picked) }, [pickedKey, load]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Kept with the tab: its schemas, level and the tables moved.
+  const stateChange = useRef(onStateChange)
+  stateChange.current = onStateChange
+  useEffect(() => { stateChange.current({ schemas: picked, level, moved }) }, [pickedKey, level, moved]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  const boxes = useMemo(() => (diagram ? buildBoxes(diagram, level, measure) : []), [diagram, level, measure])
+  const lines = useMemo(() => (diagram ? buildLines(diagram, boxes) : []), [diagram, boxes])
+  const groups = useMemo(() => groupsOf(boxes, lines), [boxes, lines])
+  const laid = useMemo(() => layoutDiagram(boxes.map((b) => ({ id: b.id, width: b.width, height: b.height })), lines.map((l) => ({ from: l.from, to: l.to }))), [boxes, lines])
+  const boxById = useMemo(() => new Map(boxes.map((b) => [b.id, b])), [boxes])
+  const at = useCallback((id: string): Point => moved[id] ?? laid.positions.get(id) ?? { x: 0, y: 0 }, [moved, laid])
+  // The lanes the layout kept for a line, while neither of its tables is moved.
+  const bendsOf = useCallback((l: Line) => (moved[l.from] || moved[l.to] ? undefined : laid.bends.get(edgeKey(l.from, l.to))), [moved, laid])
+  const bounds = useMemo(() => {
+    if (boxes.length === 0) return { x: 0, y: 0, w: 0, h: 0 }
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity
+    for (const b of boxes) { const p = at(b.id); x0 = Math.min(x0, p.x); y0 = Math.min(y0, p.y); x1 = Math.max(x1, p.x + b.width); y1 = Math.max(y1, p.y + b.height) }
+    return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 }
+  }, [boxes, at])
+
+  // The canvas's size, for Fit and the minimap.
+  useLayoutEffect(() => {
+    const el = canvas.current
+    if (!el) return
+    const ro = new ResizeObserver(() => setSize({ w: el.clientWidth, h: el.clientHeight }))
+    ro.observe(el)
+    setSize({ w: el.clientWidth, h: el.clientHeight })
+    return () => ro.disconnect()
+  }, [])
+
+  const fitView = useCallback(() => {
+    if (boxes.length === 0 || size.w < 50) return
+    const pad = 48, bottom = 44 // more room at the bottom: the Notation button sits there
+    const k = Math.max(MIN_ZOOM, Math.min(1.1, (size.w - pad * 2) / Math.max(bounds.w, 1), (size.h - pad * 2 - bottom) / Math.max(bounds.h, 1)))
+    setView({ k, x: (size.w - bounds.w * k) / 2 - bounds.x * k, y: (size.h - bottom - bounds.h * k) / 2 - bounds.y * k })
+  }, [boxes.length, bounds, size])
+  const goTo = useCallback((id: string) => {
+    const b = boxById.get(id)
+    if (!b) return false
+    const p = at(id)
+    setView((v) => {
+      const k = Math.max(v.k, 0.8)
+      return { k, x: size.w / 2 - (p.x + b.width / 2) * k, y: size.h / 2 - (p.y + Math.min(b.height, size.h / k * 0.6) / 2) * k }
+    })
+    setSelected(id)
+    return true
+  }, [boxById, at, size])
+  // First drawn (and shown, so the canvas has a size): fit, or go to the table asked for.
+  useEffect(() => {
+    if (!diagram || !shown || size.w < 50 || fitted.current) return
+    fitted.current = true
+    const target = pendingFocus.current
+    pendingFocus.current = null
+    if (!(target && goTo(target))) fitView()
+  }, [diagram, shown, size, fitView, goTo])
+
+  // ----- Zoom and pan -----
+  const zoomAt = useCallback((factor: number, cx: number, cy: number) => {
+    setView((v) => {
+      const k = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, v.k * factor))
+      const f = k / v.k
+      return { k, x: cx - (cx - v.x) * f, y: cy - (cy - v.y) * f }
+    })
+  }, [])
+  useEffect(() => {
+    const el = canvas.current
+    if (!el) return
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault()
+      const r = el.getBoundingClientRect()
+      if (e.ctrlKey || e.metaKey) zoomAt(Math.exp(-e.deltaY * (e.ctrlKey && !e.metaKey ? 0.01 : 0.0025)), e.clientX - r.left, e.clientY - r.top)
+      else setView((v) => ({ ...v, x: v.x - e.deltaX, y: v.y - e.deltaY }))
+    }
+    el.addEventListener('wheel', onWheel, { passive: false })
+    return () => el.removeEventListener('wheel', onWheel)
+  }, [zoomAt])
+
+  // Dragging: the background moves the view; a table moves the table.
+  const drag = useRef<{ kind: 'pan' | 'box'; id?: string; startX: number; startY: number; from: Point; moved: boolean; pointer: number } | null>(null)
+  const onPointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0 || (e.target as Element).closest('.er-overlay')) return
+    const target = (e.target as Element).closest('[data-table]')
+    const id = target?.getAttribute('data-table') ?? undefined
+    canvas.current?.focus({ preventScroll: true })
+    drag.current = id
+      ? { kind: 'box', id, startX: e.clientX, startY: e.clientY, from: at(id), moved: false, pointer: e.pointerId }
+      : { kind: 'pan', startX: e.clientX, startY: e.clientY, from: { x: view.x, y: view.y }, moved: false, pointer: e.pointerId }
+    e.currentTarget.setPointerCapture(e.pointerId)
+  }
+  const onPointerMove = (e: ReactPointerEvent<HTMLDivElement>) => {
+    const d = drag.current
+    if (!d) {
+      const id = (e.target as Element).closest('[data-table]')?.getAttribute('data-table') ?? null
+      if (id !== hover) setHover(id)
+      const line = (e.target as Element).closest('[data-line]')?.getAttribute('data-line') ?? null
+      if (line) {
+        const r = canvas.current!.getBoundingClientRect()
+        setLineHover({ id: line, x: e.clientX - r.left, y: e.clientY - r.top })
+      } else if (lineHover) setLineHover(null)
+      return
+    }
+    const dx = e.clientX - d.startX, dy = e.clientY - d.startY
+    if (!d.moved && Math.hypot(dx, dy) < 4) return
+    d.moved = true
+    if (d.kind === 'pan') setView((v) => ({ ...v, x: d.from.x + dx, y: d.from.y + dy }))
+    else if (d.id) {
+      const id = d.id
+      setMoved((m) => ({ ...m, [id]: { x: Math.round(d.from.x + dx / view.k), y: Math.round(d.from.y + dy / view.k) } }))
+    }
+  }
+  const onPointerUp = () => {
+    const d = drag.current
+    drag.current = null
+    if (!d || d.moved) return
+    if (d.kind === 'box' && d.id) setSelected((s) => (s === d.id ? null : d.id!))
+    else setSelected(null)
+  }
+  // The canvas holds the pointer while pressed, so the event's target is the
+  // canvas itself: the table is the one under the pointer.
+  const tableAt = (e: React.MouseEvent) => document.elementFromPoint(e.clientX, e.clientY)?.closest('[data-table]')?.getAttribute('data-table') ?? null
+  const onDoubleClick = (e: React.MouseEvent) => {
+    const id = tableAt(e)
+    const b = id ? boxById.get(id) : undefined
+    if (b && b.table.kind !== '') onOpenTable(b.table.schema, b.table.name)
+  }
+  const onContextMenu = (e: React.MouseEvent) => {
+    e.preventDefault()
+    if ((e.target as Element).closest('.er-overlay, .er-minimap')) return
+    const id = (e.target as Element).closest('[data-table]')?.getAttribute('data-table')
+    const b = id ? boxById.get(id) : undefined
+    const items: MenuItem[] = b ? [
+      { label: 'Open table', onClick: () => { setMenu(null); onOpenTable(b.table.schema, b.table.name) } },
+      { label: 'Light up its links', onClick: () => { setMenu(null); setSelected(b.id) } },
+      ...(moved[b.id] ? [{ label: 'Put it back in its place', onClick: () => { setMenu(null); setMoved((m) => { const { [b.id]: _, ...rest } = m; return rest }) } }] : []),
+      'separator',
+      { label: 'Copy name', onClick: () => { setMenu(null); navigator.clipboard?.writeText(b.table.qualifiedName).catch(() => {}) } },
+    ] : [
+      { label: 'Fit to window', onClick: () => { setMenu(null); fitView() } },
+      { label: 'Arrange again', onClick: () => { setMenu(null); rearrange() }, disabled: Object.keys(moved).length === 0, note: Object.keys(moved).length === 0 ? 'no table moved' : undefined },
+      'separator',
+      { label: 'Export as PNG…', onClick: () => { setMenu(null); exportAs('png') } },
+      { label: 'Export as SVG…', onClick: () => { setMenu(null); exportAs('svg') } },
+    ]
+    setMenu({ x: e.clientX, y: e.clientY, items })
+  }
+  const rearrange = () => { setMoved({}); fitted.current = false; setTimeout(() => { fitted.current = true; fitView() }, 0) }
+  useEffect(() => { if (Object.keys(moved).length === 0 && fitted.current && diagram) fitView() }, [level]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  const onKeyDown = (e: React.KeyboardEvent) => {
+    if ((e.target as HTMLElement).tagName === 'INPUT') return
+    const mid = () => [size.w / 2, size.h / 2] as const
+    if (e.key === '+' || e.key === '=') { e.preventDefault(); zoomAt(1.2, ...mid()) }
+    else if (e.key === '-' || e.key === '_') { e.preventDefault(); zoomAt(1 / 1.2, ...mid()) }
+    else if (e.key === 'f' && !e.metaKey && !e.ctrlKey) { e.preventDefault(); fitView() }
+    else if (e.key === '/' && !e.metaKey && !e.ctrlKey) { e.preventDefault(); searchBox.current?.focus() }
+    else if (e.key === 'Escape') { setSelected(null); setSearch('') }
+    else if (e.key.startsWith('Arrow')) {
+      e.preventDefault()
+      const step = e.shiftKey ? 240 : 60
+      setView((v) => ({ ...v, x: v.x + (e.key === 'ArrowLeft' ? step : e.key === 'ArrowRight' ? -step : 0), y: v.y + (e.key === 'ArrowUp' ? step : e.key === 'ArrowDown' ? -step : 0) }))
+    } else if (e.key === 'Enter' && selected) { const b = boxById.get(selected); if (b) onOpenTable(b.table.schema, b.table.name) }
+  }
+
+  // ----- Search -----
+  const query = search.trim().toLowerCase()
+  const matchList = useMemo(() => (query ? boxes.filter((b) => b.table.name.toLowerCase().includes(query) || (b.table.columns ?? []).some((c) => c.name.toLowerCase() === query)) : []), [boxes, query])
+  const matches = useMemo(() => (query ? new Set(matchList.map((b) => b.id)) : null), [matchList, query])
+  const nextMatch = (back = false) => {
+    if (matchList.length === 0) return
+    const i = ((back ? matchAt - 1 : matchAt) + matchList.length) % matchList.length
+    goTo(matchList[i].id)
+    setMatchAt(back ? i : (i + 1) % matchList.length)
+  }
+  useEffect(() => setMatchAt(0), [query])
+
+  // ----- What is lit -----
+  const focusId = hover ?? selected
+  const hot = useMemo(() => (focusId && boxById.has(focusId) ? neighboursOf(focusId, lines) : null), [focusId, lines, boxById])
+  const hotLines = useMemo(() => (focusId ? new Set(lines.filter((l) => l.from === focusId || l.to === focusId).map((l) => l.id)) : null), [focusId, lines])
+
+  const margin = 200 / view.k
+  const visible = { x0: -view.x / view.k - margin, y0: -view.y / view.k - margin, x1: (size.w - view.x) / view.k + margin, y1: (size.h - view.y) / view.k + margin }
+  const look: Look = {
+    boxes, lines, at, bendsOf, groups, colours, measure, multiSchema: picked.length > 1, hot, hotLines, matches,
+    picked: selected, lineHover: lineHover?.id ?? null, zoom: view.k, visible, live: true,
+  }
+
+  // ----- Export -----
+  const title = `${picked.join(', ')} — ER diagram`
+  const exportAs = async (kind: 'png' | 'svg') => {
+    if (boxes.length === 0) return
+    try {
+      setNotice({ text: kind === 'png' ? 'Drawing the picture…' : 'Writing the SVG…', error: false })
+      const svg = diagramSvg(look, bounds, title)
+      const name = `${picked.join('-')}-er-diagram`
+      let saved: string | null
+      if (kind === 'svg') {
+        const blob = new Blob([svg], { type: 'image/svg+xml' })
+        saved = await savePicture(name, 'svg', await toBase64(blob), blob)
+      } else {
+        const png = await svgToPng(svg)
+        saved = await savePicture(name, 'png', png.base64, png.blob)
+      }
+      setNotice(saved ? { text: `Saved ${saved}`, error: false } : null)
+    } catch (err) {
+      setNotice({ text: errorMessage(err), error: true })
+    }
+  }
+  useEffect(() => {
+    if (!notice || notice.text.endsWith('…')) return
+    const t = setTimeout(() => setNotice(null), notice.error ? 8000 : 4000)
+    return () => clearTimeout(t)
+  }, [notice])
+
+  // ----- The minimap -----
+  const MINI_W = 180, MINI_H = 120
+  const miniK = bounds.w > 0 ? Math.min((MINI_W - 12) / bounds.w, (MINI_H - 12) / bounds.h) : 1
+  const miniOff = { x: (MINI_W - bounds.w * miniK) / 2 - bounds.x * miniK, y: (MINI_H - bounds.h * miniK) / 2 - bounds.y * miniK }
+  const miniMove = (e: ReactPointerEvent<SVGSVGElement>) => {
+    const r = e.currentTarget.getBoundingClientRect()
+    const dx = (e.clientX - r.left - miniOff.x) / miniK, dy = (e.clientY - r.top - miniOff.y) / miniK
+    setView((v) => ({ ...v, x: size.w / 2 - dx * v.k, y: size.h / 2 - dy * v.k }))
+  }
+
+  const tables = boxes.filter((b) => !b.table.outside).length
+  const views = boxes.filter((b) => !b.table.outside && (b.table.kind === 'view' || b.table.kind === 'materialized view')).length
+  const lineTip = lineHover ? lines.find((l) => l.id === lineHover.id) : undefined
+  const schemaChoices = [...new Set([...allSchemas, ...picked])]
+  const toggleSchema = (name: string) => setPicked((p) => (p.includes(name) ? (p.length > 1 ? p.filter((n) => n !== name) : p) : [...p, name]))
+  const grid = 24 * view.k
+
+  return (
+    <div className="er">
+      <div className="er-toolbar">
+        <button type="button" className="er-schema-btn" title="The schemas drawn"
+                onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); setMenu({ x: r.left, y: r.bottom + 4, items: schemaChoices.map((n) => ({ label: `${picked.includes(n) ? '✓ ' : '   '}${n}`, onClick: () => toggleSchema(n) })) }) }}>
+          <DiagramIcon /><span>{picked.join(', ')}</span><span className="er-caret">▾</span>
+        </button>
+        <div className="er-search">
+          <SearchIcon />
+          <input ref={searchBox} value={search} placeholder="Find a table" aria-label="Find a table in the diagram" spellCheck={false}
+                 onChange={(e) => setSearch(e.target.value)}
+                 onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); nextMatch(e.shiftKey) } else if (e.key === 'Escape') { setSearch(''); canvas.current?.focus() } }} />
+          {query && <span className="er-search-count">{matchList.length === 0 ? 'none' : `${matchList.length}`}</span>}
+          {query && <button type="button" className="er-icon-btn" aria-label="Clear" onClick={() => setSearch('')}><XIcon /></button>}
+        </div>
+        <div className="er-levels" role="radiogroup" aria-label="Detail">
+          {LEVELS.map((l) => (
+            <button key={l.id} type="button" role="radio" aria-checked={level === l.id} className={level === l.id ? 'active' : ''} title={l.title} onClick={() => setLevel(l.id)}>{l.label}</button>
+          ))}
+        </div>
+        <span className="er-stats">
+          {diagram && `${tables} table${tables === 1 ? '' : 's'}${views ? ` (${views} view${views === 1 ? '' : 's'})` : ''} · ${lines.length} key${lines.length === 1 ? '' : 's'}`}
+        </span>
+        <div className="er-tools">
+          <button type="button" className="er-icon-btn" onClick={rearrange} disabled={Object.keys(moved).length === 0} aria-label="Arrange again" title="Arrange again: put the tables you moved back"><WandIcon /></button>
+          <span className="er-sep" />
+          <button type="button" className="er-icon-btn" onClick={() => zoomAt(1 / 1.25, size.w / 2, size.h / 2)} aria-label="Zoom out" title="Zoom out (−)"><MinusIcon /></button>
+          <button type="button" className="er-zoom" onClick={() => setView((v) => { const f = 1 / v.k; return { k: 1, x: size.w / 2 - (size.w / 2 - v.x) * f, y: size.h / 2 - (size.h / 2 - v.y) * f } })} title="Zoom to 100%">{Math.round(view.k * 100)}%</button>
+          <button type="button" className="er-icon-btn" onClick={() => zoomAt(1.25, size.w / 2, size.h / 2)} aria-label="Zoom in" title="Zoom in (+)"><PlusIcon /></button>
+          <button type="button" className="er-icon-btn" onClick={fitView} aria-label="Fit to window" title="Fit to window (F)"><FitIcon /></button>
+          <span className="er-sep" />
+          <button type="button" className="er-icon-btn" onClick={() => load(picked)} disabled={loading} aria-label="Read the schema again" title="Read the schema again">{loading ? <Spinner /> : <RefreshIcon />}</button>
+          <button type="button" className="btn er-export" disabled={boxes.length === 0}
+                  onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); setMenu({ x: r.right - 200, y: r.bottom + 4, items: [
+                    { label: 'PNG image', note: 'twice the size, sharp', onClick: () => { setMenu(null); exportAs('png') } },
+                    { label: 'SVG image', note: 'any size, editable', onClick: () => { setMenu(null); exportAs('svg') } },
+                  ] }) }}>
+            <DownloadIcon /> Export
+          </button>
+        </div>
+      </div>
+
+      <div ref={canvas} className="er-canvas" tabIndex={0} aria-label="ER diagram" style={{ background: colours.bg }}
+           onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={() => { drag.current = null }}
+           onPointerLeave={() => { if (!drag.current) { setHover(null); setLineHover(null) } }}
+           onDoubleClick={onDoubleClick} onContextMenu={onContextMenu} onKeyDown={onKeyDown}>
+        <svg className="er-svg" width="100%" height="100%">
+          <defs>
+            <pattern id="er-dots" width={grid} height={grid} patternUnits="userSpaceOnUse" x={view.x % grid} y={view.y % grid}>
+              <circle cx={1} cy={1} r={Math.max(0.6, Math.min(1.2, view.k))} fill={colours.text} opacity={colours.dark ? 0.08 : 0.12} />
+            </pattern>
+          </defs>
+          {grid > 5 && <rect width="100%" height="100%" fill="url(#er-dots)" />}
+          <g transform={`translate(${view.x} ${view.y}) scale(${view.k})`}>
+            <DiagramShapes look={look} />
+          </g>
+        </svg>
+
+        {loading && !diagram && <div className="er-message"><Spinner /> Reading the schema…</div>}
+        {error && <div className="er-message error er-overlay">{error} <button type="button" className="link-btn" onClick={() => load(picked)}>Try again</button></div>}
+        {diagram && boxes.length === 0 && !loading && <div className="er-message">No tables in {picked.join(', ')}.</div>}
+        {diagram && diagram.leftOut > 0 && <div className="er-banner">{diagram.leftOut} more table{diagram.leftOut === 1 ? ' is' : 's are'} left out: a diagram draws the first 600.</div>}
+
+        {lineTip && <div className="er-tip" style={{ left: lineHover!.x + 14, top: lineHover!.y + 14 }}>{linkText(lineTip.link)}</div>}
+        {notice && <div className={notice.error ? 'er-notice error' : 'er-notice'} role="status">{notice.text}</div>}
+
+        <div className="er-legend-wrap er-overlay">
+          {legend && <Legend c={colours} />}
+          <button type="button" className="er-legend-btn" onClick={() => setLegend((l) => !l)} aria-expanded={legend}>{legend ? 'Hide notation' : 'Notation'}</button>
+        </div>
+
+        {boxes.length > 1 && (
+          <svg className="er-minimap" width={MINI_W} height={MINI_H} onPointerDown={(e) => { e.stopPropagation(); e.currentTarget.setPointerCapture(e.pointerId); miniMove(e) }}
+               onPointerMove={(e) => { if (e.buttons === 1) miniMove(e) }} aria-label="Overview: click to go there">
+            <rect width={MINI_W} height={MINI_H} rx={8} fill={colours.surface} fillOpacity={0.92} stroke={colours.border} />
+            {boxes.map((b) => { const p = at(b.id); const g = groupColour(look, b.id); return (
+              <rect key={b.id} x={miniOff.x + p.x * miniK} y={miniOff.y + p.y * miniK} width={Math.max(1.5, b.width * miniK)} height={Math.max(1.5, b.height * miniK)} rx={1}
+                    fill={g ?? colours.subtle} opacity={matches && !matches.has(b.id) ? 0.2 : 0.75} />
+            ) })}
+            <rect x={miniOff.x + (-view.x / view.k) * miniK} y={miniOff.y + (-view.y / view.k) * miniK} width={size.w / view.k * miniK} height={size.h / view.k * miniK}
+                  fill={colours.focus} fillOpacity={0.08} stroke={colours.focus} strokeWidth={1.2} rx={2} />
+          </svg>
+        )}
+      </div>
+      {menu && <ContextMenu x={menu.x} y={menu.y} onClose={() => setMenu(null)} items={menu.items} />}
+    </div>
+  )
+}
+
+// What the line ends mean.
+function Legend({ c }: { c: Colours }) {
+  const row = (label: string, draw: ReactNode) => (
+    <div className="er-legend-row"><svg width={64} height={20}>{draw}</svg><span>{label}</span></div>
+  )
+  const line = <path d="M 4 10 H 60" stroke={c.muted} strokeWidth={1.3} />
+  const many = childEnd({ x: 60, y: 10 }, -1, false)
+  const one = parentEnd({ x: 60, y: 10 }, -1, false)
+  const opt = parentEnd({ x: 60, y: 10 }, -1, true)
+  return (
+    <div className="er-legend">
+      {row('many (each row of a table can have many here)', <>{line}<path d={many} stroke={c.muted} strokeWidth={1.3} fill="none" /><circle cx={39} cy={10} r={3.6} fill={c.surface} stroke={c.muted} strokeWidth={1.3} /></>)}
+      {row('exactly one (the key can’t be NULL)', <>{line}<path d={one.bars} stroke={c.muted} strokeWidth={1.3} /></>)}
+      {row('zero or one (the key may be NULL)', <>{line}<path d={opt.bars} stroke={c.muted} strokeWidth={1.3} /><circle cx={opt.ring!.x} cy={10} r={3.6} fill={c.surface} stroke={c.muted} strokeWidth={1.3} /></>)}
+      <div className="er-legend-keys">
+        <span><svg width={16} height={14}><KeyMark x={7} y={7} kind="pk" c={c} /></svg>primary key</span>
+        <span><svg width={16} height={14}><KeyMark x={8} y={7} kind="fk" c={c} /></svg>foreign key</span>
+        <span><svg width={16} height={14}><KeyMark x={8} y={7} kind="unique" c={c} /></svg>unique</span>
+        <span><svg width={16} height={14}><KeyMark x={8} y={7} kind="null" c={c} /></svg>may be NULL</span>
+      </div>
+    </div>
+  )
+}

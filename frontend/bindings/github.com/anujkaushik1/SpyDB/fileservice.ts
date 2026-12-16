@@ -42,3 +42,13 @@ export function NewWindow(): $CancellablePromise<void> {
 export function OpenSQLFile(): $CancellablePromise<$models.SQLFile | null> {
     return $Call.ByID(577137463);
 }
+
+/**
+ * SaveImage shows the Save dialog for a picture the window drew (the ER
+ * diagram's Export) and writes it: data is the file's bytes in base64. It
+ * returns the path written, or "" when the dialog is cancelled. The browser
+ * build has no dialogs: the page downloads the picture itself.
+ */
+export function SaveImage(name: string, kind: string, data: string): $CancellablePromise<string> {
+    return $Call.ByID(3682205547, name, kind, data);
+}

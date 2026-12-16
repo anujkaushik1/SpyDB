@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import type { ConnectionInfo, SchemaInfo, TableInfo } from '../bindings/github.com/anujkaushik1/SpyDB/postgres'
-import { ActivityIcon, ChartIcon, ChevronIcon, PlusIcon, PowerIcon, RefreshIcon, SearchIcon, Spinner, UploadIcon } from './icons'
+import { ActivityIcon, ChartIcon, ChevronIcon, DiagramIcon, PlusIcon, PowerIcon, RefreshIcon, SearchIcon, Spinner, UploadIcon } from './icons'
 import { SidebarResizer, useSidebarWidth } from './resize'
 import { compactCount, Highlight, KindIcon, kindClass, tableTooltip } from './tableMeta'
 import ContextMenu, { type MenuItem } from './ContextMenu'
@@ -32,6 +32,7 @@ type Props = {
   disconnectLabel?: string // Disconnect's name (Files: Close workspace)
   onShowConnections?: () => void // the server's client connections (Postgres); none: no button
   onShowMonitor?: () => void // the server's Monitor (Postgres); none: no button
+  onShowDiagram?: (schema: string) => void // a schema's ER diagram (Postgres); none: no button
   onDisconnect: () => void
   disconnecting: boolean
 }
@@ -42,6 +43,7 @@ type Props = {
 export default function SchemaSidebar(props: Props) {
   const { keyOf } = useShortcuts() // the keys set in Keyboard shortcuts, for the hints
   const [menu, setMenu] = useState<{ x: number; y: number; table: TableInfo } | null>(null)
+  const [schemaMenu, setSchemaMenu] = useState<{ x: number; y: number; schema: string } | null>(null) // right-click on a schema
   const { schemas, loading, error, onRefresh, activeTable, onOpenTable, onOpenPalette, connection, onTableDetails, server = { label: 'PostgreSQL', short: 'PG' } } = props
   const [filter, setFilter] = useState('')
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set())
@@ -126,6 +128,13 @@ export default function SchemaSidebar(props: Props) {
             <FindValueIcon />
           </button>
         )}
+        {props.onShowDiagram && schemas && schemas.length > 0 && (
+          <button type="button" className="sidebar-icon-btn sidebar-diagram-btn"
+                  onClick={() => props.onShowDiagram!((schemas.find((x) => x.name === 'public') ?? schemas.find((x) => (x.tables ?? []).length > 0) ?? schemas[0]).name)}
+                  aria-label="ER diagram" title="ER diagram: the tables and the keys between them (right-click a schema for another)">
+            <DiagramIcon />
+          </button>
+        )}
         {props.onNewTable && (
           <button type="button" className="sidebar-icon-btn" onClick={props.onNewTable}
                   aria-label="New table" title="New table: columns, keys, foreign keys, without writing the SQL">
@@ -181,7 +190,8 @@ export default function SchemaSidebar(props: Props) {
           const expanded = isOpen(schema.name)
           return (
             <div className="tree-group" key={schema.name}>
-              <button type="button" className="tree-schema" onClick={() => toggle(schema.name)} aria-expanded={expanded}>
+              <button type="button" className="tree-schema" onClick={() => toggle(schema.name)} aria-expanded={expanded}
+                      onContextMenu={props.onShowDiagram ? (e) => { e.preventDefault(); setSchemaMenu({ x: e.clientX, y: e.clientY, schema: schema.name }) } : undefined}>
                 <span className={expanded ? 'tree-chevron open' : 'tree-chevron'}><ChevronIcon /></span>
                 <span className="tree-label">{schema.name}</span>
                 <span className="tree-badge">{schema.tables.length}</span>
@@ -254,6 +264,13 @@ export default function SchemaSidebar(props: Props) {
           ...(props.tableMenu ? props.tableMenu(menu.table).map((item) => (item === 'separator' ? item : { ...item, onClick: () => { setMenu(null); item.onClick() } })) : []),
           'separator',
           { label: 'Copy name', onClick: () => { setMenu(null); copyText(menu.table.qualifiedName).catch(() => {}) } },
+        ]} />
+      )}
+      {schemaMenu && props.onShowDiagram && (
+        <ContextMenu x={schemaMenu.x} y={schemaMenu.y} onClose={() => setSchemaMenu(null)} items={[
+          { label: 'ER diagram', onClick: () => { setSchemaMenu(null); props.onShowDiagram!(schemaMenu.schema) } },
+          'separator',
+          { label: 'Copy name', onClick: () => { setSchemaMenu(null); copyText(schemaMenu.schema).catch(() => {}) } },
         ]} />
       )}
       <SidebarResizer width={width} onResize={setWidth} />

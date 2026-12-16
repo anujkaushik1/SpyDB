@@ -56,6 +56,7 @@ SpyDB checks for a newer release each time it opens and offers to install it. To
 - **Saved queries** in a left rail, shared by all connections.
 - **Active connections:** everyone connected to the server, with their state and current or last query.
 - **Monitor** (the chart button at the bottom of the sidebar): connections, transactions per second, cache hit rate, the longest query, lock waits and size, with graphs over 5 minutes to 1 hour; the queries that take the most time (from `pg_stat_statements`, with how to turn it on); the sessions now, with who blocks whom, Cancel query and End session; the tables with the most full reads and dead rows. It reads only while its tab is on screen, in a read-only transaction.
+- **ER diagram** (the diagram button above the tables, or right-click a schema): the schema's tables and views with their columns and keys, and a line for each foreign key in crow's foot notation. The layout puts each table right of the tables it points at, with lanes between the tables for long lines. Point at a table to light up its links, search for a table, choose the detail (every column, the keys, the names), drag a table to move it, and double-click a table to open it. Export saves a PNG or an SVG. Right-click a table in the sidebar for **Show in ER diagram**.
 
 ### DynamoDB
 

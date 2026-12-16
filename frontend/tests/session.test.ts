@@ -154,3 +154,24 @@ test('the highest query number in the titles', () => {
   assert.equal(highestNumber([q('Query 2'), q('PartiQL 9', 'dynamo-query'), q('Query 4 (copy)'), q('Monthly'), q('Query 12x')]), 9)
   assert.equal(highestNumber([]), 0)
 })
+
+test('an ER diagram tab comes back with its schemas, level and moved tables; bad values are dropped', () => {
+  const tabs: Tab[] = [
+    { id: `${ws}|diagram`, workspace: ws, kind: 'diagram', title: 'ER · public', schemas: ['public'] },
+  ]
+  const state: Record<string, TabState> = {
+    [`${ws}|diagram`]: { diagram: { schemas: ['public', 'logs'], level: 'keys', moved: { 'public.orders': { x: 120, y: -40 } } } },
+  }
+  const back = roundTrip(tabs, tabs[0].id, state, context([orders]))
+  assert.deepEqual(back.tabs.map(shape), [
+    { kind: 'diagram', title: 'ER · public, logs', schemas: ['public', 'logs'], level: 'keys', moved: { 'public.orders': { x: 120, y: -40 } } },
+  ])
+  assert.deepEqual(back.state[back.tabs[0].id]?.diagram, { schemas: ['public', 'logs'], level: 'keys', moved: { 'public.orders': { x: 120, y: -40 } } })
+
+  // Written by hand or by an older SpyDB: a level it doesn't know, a point that isn't one.
+  const odd = fromStored({ tabs: [{ kind: 'diagram', schemas: ['public', 7, ''], level: 'huge', moved: { a: { x: 1, y: 2 }, b: { x: 'no', y: 1 }, c: null, d: { x: Infinity, y: 0 } } }], active: 0 }, context([]))
+  assert.deepEqual(odd.tabs.map(shape), [{ kind: 'diagram', title: 'ER · public', schemas: ['public'], level: 'all', moved: { a: { x: 1, y: 2 } } }])
+  // Not for other databases, and not without a schema.
+  assert.equal(fromStored({ tabs: [{ kind: 'diagram', schemas: ['public'] }], active: 0 }, context([], 'dynamo')).tabs.length, 0)
+  assert.equal(fromStored({ tabs: [{ kind: 'diagram', schemas: [] }], active: 0 }, context([])).tabs.length, 0)
+})

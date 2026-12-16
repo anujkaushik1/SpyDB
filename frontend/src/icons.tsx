@@ -398,3 +398,42 @@ export const SaveIcon = () => (
     <path d="M17 21v-8H7v8M7 3v5h8"/>
   </Icon>
 )
+
+// The ER diagram: three linked boxes.
+export const DiagramIcon = () => (
+  <Icon>
+    <rect x="3" y="3" width="7" height="6" rx="1"/>
+    <rect x="14" y="15" width="7" height="6" rx="1"/>
+    <rect x="14" y="3" width="7" height="6" rx="1"/>
+    <path d="M10 6h4"/>
+    <path d="M6.5 9v6a3 3 0 0 0 3 3H14"/>
+  </Icon>
+)
+
+export const FitIcon = () => (
+  <Icon>
+    <path d="M8 3H5a2 2 0 0 0-2 2v3"/>
+    <path d="M21 8V5a2 2 0 0 0-2-2h-3"/>
+    <path d="M3 16v3a2 2 0 0 0 2 2h3"/>
+    <path d="M16 21h3a2 2 0 0 0 2-2v-3"/>
+  </Icon>
+)
+
+export const MinusIcon = () => (
+  <Icon>
+    <path d="M5 12h14"/>
+  </Icon>
+)
+
+export const WandIcon = () => (
+  <Icon>
+    <path d="m21.64 3.64-1.28-1.28a1.21 1.21 0 0 0-1.72 0L2.36 18.64a1.21 1.21 0 0 0 0 1.72l1.28 1.28a1.2 1.2 0 0 0 1.72 0L21.64 5.36a1.2 1.2 0 0 0 0-1.72"/>
+    <path d="m14 7 3 3"/>
+    <path d="M5 6v4"/>
+    <path d="M19 14v4"/>
+    <path d="M10 2v2"/>
+    <path d="M7 8H3"/>
+    <path d="M21 16h-4"/>
+    <path d="M11 3H9"/>
+  </Icon>
+)

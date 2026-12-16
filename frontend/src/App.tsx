@@ -43,6 +43,7 @@ import ServerConnectionsPanel from './ServerConnectionsPanel'
 import TabBar, { type Tab } from './TabBar'
 import TablePalette from './TablePalette'
 import MonitorTab from './MonitorTab'
+import DiagramTab from './diagram/DiagramTab'
 import KeyboardShortcutsDialog from './KeyboardShortcutsDialog'
 import { ShortcutsContext } from './shortcutsContext'
 import { changes, DEFAULTS, label as keyLabel, matches, merged, type Bindings } from './shortcuts'
@@ -66,7 +67,7 @@ import { HistoryService, SessionService, type HistoryEntry } from '../bindings/g
 import HistoryPanel from './HistoryPanel'
 import { HistoryContext } from './historyContext'
 import { connectionKey, connectionLabel, duckdbTarget, dynamoTarget, type ConnectionTarget, type HistoryEngine, type RunRecord } from './history'
-import type { StoredTable, TabState } from './session'
+import { diagramTitle, type StoredTable, type TabState } from './session'
 import { postgresApi } from './sqlApi'
 import { useKeptTabs } from './useKeptTabs'
 import { ClockIcon, XIcon } from './icons'
@@ -1032,6 +1033,26 @@ function App() {
   const openMonitor = () => {
     if (workspace && shownPostgres) openTab({ id: `${workspace}|monitor`, workspace, kind: 'monitor', title: 'Monitor' })
   }
+  // A schema's ER diagram: one tab per connection. Opened again for another
+  // schema, that tab draws it; for a table (Show in ER diagram), it goes there.
+  const diagramSeq = useRef(0)
+  const openDiagram = (schema: string, table?: string) => {
+    if (!workspace || !shownPostgres) return
+    const id = `${workspace}|diagram`
+    const focus = table ? { table: `${schema}.${table}`, seq: ++diagramSeq.current } : undefined
+    setTabs((current) => {
+      const there = current.find((t) => t.id === id)
+      if (!there || there.kind !== 'diagram') return [...current, { id, workspace, kind: 'diagram', title: diagramTitle([schema]), schemas: [schema], focus }]
+      const schemas = there.schemas.includes(schema) ? there.schemas : [schema]
+      return current.map((t) => (t.id === id ? { ...there, schemas, title: diagramTitle(schemas), focus: focus ?? there.focus } : t))
+    })
+    setActiveTab(id)
+  }
+  const openTableByName = (schema: string, name: string) => {
+    const table = schemas?.find((s) => s.name === schema)?.tables?.find((t) => t.name === name)
+      ?? { schema, name, kind: 'table', qualifiedName: `${schema}.${name}`, estimatedRows: null } as TableInfo
+    openTable(table)
+  }
   // A query's text (the Monitor's top queries) in a new query tab.
   const openSqlInTab = (sql: string) => {
     if (!workspace || !sqlEngine) return
@@ -1681,6 +1702,8 @@ function App() {
             connection={shownPostgres}
             onShowConnections={openConnections}
             onShowMonitor={openMonitor}
+            onShowDiagram={(schema) => openDiagram(schema)}
+            tableMenu={(t) => [{ label: 'Show in ER diagram', onClick: () => openDiagram(t.schema, t.name) }]}
             onDisconnect={disconnect}
             disconnecting={disconnecting}
           />
@@ -1916,6 +1939,17 @@ function App() {
                   <ServerConnectionsPanel config={tab.config} temporary={false} />
                 )}
                 {tab.kind === 'monitor' && <MonitorTab shown={shown} onOpenSql={openSqlInTab} />}
+                {tab.kind === 'diagram' && (
+                  <DiagramTab schemas={tab.schemas} level={tab.level} moved={tab.moved} focus={tab.focus} shown={shown}
+                              allSchemas={tab.workspace === workspace ? (schemas ?? []).map((x) => x.name) : tab.schemas}
+                              onOpenTable={openTableByName}
+                              onStateChange={(d) => {
+                                tabState.current[tab.id] = { ...tabState.current[tab.id], diagram: d }
+                                kept.schedule()
+                                const title = diagramTitle(d.schemas)
+                                setTabs((current) => current.map((t) => (t.id === tab.id && t.kind === 'diagram' && t.title !== title ? { ...t, title, schemas: d.schemas } : t)))
+                              }} />
+                )}
                 {tab.kind === 'dynamo-table' && (
                   <DynamoTableTab table={tab.table} preset={tab.preset} refreshSignal={refreshes[tab.id]} onDirtyChange={(dirty) => setTabDirty(tab.id, dirty)} />
                 )}

@@ -415,6 +415,13 @@ export function SavedQueries(): $CancellablePromise<$models.SavedQuery[] | null>
 }
 
 /**
+ * SchemaDiagram reads what the ER diagram of the schemas draws.
+ */
+export function SchemaDiagram(schemas: string[] | null): $CancellablePromise<$models.Diagram> {
+    return $Call.ByID(1495944097, schemas);
+}
+
+/**
  * SearchTableForValue searches one table for the value: each column that
  * can hold it, one query at a time. A table above the row limit is
  * searched only in its indexed columns, and a view or a foreign table not
