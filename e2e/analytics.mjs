@@ -4,7 +4,7 @@
 // pg_stat_statements where it isn't loaded), the live switch, and the rows
 // still there on the way back; then ClickHouse (spydb_ui.spydb_ui_test; not
 // on Windows, which has no ClickHouse) with its query log.
-import { check, sleep } from './cdp.mjs'
+import { CAPTURE_COPIES, check, sleep } from './cdp.mjs'
 import { ch } from './clickhouse-local.mjs'
 
 const withCH = process.platform !== 'win32' && !process.env.E2E_SKIP_CH // E2E_SKIP_CH: no ClickHouse running here
@@ -60,6 +60,37 @@ export default async function analyticsTest(p, { shots, pg, sql }) {
   await waitFor(`document.querySelector('.tab.active .tab-title')?.innerText === 'v_orders'`, 15000)
   await switchTo('Analytics')
   check('Pg · a view: says Postgres keeps no counts for it', await waitFor(`/keeps no read or write counts for a view/.test(${ta}?.innerText ?? '')`, 15000), await evaluate(`${ta}?.innerText.slice(0, 300)`))
+
+  // ----- Index hints: a table read whole again and again -----
+  // 60 reads by day: each goes through all 20,000 rows. With pg_stat_statements
+  // (Ubuntu) the hint reads the filter from those queries; without it, the
+  // foreign key with no index.
+  sql(Array.from({ length: 60 }, (_, i) => `SELECT count(*) FROM spydb_ui_er.visits WHERE day = ${i % 30}`).join('; '))
+  await click(inGroup('spydb_ui_er', 'visits'))
+  await waitFor(`document.querySelector('.tab.active .tab-title')?.innerText === 'visits'`, 15000)
+  await switchTo('Analytics')
+  const hintSql = `${ta}?.querySelector('.ta-index-hint-sql')?.innerText`
+  const want = hasStatements ? 'CREATE INDEX CONCURRENTLY ON spydb_ui_er.visits (day);' : 'CREATE INDEX CONCURRENTLY ON spydb_ui_er.visits (customer_id);'
+  check('Pg · full reads: a suggested index', await waitFor(`${hintSql} === ${JSON.stringify(want)}`, 25000),
+    await evaluate(`${ta}?.querySelector('.ta-hints')?.innerText ?? ${ta}?.querySelector('.mon-tiles')?.innerText`))
+  check('Pg · …with what it is read from', await evaluate(`/${hasStatements ? 'runs\\) filters? by day' : 'customer_id points at spydb_ui_er.customers with no index'}/.test(${ta}.querySelector('.ta-index-hint-why')?.innerText ?? '')`),
+    await evaluate(`${ta}.querySelector('.ta-index-hint-why')?.innerText`))
+  await click(`[...${ta}.querySelectorAll('button')].find((b) => b.innerText.trim() === 'Pause')`)
+  await evaluate(CAPTURE_COPIES)
+  await click(`${ta}.querySelector('.ta-index-copy')`)
+  check('Pg · Copy copies the CREATE INDEX', await waitFor(`window.__copied === ${JSON.stringify(want)} && ${ta}.querySelector('.ta-index-copy').innerText.trim() === 'Copied'`), await evaluate(`[window.__copied, ${ta}.querySelector('.ta-index-copy')?.innerText]`))
+  await shot(`${shots}/1b-index-hint.png`)
+  const theme = await evaluate(`document.documentElement.dataset.theme ?? ''`)
+  await evaluate(`document.documentElement.dataset.theme = 'light'`)
+  await sleep(400)
+  await shot(`${shots}/1c-index-hint-light.png`)
+  await evaluate(`document.documentElement.dataset.theme = ${JSON.stringify(theme)}`)
+  const platform = await evaluate(`document.documentElement.dataset.platform ?? ''`)
+  await evaluate(`document.documentElement.dataset.platform = 'linux'`)
+  await sleep(400)
+  await shot(`${shots}/1d-index-hint-no-titlebar.png`)
+  await evaluate(`document.documentElement.dataset.platform = ${JSON.stringify(platform)}`)
+  check('Pg · Copied goes back to Copy', await waitFor(`${ta}.querySelector('.ta-index-copy').innerText.trim() === 'Copy'`, 5000), null)
 
   // ----- ClickHouse -----
   if (!withCH) { check('no errors in the page', p.errors.length === 0, p.errors); return }

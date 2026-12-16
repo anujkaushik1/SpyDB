@@ -239,3 +239,47 @@ func TestStatementKind(t *testing.T) {
 		}
 	}
 }
+
+// For the index hints: the table's columns, each index's key columns (not
+// its INCLUDE ones; an expression as text), a partial index, and the
+// foreign keys with the table they point at.
+func TestTableAnalyticsColumnsAndKeys(t *testing.T) {
+	s := connectForTest(t)
+	exec(t, s,
+		`DROP SCHEMA IF EXISTS spydb_an3 CASCADE`, `CREATE SCHEMA spydb_an3`,
+		`CREATE TABLE spydb_an3.shops (id int PRIMARY KEY, region text, UNIQUE (id, region))`,
+		`CREATE TABLE spydb_an3."Lines" (id int PRIMARY KEY, shop_id int REFERENCES spydb_an3.shops, region text, "Qty" int, note text,
+		   FOREIGN KEY (shop_id, region) REFERENCES spydb_an3.shops (id, region))`,
+		`CREATE INDEX lines_qty ON spydb_an3."Lines" ("Qty", region) INCLUDE (note)`,
+		`CREATE INDEX lines_lower ON spydb_an3."Lines" (lower(note)) WHERE "Qty" > 0`,
+	)
+	t.Cleanup(func() { s.pool.Exec(context.Background(), `DROP SCHEMA spydb_an3 CASCADE`) })
+	a, err := s.TableAnalytics(t.Context(), "spydb_an3", "Lines")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(a.Columns, []string{"id", "shop_id", "region", "Qty", "note"}) {
+		t.Fatalf("columns: %v", a.Columns)
+	}
+	cols := map[string][]string{}
+	partial := map[string]bool{}
+	for _, ix := range a.Indexes {
+		cols[ix.Name], partial[ix.Name] = ix.Columns, ix.Partial
+	}
+	if !slices.Equal(cols["Lines_pkey"], []string{"id"}) || !slices.Equal(cols["lines_qty"], []string{`"Qty"`, "region"}) || partial["lines_qty"] {
+		t.Fatalf("index columns: %v %v", cols, partial)
+	}
+	if len(cols["lines_lower"]) != 1 || !strings.Contains(cols["lines_lower"][0], "lower(") || !partial["lines_lower"] {
+		t.Fatalf("an expression, partial: %v %v", cols["lines_lower"], partial["lines_lower"])
+	}
+	if len(a.ForeignKeys) != 2 {
+		t.Fatalf("foreign keys: %+v", a.ForeignKeys)
+	}
+	got := map[string]string{}
+	for _, k := range a.ForeignKeys {
+		got[strings.Join(k.Columns, ",")] = k.References
+	}
+	if got["shop_id"] != "spydb_an3.shops" || got["shop_id,region"] != "spydb_an3.shops" {
+		t.Fatalf("foreign keys: %+v", a.ForeignKeys)
+	}
+}

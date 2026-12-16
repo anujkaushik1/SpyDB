@@ -90,7 +90,8 @@ export function Close(): $CancellablePromise<void> {
 /**
  * CountRows counts each table's rows on the editor's own connection (so a
  * temporary table or a USE counts as the query would see it). DuckDB counts
- * fast; a view over a big file stops after a few seconds.
+ * fast; a view over a big file stops after a few seconds. DuckDB matches
+ * names in any case, quoted or not, so the lookup does too.
  */
 export function CountRows(names: $models.TableName[] | null): $CancellablePromise<$models.RowCount[] | null> {
     return $Call.ByID(418813237, names);

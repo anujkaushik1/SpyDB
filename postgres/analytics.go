@@ -68,6 +68,11 @@ type TableAnalytics struct {
 
 	Indexes []IndexUse `json:"indexes"`
 
+	// For the index hints (tableStats.ts): the table's columns and its
+	// foreign keys, to tell which filters an index would serve.
+	Columns     []string        `json:"columns"`
+	ForeignKeys []KeyOfAnalytic `json:"foreignKeys"`
+
 	Statements      []TableStatement `json:"statements"`      // the statements that name the table, the most time first
 	StatementsNote  string           `json:"statementsNote"`  // why there are none (no pg_stat_statements…), or a word about them
 	StatementsSince string           `json:"statementsSince"` // when pg_stat_statements last started counting (Postgres 14+)
@@ -75,17 +80,26 @@ type TableAnalytics struct {
 
 // IndexUse is one index of the table and how often it is used.
 type IndexUse struct {
-	Name        string `json:"name"`
-	Definition  string `json:"definition"`
-	Primary     bool   `json:"primary"`
-	Unique      bool   `json:"unique"`
-	Scans       int64  `json:"scans"`
-	RowsRead    int64  `json:"rowsRead"` // index entries read
-	Bytes       int64  `json:"bytes"`
-	LastScan    string `json:"lastScan"` // Postgres 16+
-	Valid       bool   `json:"valid"`    // false: a CREATE INDEX CONCURRENTLY that failed; it is kept up but never used
-	Constraint  bool   `json:"constraint"`
-	Partitioned bool   `json:"partitioned"` // its numbers are its partitions' indexes added up
+	Name        string   `json:"name"`
+	Definition  string   `json:"definition"`
+	Primary     bool     `json:"primary"`
+	Unique      bool     `json:"unique"`
+	Scans       int64    `json:"scans"`
+	RowsRead    int64    `json:"rowsRead"` // index entries read
+	Bytes       int64    `json:"bytes"`
+	LastScan    string   `json:"lastScan"` // Postgres 16+
+	Valid       bool     `json:"valid"`    // false: a CREATE INDEX CONCURRENTLY that failed; it is kept up but never used
+	Constraint  bool     `json:"constraint"`
+	Partitioned bool     `json:"partitioned"` // its numbers are its partitions' indexes added up
+	Columns     []string `json:"columns"`     // its key columns in order (an expression as its text)
+	Partial     bool     `json:"partial"`     // it has a WHERE: it serves only some rows
+}
+
+// KeyOfAnalytic is one foreign key of the table: its columns and the table
+// they point at. Postgres makes no index for them by itself.
+type KeyOfAnalytic struct {
+	Columns    []string `json:"columns"`
+	References string   `json:"references"` // schema.table
 }
 
 // TableStatement is a statement of pg_stat_statements that names the
@@ -113,7 +127,7 @@ func (s *DBService) TableAnalytics(ctx context.Context, schema, name string) (Ta
 	if pool == nil {
 		return TableAnalytics{}, errors.New("Not connected.")
 	}
-	out := TableAnalytics{Schema: schema, Name: name, Indexes: []IndexUse{}, Statements: []TableStatement{}}
+	out := TableAnalytics{Schema: schema, Name: name, Indexes: []IndexUse{}, Statements: []TableStatement{}, Columns: []string{}, ForeignKeys: []KeyOfAnalytic{}}
 	err := pgx.BeginTxFunc(ctx, pool, pgx.TxOptions{AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, analyticsMark+"SELECT pg_catalog.set_config('statement_timeout', $1, true), pg_catalog.set_config('lock_timeout', $2, true)", monitorTimeout, monitorLock); err != nil {
 			return err
@@ -137,6 +151,9 @@ func (s *DBService) TableAnalytics(ctx context.Context, schema, name string) (Ta
 			return err
 		}
 		if err := readIndexUse(ctx, tx, major, oid, relkind, &out); err != nil {
+			return err
+		}
+		if err := readColumnsAndKeys(ctx, tx, oid, &out); err != nil {
 			return err
 		}
 		// pg_stat_statements may be missing or unreadable: that mustn't lose the rest.
@@ -219,7 +236,12 @@ func readIndexUse(ctx context.Context, tx pgx.Tx, major int, oid uint32, relkind
 	if major >= 16 {
 		lastScan = "max(st.last_idx_scan)"
 	}
+	keyCount := "i.indnatts"
+	if major >= 11 {
+		keyCount = "i.indnkeyatts" // INCLUDE columns are not keys
+	}
 	q := fmt.Sprintf(analyticsMark+`SELECT ic.relname, pg_catalog.pg_get_indexdef(i.indexrelid), i.indisprimary, i.indisunique, i.indisvalid,
+	       ARRAY(SELECT pg_catalog.pg_get_indexdef(i.indexrelid, k, true) FROM pg_catalog.generate_series(1, %[3]s::int) k), i.indpred IS NOT NULL,
 	       EXISTS (SELECT 1 FROM pg_catalog.pg_constraint con WHERE con.conindid = i.indexrelid AND con.conrelid = i.indrelid),
 	       ic.relkind = 'I',
 	       COALESCE(sum(st.idx_scan), 0)::bigint, COALESCE(sum(st.idx_tup_read), 0)::bigint, COALESCE(sum(pg_catalog.pg_relation_size(l.relid)), 0)::bigint, %[2]s
@@ -228,8 +250,8 @@ func readIndexUse(ctx context.Context, tx pgx.Tx, major int, oid uint32, relkind
 	CROSS JOIN LATERAL %[1]s l
 	LEFT JOIN pg_catalog.pg_stat_all_indexes st ON st.indexrelid = l.relid
 	WHERE i.indrelid = $1
-	GROUP BY ic.relname, i.indexrelid, i.indisprimary, i.indisunique, i.indisvalid, i.indrelid, ic.relkind
-	ORDER BY i.indisprimary DESC, ic.relname`, leaves, lastScan)
+	GROUP BY ic.relname, i.indexrelid, i.indisprimary, i.indisunique, i.indisvalid, i.indrelid, ic.relkind, %[3]s, i.indpred IS NOT NULL
+	ORDER BY i.indisprimary DESC, ic.relname`, leaves, lastScan, keyCount)
 	rows, err := tx.Query(ctx, q, oid)
 	if err != nil {
 		return err
@@ -238,11 +260,51 @@ func readIndexUse(ctx context.Context, tx pgx.Tx, major int, oid uint32, relkind
 	for rows.Next() {
 		var ix IndexUse
 		var last *time.Time
-		if err := rows.Scan(&ix.Name, &ix.Definition, &ix.Primary, &ix.Unique, &ix.Valid, &ix.Constraint, &ix.Partitioned, &ix.Scans, &ix.RowsRead, &ix.Bytes, &last); err != nil {
+		if err := rows.Scan(&ix.Name, &ix.Definition, &ix.Primary, &ix.Unique, &ix.Valid, &ix.Columns, &ix.Partial, &ix.Constraint, &ix.Partitioned, &ix.Scans, &ix.RowsRead, &ix.Bytes, &last); err != nil {
 			return err
 		}
 		ix.LastScan = rfc3339(last)
 		out.Indexes = append(out.Indexes, ix)
+	}
+	return rows.Err()
+}
+
+// readColumnsAndKeys reads the table's column names and its foreign keys
+// (a partitioned table's own: its partitions have the same).
+func readColumnsAndKeys(ctx context.Context, tx pgx.Tx, oid uint32, out *TableAnalytics) error {
+	rows, err := tx.Query(ctx, analyticsMark+`SELECT a.attname FROM pg_catalog.pg_attribute a
+	WHERE a.attrelid = $1 AND a.attnum > 0 AND NOT a.attisdropped ORDER BY a.attnum`, oid)
+	if err != nil {
+		return err
+	}
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			rows.Close()
+			return err
+		}
+		out.Columns = append(out.Columns, name)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	rows, err = tx.Query(ctx, analyticsMark+`SELECT ARRAY(SELECT a.attname::text FROM unnest(con.conkey) WITH ORDINALITY k(n, o)
+	         JOIN pg_catalog.pg_attribute a ON a.attrelid = con.conrelid AND a.attnum = k.n ORDER BY k.o),
+	       pg_catalog.quote_ident(fn.nspname) || '.' || pg_catalog.quote_ident(fc.relname)
+	FROM pg_catalog.pg_constraint con
+	JOIN pg_catalog.pg_class fc ON fc.oid = con.confrelid JOIN pg_catalog.pg_namespace fn ON fn.oid = fc.relnamespace
+	WHERE con.conrelid = $1 AND con.contype = 'f' ORDER BY con.conname`, oid)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var k KeyOfAnalytic
+		if err := rows.Scan(&k.Columns, &k.References); err != nil {
+			return err
+		}
+		out.ForeignKeys = append(out.ForeignKeys, k)
 	}
 	return rows.Err()
 }

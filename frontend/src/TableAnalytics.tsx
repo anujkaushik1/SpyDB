@@ -9,7 +9,8 @@ import { DBService, type TableAnalytics as PgAnalytics, type TableInfo } from '.
 import { Service as ClickHouse, type TableAnalytics as ChAnalytics } from '../bindings/github.com/anujkaushik1/SpyDB/clickhouse'
 import Banner, { errorMessage } from './Banner'
 import { copyText } from './clipboard'
-import { ChartIcon, RefreshIcon, Spinner } from './icons'
+import { ChartIcon, CopyIcon, RefreshIcon, Spinner, TickIcon } from './icons'
+import type { IndexSuggestion } from './indexHints'
 import LineChart from './LineChart'
 import { bytes, cacheHit, compact, ms } from './monitor'
 import {
@@ -111,7 +112,12 @@ export default function TableAnalytics({ engine, table, onOpenSql }: Props) {
 
       {hints.length > 0 && (
         <ul className="ta-hints" aria-label="Worth a look">
-          {hints.map((h) => <li key={h.text} className={`ta-hint ${h.tone}`}>{h.text}</li>)}
+          {hints.map((h) => (
+            <li key={h.text} className={`ta-hint ${h.tone}`}>
+              {h.text}
+              {(h.indexes ?? []).map((ix) => <IndexHint key={ix.sql} hint={ix} />)}
+            </li>
+          ))}
         </ul>
       )}
 
@@ -124,6 +130,30 @@ export default function TableAnalytics({ engine, table, onOpenSql }: Props) {
                  matchNote={engine === 'postgres' ? 'Matched by the table’s name in the query text: a query on another schema’s table with the same name, or a column of that name, shows here too.' : ''}
                  onCopy={(q) => copyText(q).then(() => setNotice('Query copied.'), () => {})} onOpenSql={onOpenSql} />
       )}
+    </div>
+  )
+}
+
+// A suggested index: its CREATE INDEX, a button that copies it, and what it
+// is read from. The button says Copied for a moment: the one signal.
+function IndexHint({ hint }: { hint: IndexSuggestion }) {
+  const [copied, setCopied] = useState(false)
+  useEffect(() => {
+    if (!copied) return
+    const t = setTimeout(() => setCopied(false), 1600)
+    return () => clearTimeout(t)
+  }, [copied])
+  return (
+    <div className="ta-index-hint">
+      <div className="ta-index-hint-row">
+        <code className="ta-index-hint-sql">{hint.sql}</code>
+        <button type="button" className={copied ? 'btn btn-secondary btn-sm ta-index-copy done' : 'btn btn-secondary btn-sm ta-index-copy'}
+                onClick={() => copyText(hint.sql).then(() => setCopied(true), () => {})}
+                aria-label={`Copy ${hint.sql}`}>
+          {copied ? <><TickIcon /> Copied</> : <><CopyIcon /> Copy</>}
+        </button>
+      </div>
+      <p className="ta-index-hint-why">{hint.why}</p>
     </div>
   )
 }

@@ -5,6 +5,7 @@
 import type { TableAnalytics as PgAnalytics, TableStatement as PgStatement } from '../bindings/github.com/anujkaushik1/SpyDB/postgres'
 import type { TableAnalytics as ChAnalytics, TableStatement as ChStatement } from '../bindings/github.com/anujkaushik1/SpyDB/clickhouse'
 import { bytes, cacheHit, compact, flags, ms, rate, type Flag, type Point } from './monitor'
+import { suggestIndexes, type IndexSuggestion } from './indexHints'
 
 export type Kind = 'read' | 'write' | 'other'
 
@@ -90,7 +91,8 @@ export function pgRates(samples: readonly PgSample[], gapMs: number): { rowsRead
 }
 
 // ----- What is worth a look -----
-export type Hint = { tone: 'bad' | 'warn' | 'info'; text: string }
+// A hint may carry the indexes that would help (indexHints.ts), each with its CREATE INDEX to copy.
+export type Hint = { tone: 'bad' | 'warn' | 'info'; text: string; indexes?: IndexSuggestion[] }
 
 export function pgHints(a: PgAnalytics): Hint[] {
   const out: Hint[] = []
@@ -101,7 +103,11 @@ export function pgHints(a: PgAnalytics): Hint[] {
   }
   const scans = a.seqScans + a.indexScans
   if (a.liveRows >= 10_000 && scans >= 50 && a.seqScans / scans > 0.5 && a.seqRows / Math.max(1, a.seqScans) >= 5000) {
-    out.push({ tone: 'warn', text: `${Math.round((a.seqScans * 100) / scans)}% of the reads read the whole table (${compact(a.seqRows / Math.max(1, a.seqScans))} rows each). An index on the columns these queries filter by may help.` })
+    const indexes = suggestIndexes(a)
+    const help = indexes.length > 0 ? (indexes.length === 1 ? 'This index may help:' : 'These indexes may help:')
+      : a.statementsNote ? 'An index on the columns these queries filter by may help (with pg_stat_statements, SpyDB can name them).'
+      : 'An index on the columns these queries filter by may help.'
+    out.push({ tone: 'warn', text: `${Math.round((a.seqScans * 100) / scans)}% of the reads read the whole table (${compact(a.seqRows / Math.max(1, a.seqScans))} rows each). ${help}`, indexes })
   }
   for (const ix of a.indexes ?? []) {
     if (!ix.valid) out.push({ tone: 'bad', text: `Index ${ix.name} is invalid (a CREATE INDEX CONCURRENTLY that failed): it slows every write and is never used. Drop it and make it again.` })

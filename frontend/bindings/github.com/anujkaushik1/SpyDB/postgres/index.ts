@@ -31,6 +31,7 @@ export type {
     ImportTargetColumn,
     IndexDescription,
     IndexUse,
+    KeyOfAnalytic,
     MonitorRequest,
     MonitorSample,
     NewColumn,

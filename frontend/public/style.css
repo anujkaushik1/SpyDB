@@ -3784,6 +3784,29 @@ body.resizing-rows * { cursor: row-resize !important; user-select: none !importa
 .ta-hint.warn::before { background: var(--warn); }
 .ta-hint.bad { border-color: color-mix(in srgb, var(--error) 45%, var(--border)); background: color-mix(in srgb, var(--error) 8%, var(--surface)); }
 .ta-hint.bad::before { background: var(--error); }
+.ta-index-hint { margin-top: 8px; }
+.ta-index-hint + .ta-index-hint { margin-top: 10px; }
+.ta-index-hint-row { display: flex; align-items: center; gap: 8px; }
+.ta-index-hint-sql {
+    flex: 1 1 auto;
+    min-width: 0;
+    padding: 5px 10px; /* 30 px with its border: the Copy button's height */
+    overflow-x: auto;
+    font-family: var(--font-mono);
+    font-size: 12px;
+    line-height: 18px;
+    white-space: nowrap;
+    color: var(--text);
+    background: var(--surface-sunken);
+    border: 1px solid var(--border);
+    border-radius: 7px;
+    -webkit-user-select: text;
+    user-select: text;
+}
+.ta-index-copy { flex: 0 0 auto; min-width: 84px; justify-content: center; }
+.ta-index-copy svg { width: 13px; height: 13px; }
+.ta-index-copy.done { color: var(--ok); }
+.ta-index-hint-why { margin: 6px 0 0; font-size: 12px; line-height: 1.45; color: var(--text-muted); }
 .ta-tile.bad { border-color: color-mix(in srgb, var(--error) 45%, var(--border)); }
 .ta-tile.bad .mon-tile-value { color: var(--error); }
 .ta-tile.warn { border-color: color-mix(in srgb, var(--warn) 45%, var(--border)); }

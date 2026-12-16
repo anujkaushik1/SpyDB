@@ -89,7 +89,15 @@ END $fn$;
   },
   // A table's Analytics: the same schema in Postgres; ClickHouse's tables too (not on Windows: no ClickHouse there).
   analytics: {
-    before: async () => { erSchema(); if (process.platform !== 'win32' && !env.E2E_SKIP_CH) await seedClickHouse() },
+    // visits: big enough for the index hint (10,000+ rows), its foreign key with no index.
+    before: async () => {
+      erSchema()
+      // The key is added after the rows: one check, not 20,000 reads of customers (its Reads tile is checked).
+      sql(`CREATE TABLE spydb_ui_er.visits (id int PRIMARY KEY, customer_id bigint, day int);
+      INSERT INTO spydb_ui_er.visits SELECT i, 1 + i % 500, i % 30 FROM generate_series(1, 20000) i;
+      ALTER TABLE spydb_ui_er.visits ADD FOREIGN KEY (customer_id) REFERENCES spydb_ui_er.customers (id); ANALYZE spydb_ui_er.visits`)
+      if (process.platform !== 'win32' && !env.E2E_SKIP_CH) await seedClickHouse()
+    },
     after: async () => { sql('DROP SCHEMA IF EXISTS spydb_ui_er CASCADE'); if (process.platform !== 'win32' && !env.E2E_SKIP_CH) await dropClickHouse() },
   },
   // A server's mark: colour and Production, on the same schema.

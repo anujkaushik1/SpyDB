@@ -585,6 +585,29 @@ export interface IndexUse {
      * its numbers are its partitions' indexes added up
      */
     "partitioned": boolean;
+
+    /**
+     * its key columns in order (an expression as its text)
+     */
+    "columns": string[] | null;
+
+    /**
+     * it has a WHERE: it serves only some rows
+     */
+    "partial": boolean;
+}
+
+/**
+ * KeyOfAnalytic is one foreign key of the table: its columns and the table
+ * they point at. Postgres makes no index for them by itself.
+ */
+export interface KeyOfAnalytic {
+    "columns": string[] | null;
+
+    /**
+     * schema.table
+     */
+    "references": string;
 }
 
 /**
@@ -1258,6 +1281,13 @@ export interface TableAnalytics {
     "indexBytes": number;
     "totalBytes": number;
     "indexes": IndexUse[] | null;
+
+    /**
+     * For the index hints (tableStats.ts): the table's columns and its
+     * foreign keys, to tell which filters an index would serve.
+     */
+    "columns": string[] | null;
+    "foreignKeys": KeyOfAnalytic[] | null;
 
     /**
      * the statements that name the table, the most time first
