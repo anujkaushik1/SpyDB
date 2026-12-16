@@ -2536,6 +2536,88 @@ body.resizing * { cursor: col-resize !important; user-select: none !important; -
 .save-query-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
 .save-query-banner { padding: 10px 16px 0; }
 
+/* ----- The check before a dangerous query (DangerDialog.tsx) ----------------- */
+.save-query.danger-check { width: min(460px, calc(100vw - 48px)); padding: 20px; }
+.danger-head { display: flex; align-items: flex-start; gap: 12px; }
+.danger-icon {
+    flex: 0 0 auto;
+    display: grid;
+    place-items: center;
+    width: 32px;
+    height: 32px;
+    color: var(--error);
+    background: color-mix(in srgb, var(--error) 12%, transparent);
+    border-radius: 8px;
+}
+.danger-icon svg { width: 16px; height: 16px; }
+.danger-head-text { min-width: 0; }
+.danger-title {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 2px 10px;
+    margin: 0 0 4px;
+    font-size: 15px;
+    font-weight: 600;
+    line-height: 1.35;
+    letter-spacing: -0.01em;
+    font-variant-numeric: tabular-nums;
+    color: var(--text);
+}
+.danger-counting { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 400; letter-spacing: 0; color: var(--text-subtle); }
+.danger-counting svg { width: 11px; height: 11px; }
+.danger-reason { margin: 0; font-size: 12px; line-height: 1.5; color: var(--text-muted); }
+.danger-sql {
+    margin: 16px 0 0;
+    padding: 8px 10px;
+    max-height: 92px;
+    overflow: auto;
+    font-family: var(--font-mono);
+    font-size: 12px;
+    line-height: 1.5;
+    color: var(--text-muted);
+    white-space: pre-wrap;
+    word-break: break-word;
+    background: var(--surface-sunken);
+    border: 1px solid var(--border);
+    border-radius: 7px;
+    -webkit-user-select: text;
+    user-select: text;
+}
+.danger-list {
+    max-height: 164px;
+    overflow: auto;
+    margin: 16px 0 0;
+    padding: 4px 0;
+    list-style: none;
+    background: var(--surface-sunken);
+    border: 1px solid var(--border);
+    border-radius: 7px;
+}
+.danger-list li { display: grid; grid-template-columns: 68px minmax(0, 1fr) auto; align-items: center; gap: 12px; padding: 4px 10px; font-size: 12px; line-height: 20px; }
+.danger-verb { font-family: var(--font-mono); font-size: 11px; color: var(--error); }
+.danger-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--font-mono); color: var(--text); }
+.danger-rows { font-variant-numeric: tabular-nums; color: var(--text-muted); }
+.danger-type { margin-top: 16px; }
+.danger-type-label { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 8px; font-size: 12px; color: var(--text-muted); }
+.danger-type-label code {
+    padding: 1px 5px;
+    font-family: var(--font-mono);
+    font-size: 12px;
+    color: var(--text);
+    background: var(--surface-sunken);
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    -webkit-user-select: text;
+    user-select: text;
+}
+.danger-type-input { font-family: var(--font-mono); }
+.danger-type-input[aria-invalid="true"] { border-color: color-mix(in srgb, var(--error) 60%, var(--border-hover)); }
+.danger-type-input[aria-invalid="true"]:focus { box-shadow: 0 0 0 3px var(--error-ring); }
+.danger-check .save-query-actions { margin-top: 20px; }
+.danger-run:disabled { opacity: 0.45; cursor: not-allowed; }
+.danger-run:focus-visible { outline: 2px solid var(--error); outline-offset: 2px; }
+
 /* ----- SQL editor (CodeMirror) and the query playground ------------------------ */
 body.resizing-rows,
 body.resizing-rows * { cursor: row-resize !important; user-select: none !important; -webkit-user-select: none !important; }

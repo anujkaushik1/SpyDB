@@ -64,12 +64,13 @@ type Props = {
   onView?: (view: GridView) => void // Compare: the rows loaded
   marks?: GridMarks // Compare: the differences to draw
   onOpenSql?: (sql: string) => void // Analytics: a query's text in a new query tab
+  production?: boolean // the connection is marked Production (a dangerous query asks for the table's name)
 }
 
 // One table or view: rows a page at a time with sorting and filters
 // (api.TableData). Clicking </> swaps the filter bar for a SQL editor;
 // the rows stay below until a query returns rows of its own.
-export default function TableTab({ api, table, tabId, preset, onSchemaChange, onDirtyChange, onFollow, onFiltersChange, onViewChange, refreshSignal, onView, marks, onOpenSql }: Props) {
+export default function TableTab({ api, table, tabId, preset, onSchemaChange, onDirtyChange, onFollow, onFiltersChange, onViewChange, refreshSignal, onView, marks, onOpenSql, production }: Props) {
   const [sqlMode, setSqlMode] = useState(false)
   // Unsaved edits in the table's rows and in query results, shown as a dot on the tab.
   const [rowsDirty, setRowsDirty] = useState(false)
@@ -94,6 +95,7 @@ export default function TableTab({ api, table, tabId, preset, onSchemaChange, on
       tabId={tabId}
       initialSql={`SELECT * FROM ${table.qualifiedName};`}
       active={sqlMode}
+      production={production}
       leading={<SqlModeToggle on onToggle={toggleSql} />}
       onSchemaChange={onSchemaChange}
       onRan={reload}

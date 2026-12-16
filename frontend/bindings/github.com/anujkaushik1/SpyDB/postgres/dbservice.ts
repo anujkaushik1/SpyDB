@@ -87,6 +87,16 @@ export function ConnectionPassword(): $CancellablePromise<string> {
 }
 
 /**
+ * CountRows counts each named table's rows. A name is as a query writes it
+ * (orders, public.orders, "Orders"): Postgres finds it as the query would
+ * (to_regclass, on the search path). Read-only, and each count stops after
+ * a few seconds.
+ */
+export function CountRows(names: string[] | null): $CancellablePromise<$models.RowCount[] | null> {
+    return $Call.ByID(907267967, names);
+}
+
+/**
  * CreateTable makes the table, in one transaction: all of it or nothing.
  */
 export function CreateTable(t: $models.NewTable): $CancellablePromise<void> {

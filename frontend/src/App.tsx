@@ -230,6 +230,8 @@ function App() {
   const shownMarkKey = markKeyOf[engine]
   const shownMark = shownMarkKey ? marksState.marks[shownMarkKey] : undefined
   const shownMarkHex = markHex(shownMark)
+  // A tab's connection is marked Production: its dangerous queries ask for the table's name.
+  const productionOf = (sql: SqlEngine) => { const key = markKeyOf[sql === 'duckdb' ? 'files' : sql]; return !!(key && marksState.marks[key]?.production) }
   const railDot = (id: Engine) => {
     const key = markKeyOf[id]
     const hex = key ? markHex(marksState.marks[key]) : null
@@ -1985,7 +1987,7 @@ function App() {
                             onDirtyChange={(dirty) => setTabDirty(tab.id, dirty)} onFollow={followKey}
                             onFiltersChange={(filters) => { tabState.current[tab.id] = { ...tabState.current[tab.id], filters }; kept.schedule() }}
                             onViewChange={(view) => { tabState.current[tab.id] = { ...tabState.current[tab.id], ...view }; kept.schedule() }}
-                            refreshSignal={refreshes[tab.id]} onOpenSql={openSqlInTab} />
+                            refreshSignal={refreshes[tab.id]} onOpenSql={openSqlInTab} production={productionOf(tab.engine)} />
                 )}
                 {tab.kind === 'query' && (
                   <QueryTab api={apiFor(tab.engine)} tabId={tab.id} title={tab.title} initialSql={tab.initialSql ?? ''} linked={!!tab.savedQueryId}
@@ -1993,6 +1995,7 @@ function App() {
                             onDirtyChange={(dirty) => setTabDirty(tab.id, dirty)}
                             onSaveQuery={(sql, name) => saveQueryFromTab(tab.id, sql, name)}
                             onSqlChange={(sql) => { tabState.current[tab.id] = { ...tabState.current[tab.id], sql }; kept.schedule() }}
+                            production={productionOf(tab.engine)}
                             onSend={(sql, selection) => nearby.openCompose({ sql, selection, engine: tab.engine, database: (ch ? clickhouse?.database : duck ? files?.database : connection?.database) ?? '' })} />
                 )}
                 {tab.kind === 'connections' && (

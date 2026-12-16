@@ -813,6 +813,43 @@ export interface ResultPage {
 }
 
 /**
+ * RowCount is how many rows a table has, for the check before a dangerous
+ * query ("This changes all 2,40,000 rows"). Exact: counted; else Postgres's
+ * estimate (a table too big to count in a few seconds).
+ */
+export interface RowCount {
+    /**
+     * as asked (as the query wrote it)
+     */
+    "name": string;
+
+    /**
+     * schema.table, as Postgres found it ("" when not found)
+     */
+    "table": string;
+
+    /**
+     * a table (or a view) of that name is there
+     */
+    "found": boolean;
+
+    /**
+     * -1 when unknown (a view, or never counted)
+     */
+    "rows": number;
+
+    /**
+     * counted, not estimated
+     */
+    "exact": boolean;
+
+    /**
+     * a view: it has no rows of its own to count
+     */
+    "isView": boolean;
+}
+
+/**
  * RowDelete is one row to delete: its key, and the values the grid showed.
  */
 export interface RowDelete {

@@ -3,13 +3,13 @@
 // sidebar's badge, the line and the Production words over the tabs),
 // changed from the sidebar's mark button, and shown in the saved list.
 // Postgres only: the mark is the same code for every database.
-import { check } from './cdp.mjs'
+import { check, MOD } from './cdp.mjs'
 
 const BLUE = 'rgb(59, 130, 246)'
 const TEAL = 'rgb(20, 184, 166)'
 
 export default async function marksTest(p, { shots, pg }) {
-  const { evaluate, click, waitFor, shot } = p
+  const { evaluate, click, waitFor, shot, key, type } = p
   const setField = (label, value) => evaluate(`(() => { const input = [...document.querySelectorAll('input')].find((i) => !i.closest('[hidden]') && i.closest('label, .field')?.innerText.trim().startsWith(${JSON.stringify(label)})); if (!input) return false; const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set; set.call(input, ${JSON.stringify(value)}); input.dispatchEvent(new Event('input', { bubbles: true })); return true })()`)
   const picker = `[...document.querySelectorAll('.mark-picker')].find((e) => !e.closest('[hidden]') && e.offsetParent)`
   const swatch = (label) => `${picker}?.querySelector('.mark-swatch[aria-label=${JSON.stringify(label)}]')`
@@ -54,6 +54,47 @@ export default async function marksTest(p, { shots, pg }) {
   await shot(`${shots}/2b-no-titlebar.png`)
   await evaluate(`document.documentElement.dataset.platform = ${JSON.stringify(platform)}`)
 
+  // ----- The check before a dangerous query, on Production: type the table's name -----
+  const pane = `[...document.querySelectorAll('.tab-panel')].find((e) => !e.hidden)`
+  const dlg = `document.querySelector('.danger-check')`
+  const runBtn = `${dlg}?.querySelector('.danger-run')`
+  const runSql = async (text) => { await click(`${pane}.querySelector('.cm-content')`); await key('a', MOD); await type(text); await key('Escape'); await key('Enter', MOD) }
+  await click(`${pane}.querySelector('.sql-toggle')`)
+  await waitFor(`!!${pane}.querySelector('.cm-content')`)
+  await runSql(`UPDATE spydb_ui_er.customers SET full_name = 'x'`)
+  check('an UPDATE with no WHERE asks first, the count first', await waitFor(`${dlg}?.querySelector('.danger-title')?.innerText.startsWith('This changes all ' + (500).toLocaleString() + ' rows')`, 10000),
+    await evaluate(`${dlg}?.innerText`))
+  check('…on Production, Run waits for the table’s name', await evaluate(`${runBtn}.disabled && !!${dlg}.querySelector('.danger-type .prod-badge') && document.activeElement === ${dlg}.querySelector('.danger-type-input')`), await evaluate(`${dlg}.innerText`))
+  await type('custom')
+  check('…a name half typed keeps Run off, and is not red', await waitFor(`${runBtn}.disabled && ${dlg}.querySelector('.danger-type-input').getAttribute('aria-invalid') === 'false'`), null)
+  await type('x')
+  check('…a wrong letter turns it red', await waitFor(`${runBtn}.disabled && ${dlg}.querySelector('.danger-type-input').getAttribute('aria-invalid') === 'true'`), null)
+  await shot(`${shots}/5-danger-production.png`)
+  await key('Backspace')
+  await type('ers')
+  check('…the right name turns Run on', await waitFor(`!${runBtn}.disabled`), null)
+  await shot(`${shots}/5b-danger-typed.png`)
+  const darkTheme = await evaluate(`document.documentElement.dataset.theme ?? ''`)
+  await evaluate(`document.documentElement.dataset.theme = 'light'`)
+  await new Promise((r) => setTimeout(r, 400)) // the buttons' colour transition
+  await shot(`${shots}/5c-danger-light.png`)
+  await evaluate(`document.documentElement.dataset.theme = ${JSON.stringify(darkTheme)}`)
+  await evaluate(`document.documentElement.dataset.platform = 'linux'`)
+  await new Promise((r) => setTimeout(r, 400))
+  await shot(`${shots}/5d-danger-no-titlebar.png`)
+  await evaluate(`document.documentElement.dataset.platform = ${JSON.stringify(platform)}`)
+  await key('Escape')
+  check('Esc cancels: nothing ran', await waitFor(`!${dlg} && !${pane}.querySelector('.tab-notice.ok')`), await evaluate(`${pane}.querySelector('.tab-notice')?.innerText`))
+  await runSql(`SELECT count(*) FROM spydb_ui_er.customers WHERE full_name = 'x'`)
+  check('a query with a WHERE runs at once', await waitFor(`!${dlg} && ${pane}.querySelector('.tab-notice')?.innerText.startsWith('Query results')`, 10000), await evaluate(`${pane}.querySelector('.tab-notice')?.innerText`))
+  await runSql(`DELETE FROM spydb_ui_er.lone; DROP TABLE spydb_ui_er.profiles`)
+  check('two dangerous statements: a list, one line each', await waitFor(`${dlg}?.querySelectorAll('.danger-list li').length === 2 && ${dlg}.querySelector('.danger-title').innerText.startsWith('This changes 0 rows in 2 tables')`, 10000),
+    await evaluate(`${dlg}?.innerText`))
+  await shot(`${shots}/5e-danger-list.png`)
+  await click(`[...${dlg}.querySelectorAll('button')].find((b) => b.innerText.trim() === 'Cancel')`)
+  check('Cancel closes it', await waitFor(`!${dlg}`), null)
+  await click(`${pane}.querySelector('.sql-toggle')`)
+
   // ----- Changed from the sidebar's mark button -----
   await click(`${footer}.querySelector('.mark-button')`)
   check('the mark button opens the picker', await waitFor(`!!document.querySelector('.mark-pop') && ${swatch('Blue')}?.getAttribute('aria-checked') === 'true'`), null)
@@ -70,6 +111,18 @@ export default async function marksTest(p, { shots, pg }) {
   check('the rail’s dot is teal', (await railDot()) === TEAL, await railDot())
   await p.key('Escape')
   check('Esc closes the picker', await waitFor(`!document.querySelector('.mark-pop')`), null)
+
+  // Not Production: the check still asks, with no name to type; Run anyway runs it.
+  await click(`${pane}.querySelector('.sql-toggle')`)
+  await runSql(`UPDATE spydb_ui_er.customers SET full_name = 'x'`)
+  check('not Production: it asks, with no name to type', await waitFor(`!!${dlg} && !${dlg}.querySelector('.danger-type') && !${runBtn}.disabled`, 10000), await evaluate(`${dlg}?.innerText`))
+  check('…and Cancel has the focus', await evaluate(`document.activeElement?.innerText.trim() === 'Cancel'`), await evaluate(`document.activeElement?.outerHTML.slice(0, 120)`))
+  await shot(`${shots}/5f-danger-plain.png`)
+  await click(runBtn)
+  // Postgres shows the rows an UPDATE changed: all 500, each with the new name.
+  check('Run anyway runs it', await waitFor(`!${dlg} && ${pane}.querySelector('.statement .grid-status')?.innerText.startsWith((500).toLocaleString() + ' rows')`, 10000),
+    await evaluate(`[!!${dlg}, ${pane}.querySelector('.tab-notice')?.innerText, ${pane}.querySelector('.statement .grid-status')?.innerText]`))
+  await click(`${pane}.querySelector('.sql-toggle')`)
 
   // ----- Disconnected: the saved connection shows its mark -----
   await click(`${footer}.querySelector('[aria-label="Disconnect"]')`)

@@ -52,7 +52,14 @@ export type SqlApi = {
   ListTables: () => Promise<SchemaInfo[] | null>
   ListColumns: () => Promise<TableColumns[] | null>
   ListDatabases: () => Promise<string[] | null>
+  // The check before a dangerous query (dangerous.ts): each table's rows, in
+  // the same order. Postgres finds a name as the query wrote it; the others
+  // get its parts.
+  countRows: (tables: TableRefLike[]) => Promise<RowCountLike[]>
 }
+
+export type TableRefLike = { written: string; schema: string; name: string }
+export type RowCountLike = { found: boolean; rows: number; exact: boolean }
 
 // The grid hands a target back as it got it, so each writer narrows it to
 // its own binding's type: a Postgres target has its OID and session, a
@@ -115,6 +122,7 @@ export const postgresApi: SqlApi = {
   ListTables: DBService.ListTables,
   ListColumns: DBService.ListColumns,
   ListDatabases: DBService.ListDatabases,
+  countRows: async (tables) => (await DBService.CountRows(tables.map((t) => t.written))) ?? [],
 }
 
 export const clickhouseApi: SqlApi = {
@@ -134,6 +142,7 @@ export const clickhouseApi: SqlApi = {
   ListTables: ClickHouse.ListTables,
   ListColumns: ClickHouse.ListColumns,
   ListDatabases: ClickHouse.ListDatabases,
+  countRows: async (tables) => (await ClickHouse.CountRows(tables.map((t) => ({ schema: t.schema, table: t.name })))) ?? [],
 }
 
 export const duckdbApi: SqlApi = {
@@ -152,6 +161,7 @@ export const duckdbApi: SqlApi = {
   ListTables: DuckDB.ListTables,
   ListColumns: DuckDB.ListColumns,
   ListDatabases: DuckDB.ListDatabases,
+  countRows: async (tables) => (await DuckDB.CountRows(tables.map((t) => ({ schema: t.schema, table: t.name })))) ?? [],
 }
 
 export const apiFor = (engine: SqlEngine): SqlApi => (engine === 'clickhouse' ? clickhouseApi : engine === 'duckdb' ? duckdbApi : postgresApi)

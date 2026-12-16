@@ -42,6 +42,14 @@ export function ConnectionPassword(): $CancellablePromise<string> {
 }
 
 /**
+ * CountRows reads each table's rows: system.tables' total_rows (exact for
+ * the MergeTree family), else a count() stopped after a few seconds.
+ */
+export function CountRows(names: $models.TableName[] | null): $CancellablePromise<$models.RowCount[] | null> {
+    return $Call.ByID(4044369146, names);
+}
+
+/**
  * DeleteConnection removes a saved connection.
  */
 export function DeleteConnection(id: string): $CancellablePromise<void> {

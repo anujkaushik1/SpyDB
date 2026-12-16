@@ -230,6 +230,23 @@ export interface ResultPage {
 }
 
 /**
+ * RowCount is how many rows a table has, for the check before a dangerous
+ * query ("This changes all 2,40,000 rows").
+ */
+export interface RowCount {
+    "schema": string;
+    "table": string;
+    "found": boolean;
+
+    /**
+     * -1 when unknown (a view over a file that can't be read)
+     */
+    "rows": number;
+    "exact": boolean;
+    "isView": boolean;
+}
+
+/**
  * RowDelete is one row to delete: its key, and the values the grid showed.
  */
 export interface RowDelete {
@@ -448,6 +465,14 @@ export interface TableInfo {
      * DuckDB's estimate for a table; nil for a view
      */
     "estimatedRows": number | null;
+}
+
+/**
+ * TableName is a table as a query names it: schema "" is the current one.
+ */
+export interface TableName {
+    "schema": string;
+    "table": string;
 }
 
 /**

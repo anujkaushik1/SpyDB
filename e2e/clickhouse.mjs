@@ -432,6 +432,10 @@ check('page 2 of the results: rows 1,001–2,000', await waitFor(`__t.grid()?.qu
 await runSql('SELECT 1 AS a FORMAT JSON')
 check('a query with its own FORMAT: shown as lines of text, with a note', await waitFor(`__t.pane().innerText.includes('shown as text') && __t.grid()?.querySelector('tbody tr td[data-col="0"]')?.innerText === '{'`), await evaluate(`__t.pane().querySelector('.grid-footer')?.innerText`))
 await runSql('DROP TABLE spydb_ui_made')
+// The check before a dangerous query: ClickHouse counts the table (a Memory table: count()), then Run anyway.
+check('DROP TABLE asks first, with its 3 rows', await waitFor(`document.querySelector('.danger-check .danger-title')?.innerText === 'This drops a table with 3 rows'`, 10000),
+  await evaluate(`document.querySelector('.danger-check')?.innerText`))
+await click(`document.querySelector('.danger-check .danger-run')`)
 check('DROP TABLE: its tag', await waitFor(`__t.pane().innerText.includes('✓ DROP TABLE')`), await evaluate(`__t.pane().querySelector('.tab-notice')?.innerText`))
 await shot(`${shots}/c2-query.png`)
 

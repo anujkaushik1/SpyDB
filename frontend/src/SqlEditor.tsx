@@ -9,6 +9,8 @@ import type { QueryResultLike, SqlApi, StatementResultLike } from './sqlApi'
 import SqlCodeEditor, { type SqlCodeEditorHandle } from './SqlCodeEditor'
 import { SqlSchemaContext } from './sqlSchema'
 import { statementAt } from './sqlStatements'
+import { findDangers, type Danger } from './dangerous'
+import DangerDialog from './DangerDialog'
 import { firstLine, sqlRunRows } from './history'
 import { HistoryContext } from './historyContext'
 import { useShortcuts } from './shortcutsContext'
@@ -59,13 +61,14 @@ type Props = {
   // 'bar': a compact editor in place of the table tab's filter bar.
   // 'playground': a query tab's full editor pane, Save / Run at its foot.
   layout?: 'bar' | 'playground'
+  production?: boolean // the connection is marked Production: a dangerous query asks for the table's name
   children: (parts: SqlParts) => ReactNode
 }
 
 // Runs any SQL on the connection opened by Connect (api.RunQuery). It
 // keeps its text and last result while the tab is open; the table tab decides
 // where the pieces go.
-export default function SqlEditor({ api, tabId, initialSql, active, leading, onSchemaChange, onRan, onDirtyChange, onSqlChange, onSave, saveState = 'idle', onSend, layout = 'bar', children }: Props) {
+export default function SqlEditor({ api, tabId, initialSql, active, leading, onSchemaChange, onRan, onDirtyChange, onSqlChange, onSave, saveState = 'idle', onSend, layout = 'bar', production = false, children }: Props) {
   const { keyOf } = useShortcuts() // the keys set in Keyboard shortcuts, for the hints
   const [sql, setSql] = useState(initialSql)
   const [hasSelection, setHasSelection] = useState(false)
@@ -98,6 +101,17 @@ export default function SqlEditor({ api, tabId, initialSql, active, leading, onS
   }, [tabId])
 
   const running = outcome.kind === 'running'
+  // A dangerous query waits here until the user says Run anyway (DangerDialog).
+  const [asking, setAsking] = useState<{ dangers: Danger[]; text: string; offset: number; fullSql: string } | null>(null)
+
+  // Every run goes through here: an UPDATE or DELETE with no WHERE, a
+  // TRUNCATE or a DROP asks first (dangerous.ts).
+  const ask = (text: string, offset: number, fullSql: string) => {
+    if (!text.trim()) return
+    const dangers = findDangers(text)
+    if (dangers.length > 0) setAsking({ dangers, text, offset, fullSql })
+    else execute(text, offset, fullSql)
+  }
 
   // Runs `text`, which starts at `offset` within `fullSql` (for error positions).
   const execute = async (text: string, offset: number, fullSql: string) => {
@@ -142,15 +156,15 @@ export default function SqlEditor({ api, tabId, initialSql, active, leading, onS
   const run = () => {
     if (!code.current || running) return
     const { from, to } = code.current.selection()
-    if (from !== to) execute(sql.slice(from, to), from, sql)
-    else execute(sql, 0, sql)
+    if (from !== to) ask(sql.slice(from, to), from, sql)
+    else ask(sql, 0, sql)
   }
 
   // ⌘⇧↵: just the statement the cursor is in.
   const runCurrent = () => {
     if (!code.current || running) return
     const statement = statementAt(sql, code.current.cursor())
-    if (statement) execute(statement.text, statement.from, sql)
+    if (statement) ask(statement.text, statement.from, sql)
   }
 
   const cancel = () => {
@@ -347,7 +361,13 @@ export default function SqlEditor({ api, tabId, initialSql, active, leading, onS
     }
   }
 
-  return <>{children({ editor, notice, results })}</>
+  const dialog = asking && (
+    <DangerDialog api={api} dangers={asking.dangers} production={production}
+                  onCancel={() => { setAsking(null); code.current?.focus() }}
+                  onRun={() => { setAsking(null); execute(asking.text, asking.offset, asking.fullSql); code.current?.focus() }} />
+  )
+
+  return <>{children({ editor, notice, results })}{dialog}</>
 }
 
 type StatementProps = {

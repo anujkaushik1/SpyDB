@@ -238,6 +238,23 @@ export interface ResultPage {
 }
 
 /**
+ * RowCount is how many rows a table has, for the check before a dangerous
+ * query ("This changes all 2,40,000 rows").
+ */
+export interface RowCount {
+    "schema": string;
+    "table": string;
+    "found": boolean;
+
+    /**
+     * -1 when unknown (a view)
+     */
+    "rows": number;
+    "exact": boolean;
+    "isView": boolean;
+}
+
+/**
  * RowDelete is one row to delete: its key, and the values the grid showed.
  */
 export interface RowDelete {
@@ -605,6 +622,15 @@ export interface TableInfo {
      * system.tables.total_rows; nil for views or if unknown
      */
     "estimatedRows": number | null;
+}
+
+/**
+ * TableName is a table as a query names it: database "" is the
+ * connection's database.
+ */
+export interface TableName {
+    "schema": string;
+    "table": string;
 }
 
 /**

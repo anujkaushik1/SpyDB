@@ -88,6 +88,15 @@ export function Close(): $CancellablePromise<void> {
 }
 
 /**
+ * CountRows counts each table's rows on the editor's own connection (so a
+ * temporary table or a USE counts as the query would see it). DuckDB counts
+ * fast; a view over a big file stops after a few seconds.
+ */
+export function CountRows(names: $models.TableName[] | null): $CancellablePromise<$models.RowCount[] | null> {
+    return $Call.ByID(418813237, names);
+}
+
+/**
  * DeleteRows deletes rows from target in one transaction: all of them, or
  * none. Each row must still be there with the values the grid showed.
  * Wails cancels ctx when the frontend cancels (Stop): nothing is deleted.

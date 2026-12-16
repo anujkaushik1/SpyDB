@@ -17,6 +17,7 @@ export type {
     QueryResult,
     RecentFile,
     ResultPage,
+    RowCount,
     RowDelete,
     RowEdit,
     RowInsert,
@@ -29,6 +30,7 @@ export type {
     TableExport,
     TableFilter,
     TableInfo,
+    TableName,
     TablePage,
     TableQuery,
     TableRef

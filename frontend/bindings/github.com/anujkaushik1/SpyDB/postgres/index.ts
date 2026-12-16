@@ -38,6 +38,7 @@ export type {
     NewTable,
     QueryResult,
     ResultPage,
+    RowCount,
     RowDelete,
     RowEdit,
     RowInsert,
