@@ -7,9 +7,11 @@ import type { ConnectionLists as RedisLists, SavedConnection as RedisSaved } fro
 import type { RecentFile } from '../bindings/github.com/anujkaushik1/SpyDB/filesdb'
 import { redisLabel } from './redis/redisKeys'
 import { ClickHouseLogo, DynamoLogo, FilesLogo, FolderOpenIcon, MongoLogo, PlusIcon, PostgresLogo, RedisLogo, SearchIcon, TrashIcon } from './icons'
-import { mongoLabel } from './mongo/mongoConnection'
 import { SidebarResizer, useSidebarWidth } from './resize'
 import { timeAgo } from './timeAgo'
+import { ProdPill, useMarks } from './MarkPicker'
+import { markHex, markKeys, markText } from './marks'
+import { mongoLabel, mongoTarget } from './mongo/mongoConnection'
 
 // files: CSV, Excel, Parquet and JSON files and DuckDB databases, opened in DuckDB (filesdb/).
 export type Engine = 'postgres' | 'dynamo' | 'clickhouse' | 'mongo' | 'redis' | 'files'
@@ -81,8 +83,23 @@ export default function ConnectionsSidebar({ engine, postgres, dynamo, clickhous
   const shown = { postgres: pg.length, dynamo: profiles.length + keys.length, clickhouse: ch.length, mongo: mg.length, redis: rd.length, files: fi.length }
   const errors = { postgres: postgres.error, dynamo: dynamo.error, clickhouse: clickhouse.error, mongo: mongo.error, redis: redis.error, files: files.error }
   const current = ENGINES.find((e) => e.id === engine)!
+  const { marks } = useMarks()
 
-  const item = (key: string, active: boolean, engineId: Engine, name: ReactNode, sub: string, title: string, pick: (connect: boolean) => void, onDelete?: () => void) => (
+  // A saved connection's mark: a dot in its colour after the name, and a
+  // Production tag.
+  const markOf = (key: string | null) => {
+    const mark = key ? marks[key] : undefined
+    const hex = markHex(mark)
+    if (!hex) return null
+    return (
+      <span className="conn-mark" title={markText(mark)}>
+        {mark?.production && <ProdPill short />}
+        <span className="conn-mark-dot" style={{ background: hex }} aria-label={markText(mark)} />
+      </span>
+    )
+  }
+
+  const item = (key: string, active: boolean, engineId: Engine, name: ReactNode, sub: string, title: string, pick: (connect: boolean) => void, onDelete?: () => void, markKey: string | null = null) => (
     <li key={key}>
       {onDelete && deleting === key ? (
         <div className="conn-item confirm">
@@ -100,6 +117,7 @@ export default function ConnectionsSidebar({ engine, postgres, dynamo, clickhous
             <span className="conn-name">{name}</span>
             <span className="conn-sub">{sub}</span>
           </span>
+          {markOf(markKey)}
           {onDelete && (
             <button type="button" className="conn-delete" aria-label={engineId === 'files' ? `Remove ${name} from the list` : `Delete ${name}`} title={engineId === 'files' ? 'Remove from the list (the file stays)' : 'Delete'}
                     onClick={(e) => { e.stopPropagation(); setDeleting(key) }}>
@@ -151,28 +169,28 @@ export default function ConnectionsSidebar({ engine, postgres, dynamo, clickhous
       <div className="tree">
         {section(ENGINES[0], pg.map((c) =>
           item(`pg:${c.id}`, c.id === postgres.selectedId && engine === 'postgres', 'postgres', c.name, target(c),
-            `${target(c)} · ${c.config.user} · last used ${timeAgo(c.lastUsed)}`, (connect) => onPickPostgres(c, connect), () => onDeletePostgres(c.id))),
+            `${target(c)} · ${c.config.user} · last used ${timeAgo(c.lastUsed)}`, (connect) => onPickPostgres(c, connect), () => onDeletePostgres(c.id), markKeys.postgres(c.config.host, c.config.port))),
           'None yet. Fill in the PostgreSQL form and click Save to keep a connection here.')}
         {section(ENGINES[1], [
           ...keys.map((k) =>
             item(`keys:${k.id}`, k.id === dynamo.selectedKeys && engine === 'dynamo', 'dynamo', k.name,
               `${k.region} · saved keys ${k.accessKeyId}`, `Access keys ${k.accessKeyId} · last used ${timeAgo(Date.parse(k.lastUsed))}`,
-              (connect) => onPickDynamoKeys(k.id, connect), () => onDeleteDynamoKeys(k.id))),
+              (connect) => onPickDynamoKeys(k.id, connect), () => onDeleteDynamoKeys(k.id), markKeys.dynamo(`keys:${k.name}`))),
           ...profiles.map((p) =>
             item(`aws:${p.name}`, p.name === dynamo.selected && engine === 'dynamo' && !dynamo.selectedKeys, 'dynamo', p.name,
-              `${p.region || 'no region set'} · ${PROFILE_KINDS[p.kind] ?? p.kind}`, `AWS profile ${p.name}`, (connect) => onPickDynamo(p.name, connect))),
+              `${p.region || 'no region set'} · ${PROFILE_KINDS[p.kind] ?? p.kind}`, `AWS profile ${p.name}`, (connect) => onPickDynamo(p.name, connect), undefined, markKeys.dynamo(p.name))),
         ], 'None yet: type access keys on the DynamoDB screen and save them, sign in with your browser, or run aws configure.')}
         {section(ENGINES[2], ch.map((c) =>
           item(`ch:${c.id}`, c.id === clickhouse.selectedId && engine === 'clickhouse', 'clickhouse', c.name, target(c),
-            `${target(c)} · ${c.config.user || 'default'} · last used ${timeAgo(c.lastUsed)}`, (connect) => onPickClickHouse(c, connect), () => onDeleteClickHouse(c.id))),
+            `${target(c)} · ${c.config.user || 'default'} · last used ${timeAgo(c.lastUsed)}`, (connect) => onPickClickHouse(c, connect), () => onDeleteClickHouse(c.id), markKeys.clickhouse(c.config.host, c.config.port))),
           'None yet. Fill in the ClickHouse form and click Save to keep a connection here.')}
         {section(ENGINES[3], mg.map((c) =>
           item(`mg:${c.id}`, c.id === mongo.selectedId && engine === 'mongo', 'mongo', c.name, mongoLabel(c.config),
-            `${mongoLabel(c.config)} · last used ${timeAgo(c.lastUsed)}`, (connect) => onPickMongo(c, connect), () => onDeleteMongo(c.id))),
+            `${mongoLabel(c.config)} · last used ${timeAgo(c.lastUsed)}`, (connect) => onPickMongo(c, connect), () => onDeleteMongo(c.id), markKeys.mongo(mongoTarget(c.config).hosts))),
           'None yet. Fill in the MongoDB form and click Save to keep a connection here.')}
         {section(ENGINES[4], rd.map((c) =>
           item(`rd:${c.id}`, c.id === redis.selectedId && engine === 'redis', 'redis', c.name, redisLabel(c.config),
-            `${redisLabel(c.config)} · last used ${timeAgo(c.lastUsed)}`, (connect) => onPickRedis(c, connect), () => onDeleteRedis(c.id))),
+            `${redisLabel(c.config)} · last used ${timeAgo(c.lastUsed)}`, (connect) => onPickRedis(c, connect), () => onDeleteRedis(c.id), markKeys.redis(c.config.host, c.config.port, c.config.ssh?.enabled ? c.config.ssh.host : ''))),
           'None yet. Fill in the Redis form and connect: the connection is kept here.')}
         {section(ENGINES[5], fi.map((f) =>
           item(`fi:${f.path}`, f.path === files.selected && engine === 'files', 'files', f.name, f.missing ? 'not there now (moved or deleted?)' : folderOf(f.path),

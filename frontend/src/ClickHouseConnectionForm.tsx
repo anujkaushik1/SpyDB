@@ -4,6 +4,8 @@ import Banner, { errorDetail, errorMessage, type Notice } from './Banner'
 import { DEFAULT_CONFIG, portForSecure, suggestedName } from './clickhouseForm'
 import { DatabaseIcon, EyeIcon, EyeOffIcon, Spinner } from './icons'
 import { isMac } from './platform'
+import { MarkPicker } from './MarkPicker'
+import { markKeys } from './marks'
 
 type FieldName = 'host' | 'port' | 'user' | 'password' | 'database'
 
@@ -266,6 +268,7 @@ export default function ClickHouseConnectionForm({ connection, onConnectionChang
           {' '}Secure (HTTPS)
         </label>
       </fieldset>
+      <MarkPicker markKey={markKeys.clickhouse(values.host, Number(values.port))} />
 
       <div className="result-slot" aria-live="polite">
         {notice && <Banner {...notice} />}

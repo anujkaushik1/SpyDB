@@ -7,6 +7,8 @@ import { compactCount, Highlight } from '../tableMeta'
 import ContextMenu from '../ContextMenu'
 import { copyText } from '../clipboard'
 import { useShortcuts } from '../shortcutsContext'
+import { MarkButton, ProdBadge } from '../MarkPicker'
+import { markKeys } from '../marks'
 
 type Props = {
   content?: ReactNode // another view (History) in place of the tables list
@@ -115,11 +117,12 @@ export default function DynamoSidebar(props: Props) {
 
       <div className="sidebar-footer">
         <div className="sidebar-footer-info">
-          <p className="sidebar-footer-db"><span className="status-dot" aria-hidden="true" /> {connection.profile}</p>
+          <p className="sidebar-footer-db"><span className="status-dot" aria-hidden="true" /> <span className="sidebar-footer-name">{connection.profile}</span></p>
           <p className="sidebar-footer-host" title={`${identity.arn} · ${connection.region}`}>
-            {connection.region} · {who} · {identity.account}
+            <ProdBadge short markKey={markKeys.dynamo(connection.profile)} />{connection.region} · {who} · {identity.account}
           </p>
         </div>
+        <MarkButton markKey={markKeys.dynamo(connection.profile)} label={connection.profile} />
         <button type="button" className="sidebar-icon-btn danger" onClick={onDisconnect} disabled={disconnecting}
                 aria-label="Disconnect" title="Disconnect">
           {disconnecting ? <Spinner /> : <PowerIcon />}

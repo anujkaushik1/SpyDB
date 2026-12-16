@@ -4,6 +4,8 @@ import Banner, { errorDetail, errorMessage, type Notice } from '../Banner'
 import { DatabaseIcon, EyeIcon, EyeOffIcon, Spinner } from '../icons'
 import { isMac } from '../platform'
 import { redisLabel } from './redisKeys'
+import { MarkPicker } from '../MarkPicker'
+import { markKeys } from '../marks'
 
 type FieldName = 'host' | 'port' | 'username' | 'password' | 'db' | 'sshHost' | 'sshPort' | 'sshUser' | 'sshPassword' | 'keyFile' | 'keyPassphrase'
 type FormValues = Record<FieldName, string> & { ssh: boolean }
@@ -182,6 +184,7 @@ export default function RedisConnectForm({ connection, onConnectionChange, reque
           </>
         )}
       </fieldset>
+      <MarkPicker markKey={markKeys.redis(values.host, Number(values.port), values.ssh ? values.sshHost : '')} />
       <div className="result-slot" aria-live="polite">{notice && <Banner {...notice} />}</div>
       <footer className="card-footer">
         <span className="hint"><kbd>↵</kbd> to connect</span>

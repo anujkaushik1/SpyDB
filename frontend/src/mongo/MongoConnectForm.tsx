@@ -4,6 +4,8 @@ import Banner, { errorDetail, errorMessage, type Notice } from '../Banner'
 import { DatabaseIcon, EyeIcon, EyeOffIcon, Spinner } from '../icons'
 import { isMac } from '../platform'
 import { mongoTarget } from './mongoConnection'
+import { MarkPicker } from '../MarkPicker'
+import { markKeys } from '../marks'
 
 type FieldName = 'uri' | 'host' | 'port' | 'user' | 'password' | 'database' | 'authSource'
 
@@ -261,6 +263,7 @@ export default function MongoConnectForm({ connection, onConnectionChange, reque
           </label>
         )}
       </fieldset>
+      {target.hosts && <MarkPicker markKey={markKeys.mongo(target.hosts)} />}
 
       <div className="result-slot" aria-live="polite">
         {notice && <Banner {...notice} />}

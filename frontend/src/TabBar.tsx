@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent } from 'react'
+import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react'
 import type { DBConfig, TableInfo } from '../bindings/github.com/anujkaushik1/SpyDB/postgres'
 import { errorMessage } from './Banner'
 import { copyText } from './clipboard'
@@ -46,6 +46,7 @@ type Props = {
   dirtyIds: Set<string> // tabs with unsaved cell edits, marked with a dot
   onNewQuery?: () => void // the + after the last tab: a new query tab
   onCompare?: (id: string) => void // a table tab's menu: Compare, the table side by side with itself (or another)
+  end?: ReactNode // at the bar's right end (the server's Production pill)
 }
 
 // A tab being dragged: where it started (from, among rects, the tabs' places
@@ -56,7 +57,7 @@ const SETTLE_MS = 130 // the slide into the slot when a dragged tab is let go
 // Open tables, query tabs and the Connections list; every tab can be closed.
 // Right-click a tab for Close / Close Others / Close Tabs to Right / Close
 // All, Duplicate, and (table tabs) Copy Name.
-export default function TabBar({ tabs, activeId, onSelect, onClose, onDuplicate, onReorder, dirtyIds, onNewQuery, onCompare }: Props) {
+export default function TabBar({ tabs, activeId, onSelect, onClose, onDuplicate, onReorder, dirtyIds, onNewQuery, onCompare, end }: Props) {
   const { keyOf } = useShortcuts() // the keys set in Keyboard shortcuts, for the hints
   // Dragging a tab: it follows the mouse while the tabs it passes slide
   // aside; letting go slides it into its slot, and then the order changes
@@ -230,6 +231,7 @@ export default function TabBar({ tabs, activeId, onSelect, onClose, onDuplicate,
           <PlusIcon />
         </button>
       )}
+      {end && <div className="tabbar-end">{end}</div>}
       {menu && (() => {
         const at = tabs.findIndex((t) => t.id === menu.tab.id)
         const run = (action: () => void) => () => { setMenu(null); action() }

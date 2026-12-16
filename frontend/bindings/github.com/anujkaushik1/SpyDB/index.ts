@@ -3,6 +3,7 @@
 
 import * as FileService from "./fileservice.js";
 import * as HistoryService from "./historyservice.js";
+import * as MarkService from "./markservice.js";
 import * as SessionService from "./sessionservice.js";
 import * as ShortcutService from "./shortcutservice.js";
 import * as ThemeService from "./themeservice.js";
@@ -10,6 +11,7 @@ import * as ZoomService from "./zoomservice.js";
 export {
     FileService,
     HistoryService,
+    MarkService,
     SessionService,
     ShortcutService,
     ThemeService,
@@ -20,6 +22,7 @@ export type {
     HistoryEntry,
     HistoryPage,
     HistoryQuery,
+    Mark,
     Reopening,
     SQLFile,
     SessionState

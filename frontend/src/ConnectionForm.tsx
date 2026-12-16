@@ -5,6 +5,8 @@ import ServerConnectionsPanel from './ServerConnectionsPanel'
 import { parseConnectionUrl } from './connectionUrl'
 import { DatabaseIcon, EyeIcon, EyeOffIcon, Spinner } from './icons'
 import { isMac } from './platform'
+import { MarkPicker } from './MarkPicker'
+import { markKeys } from './marks'
 
 type FieldName = 'host' | 'port' | 'user' | 'password' | 'database'
 
@@ -344,6 +346,7 @@ export default function ConnectionForm({ connection, onConnectionChange, request
             <input {...inputProps('database')} placeholder="Default: same as user" />
           </Field>
         </fieldset>
+        <MarkPicker markKey={markKeys.postgres(values.host, Number(values.port))} />
 
         <div className="result-slot" aria-live="polite">
           {notice && <Banner {...notice} />}

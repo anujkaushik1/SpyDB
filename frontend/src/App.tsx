@@ -72,6 +72,9 @@ import { postgresApi } from './sqlApi'
 import { useKeptTabs } from './useKeptTabs'
 import { ClockIcon, XIcon } from './icons'
 import FindValueDialog from './FindValueDialog'
+import { markHex, markKeys, sshHostOf } from './marks'
+import { MarksProvider, ProdPill, useMarksState } from './MarkPicker'
+import { ShieldIcon } from './icons'
 import { dynamoFilter, sqlFilter, type FindEngine, type Hit, type Outcome } from './valueSearch'
 
 // The start's reopening of the connections runs once, not again when React
@@ -201,6 +204,26 @@ function App() {
   // The SQL engine shown, for the table and query tabs opened now.
   const sqlEngine: SqlEngine | null = shownPostgres ? 'postgres' : shownClickHouse ? 'clickhouse' : shownFiles ? 'duckdb' : null
   const connectedTo: Record<Engine, boolean> = { postgres: !!connection, dynamo: !!dynamo, clickhouse: !!clickhouse, mongo: !!mongo, redis: !!redis, files: !!files }
+  // Each connected server's mark key (marks.ts): its colour on the rail, and
+  // the shown one's on the tabs, the title bar and the sidebar. Files are on
+  // this computer, so they have none.
+  const marksState = useMarksState()
+  const markKeyOf: Record<Engine, string | null> = {
+    postgres: connection ? markKeys.postgres(connection.host, connection.port) : null,
+    dynamo: dynamo ? markKeys.dynamo(dynamo.connection.profile) : null,
+    clickhouse: clickhouse ? markKeys.clickhouse(clickhouse.host, clickhouse.port) : null,
+    mongo: mongo ? markKeys.mongo(mongo.host) : null,
+    redis: redis ? markKeys.redis(redis.host, redis.port, sshHostOf(redis.ssh)) : null,
+    files: null,
+  }
+  const shownMarkKey = markKeyOf[engine]
+  const shownMark = shownMarkKey ? marksState.marks[shownMarkKey] : undefined
+  const shownMarkHex = markHex(shownMark)
+  const railDot = (id: Engine) => {
+    const key = markKeyOf[id]
+    const hex = key ? markHex(marksState.marks[key]) : null
+    return hex ? { background: hex } : undefined
+  }
   // The open MongoDB database's collections, shared by its sidebar and the Ctrl+P / ⌘P switcher.
   const [mongoCollections, setMongoCollections] = useState<CollectionInfo[] | null>(null)
   const [mongoCollectionsLoading, setMongoCollectionsLoading] = useState(false)
@@ -1571,37 +1594,39 @@ function App() {
 
   return (
     <ShortcutsContext.Provider value={shortcutsState}>
-    <div className="app">
+    <MarksProvider value={marksState}>
+    <div className={`app${shownMarkHex ? ' marked' : ''}${shownMark?.production ? ' production' : ''}`}
+         style={shownMarkHex ? { ['--mark' as string]: shownMarkHex } : undefined}>
       {/* Sits under the macOS traffic lights; drags the window. */}
       <header className="titlebar">
         <span className="titlebar-title">SpyDB</span>
         {shownPostgres && (
           <span className="titlebar-status">
-            <span className="status-dot" aria-hidden="true" />
+            {shownMark?.production ? <span className="titlebar-prod"><ShieldIcon /> Production</span> : <span className="status-dot" aria-hidden="true" />}
             {shownPostgres.database}
           </span>
         )}
         {shownDynamo && (
           <span className="titlebar-status">
-            <span className="status-dot" aria-hidden="true" />
+            {shownMark?.production ? <span className="titlebar-prod"><ShieldIcon /> Production</span> : <span className="status-dot" aria-hidden="true" />}
             {shownDynamo.connection.profile} · {shownDynamo.connection.region}
           </span>
         )}
         {shownClickHouse && (
           <span className="titlebar-status">
-            <span className="status-dot" aria-hidden="true" />
+            {shownMark?.production ? <span className="titlebar-prod"><ShieldIcon /> Production</span> : <span className="status-dot" aria-hidden="true" />}
             {shownClickHouse.database}
           </span>
         )}
         {shownMongo && (
           <span className="titlebar-status">
-            <span className="status-dot" aria-hidden="true" />
+            {shownMark?.production ? <span className="titlebar-prod"><ShieldIcon /> Production</span> : <span className="status-dot" aria-hidden="true" />}
             {shownMongo.database}
           </span>
         )}
         {shownFiles && (
           <span className="titlebar-status">
-            <span className="status-dot" aria-hidden="true" />
+            {shownMark?.production ? <span className="titlebar-prod"><ShieldIcon /> Production</span> : <span className="status-dot" aria-hidden="true" />}
             {shownFiles.database}
           </span>
         )}
@@ -1615,7 +1640,7 @@ function App() {
                       title={`${label}${connectedTo[id] ? ' · connected' : ''}${engine === id ? ' · shown' : ''}`}>
                 <span className="rail-engine-logo">{logo()}</span>
                 <span className="rail-engine-short">{short}</span>
-                {connectedTo[id] && <span className="rail-engine-dot" aria-label="connected" />}
+                {connectedTo[id] && <span className="rail-engine-dot" aria-label="connected" style={railDot(id)} />}
               </button>
             ))}
             {(sqlEngine || shownDynamo) && <span className="rail-sep" aria-hidden="true" />}
@@ -1700,6 +1725,7 @@ function App() {
             onOpenPalette={() => setPaletteOpen(true)}
             onFindValue={openFinder}
             connection={shownPostgres}
+            markKey={markKeyOf.postgres ?? undefined}
             onShowConnections={openConnections}
             onShowMonitor={openMonitor}
             onShowDiagram={(schema) => openDiagram(schema)}
@@ -1734,6 +1760,7 @@ function App() {
             onOpenPalette={() => setPaletteOpen(true)}
             onFindValue={openFinder}
             connection={shownClickHouse}
+            markKey={markKeyOf.clickhouse ?? undefined}
             server={{ label: 'ClickHouse', short: 'CH' }}
             onDisconnect={disconnectClickHouse}
             disconnecting={disconnecting}
@@ -1908,7 +1935,8 @@ function App() {
           )}
           {workspace && workspaceTabs.length > 0 && (
             <TabBar tabs={workspaceTabs} activeId={activeTab} onSelect={setActiveTab} onClose={requestClose} onReorder={reorderTab}
-                    onDuplicate={duplicateTab} onCompare={compareTab} dirtyIds={dirtyTabs} onNewQuery={sqlEngine ? newQueryTab : shownMongo ? newMongoQueryTab : newPartiqlTab} />
+                    onDuplicate={duplicateTab} onCompare={compareTab} dirtyIds={dirtyTabs} onNewQuery={sqlEngine ? newQueryTab : shownMongo ? newMongoQueryTab : newPartiqlTab}
+                    end={shownMark?.production ? <ProdPill /> : undefined} />
           )}
           {/* Every open tab stays mounted, other connections' and while disconnected too (hidden),
               so coming back keeps its page, filters, SQL, results and unsaved edits. */}
@@ -2124,6 +2152,7 @@ function App() {
         <KeyboardShortcutsDialog bindings={bindings} onChange={changeBindings} recording={recordingKeys} onClose={() => setShortcutsOpen(false)} />
       )}
     </div>
+    </MarksProvider>
     </ShortcutsContext.Provider>
   )
 }

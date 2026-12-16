@@ -78,6 +78,17 @@ export interface HistoryQuery {
 }
 
 /**
+ * Mark is one server's mark. The zero Mark is no mark.
+ */
+export interface Mark {
+    /**
+     * one of markColours, or "" for none
+     */
+    "colour": string;
+    "production": boolean;
+}
+
+/**
  * Reopening is what SpyDB opens at its start (reopen/): the databases with
  * a connection open when it quit, and the one the window showed. Empty in
  * a second window, and in one started for files (main.go).

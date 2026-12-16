@@ -74,6 +74,7 @@ func main() {
 			application.NewService(files),              // CSV, Excel, Parquet, JSON files and DuckDB databases (filesdb/)
 			application.NewService(&HistoryService{}),  // the queries you ran (history.go)
 			application.NewService(&SessionService{}),  // the tabs to reopen (session.go)
+			application.NewService(&MarkService{}),     // each server's colour and Production flag (marks.go)
 			application.NewService(&FileService{}),
 			application.NewService(&updater.Service{}),
 		},

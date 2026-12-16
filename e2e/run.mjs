@@ -3,7 +3,7 @@
 // person would: clicks, typing, keys. The same on macOS, Ubuntu and Windows
 // (.github/workflows/e2e.yml runs it on each).
 //
-//   node e2e/run.mjs [postgres] [diagram] [analytics] [dynamo] [clickhouse] [mongo] [redis] [reopen] [duckdb] …   (default: all)
+//   node e2e/run.mjs [postgres] [diagram] [analytics] [marks] [dynamo] [clickhouse] [mongo] [redis] [reopen] [duckdb] …   (default: all)
 //
 // Needs, already running: Postgres (E2E_PG_USER, E2E_PG_DB, E2E_PG_PASSWORD;
 // psql on the PATH or E2E_PSQL), DynamoDB Local (E2E_DDB, default
@@ -91,6 +91,11 @@ END $fn$;
   analytics: {
     before: async () => { erSchema(); if (process.platform !== 'win32' && !env.E2E_SKIP_CH) await seedClickHouse() },
     after: async () => { sql('DROP SCHEMA IF EXISTS spydb_ui_er CASCADE'); if (process.platform !== 'win32' && !env.E2E_SKIP_CH) await dropClickHouse() },
+  },
+  // A server's mark: colour and Production, on the same schema.
+  marks: {
+    before: () => erSchema(),
+    after: () => sql('DROP SCHEMA IF EXISTS spydb_ui_er CASCADE'),
   },
   dynamo: { before: seed, after: () => {} },
   clickhouse: { before: seedClickHouse, after: dropClickHouse },

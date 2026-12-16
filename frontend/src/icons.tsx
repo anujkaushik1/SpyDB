@@ -149,6 +149,15 @@ export const ClockIcon = () => (
   </Icon>
 )
 
+// A shield: a server marked Production (MarkPicker.tsx).
+export const ShieldIcon = () => (
+  <Icon>
+    <path d="M12 3l7 3v5c0 4.5-3 8.3-7 10-4-1.7-7-5.5-7-10V6l7-3z"/>
+    <path d="M12 8v4"/>
+    <path d="M12 15.5h.01"/>
+  </Icon>
+)
+
 export const PowerIcon = () => (
   <Icon>
     <path d="M12 2v10"/>

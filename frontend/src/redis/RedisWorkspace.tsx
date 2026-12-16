@@ -6,6 +6,8 @@ import { ChartIcon, ChevronIcon, CodeIcon, PlusIcon, PowerIcon, RefreshIcon, Sea
 import { SidebarResizer, useSidebarWidth } from '../resize'
 import { matches } from '../shortcuts'
 import { useShortcuts } from '../shortcutsContext'
+import { MarkButton, ProdBadge } from '../MarkPicker'
+import { markKeys, sshHostOf } from '../marks'
 import RedisConsole from './RedisConsole'
 import RedisKeyView from './RedisKeyView'
 import RedisMonitor from './RedisMonitor'
@@ -181,11 +183,12 @@ export function RedisSidebar({ ws, onSwitchDatabase, onDisconnect, disconnecting
       )}
       <div className="sidebar-footer">
         <div className="sidebar-footer-info">
-          <p className="sidebar-footer-db"><span className="status-dot" aria-hidden="true" /> db{c.db}{c.role === 'replica' ? ' · replica (read-only)' : ''}</p>
-          <p className="sidebar-footer-host" title={`${c.host}:${c.port}${c.ssh ? ` via ${c.ssh}` : ''} · Redis ${c.version}`}>{c.host}:{c.port}{c.ssh ? ` via ${c.ssh.split('@')[1]}` : ''} · v{c.version}</p>
+          <p className="sidebar-footer-db"><span className="status-dot" aria-hidden="true" /> <span className="sidebar-footer-name">db{c.db}{c.role === 'replica' ? ' · replica (read-only)' : ''}</span></p>
+          <p className="sidebar-footer-host" title={`${c.host}:${c.port}${c.ssh ? ` via ${c.ssh}` : ''} · Redis ${c.version}`}><ProdBadge short markKey={markKeys.redis(c.host, c.port, sshHostOf(c.ssh))} />{c.host}:{c.port}{c.ssh ? ` via ${c.ssh.split('@')[1]}` : ''} · v{c.version}</p>
         </div>
         <button type="button" className="sidebar-icon-btn" onClick={() => ws.openTool('monitor')} aria-label="Monitor" title="Monitor: memory, commands, slow log, clients"><ChartIcon /></button>
         <button type="button" className="sidebar-icon-btn" onClick={() => ws.openTool('console')} aria-label="Console" title="Console: run Redis commands"><CodeIcon /></button>
+        <MarkButton markKey={markKeys.redis(c.host, c.port, sshHostOf(c.ssh))} label={`${c.host}:${c.port}`} />
         <button type="button" className="sidebar-icon-btn danger" onClick={onDisconnect} disabled={disconnecting} aria-label="Disconnect" title="Disconnect">{disconnecting ? <Spinner /> : <PowerIcon />}</button>
       </div>
       <SidebarResizer width={width} onResize={setWidth} />

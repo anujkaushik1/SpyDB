@@ -32,7 +32,7 @@ func (FileService) SaveImage(name, kind, data string) (string, error) {
 		return "", fmt.Errorf("SpyDB doesn't save %q pictures.", kind)
 	}
 	dialog := application.Get().Dialog.SaveFile().
-		SetFilename(safeFileName(name) + "." + kind).
+		SetFilename(safeFileName(name)+"."+kind).
 		AddFilter(label, "*."+kind).
 		CanCreateDirectories(true)
 	if home, err := os.UserHomeDir(); err == nil {

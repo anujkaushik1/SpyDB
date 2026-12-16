@@ -8,6 +8,8 @@ import { useDismiss } from '../useDismiss'
 import { elsewhereMatches, type CollectionLike } from './collectionPalette'
 import { mongoLabel, mongoTarget } from './mongoConnection'
 import { useShortcuts } from '../shortcutsContext'
+import { MarkButton, ProdBadge } from '../MarkPicker'
+import { markKeys } from '../marks'
 
 type Props = {
   connection: ConnectionInfo
@@ -144,11 +146,12 @@ export default function MongoSidebar(props: Props) {
 
       <div className="sidebar-footer">
         <div className="sidebar-footer-info">
-          <p className="sidebar-footer-db"><span className="status-dot" aria-hidden="true" /> {connection.database}</p>
+          <p className="sidebar-footer-db"><span className="status-dot" aria-hidden="true" /> <span className="sidebar-footer-name">{connection.database}</span></p>
           <p className="sidebar-footer-host" title={`${connection.user ? `${connection.user}@` : ''}${connection.host} · MongoDB ${connection.serverVersion} · ${connection.topology}`}>
-            {connection.host.split(',')[0]} · {connection.user || 'no sign-in'} · v{connection.serverVersion}
+            <ProdBadge short markKey={markKeys.mongo(connection.host)} />{connection.host.split(',')[0]} · {connection.user || 'no sign-in'} · v{connection.serverVersion}
           </p>
         </div>
+        <MarkButton markKey={markKeys.mongo(connection.host)} label={connection.host.split(',')[0]} />
         <button type="button" className="sidebar-icon-btn danger" onClick={props.onDisconnect} disabled={props.disconnecting}
                 aria-label="Disconnect" title="Disconnect">
           {props.disconnecting ? <Spinner /> : <PowerIcon />}

@@ -7,6 +7,7 @@ import ContextMenu, { type MenuItem } from './ContextMenu'
 import { copyText } from './clipboard'
 import { FindValueIcon, findValueKeys } from './FindValueDialog'
 import { useShortcuts } from './shortcutsContext'
+import { MarkButton, ProdBadge } from './MarkPicker'
 
 type Props = {
   databasePicker: ReactNode // shown at the very top
@@ -29,6 +30,7 @@ type Props = {
   server?: { label: string; short: string } // the product, for the strip at the bottom: PostgreSQL / PG unless given
   footerHost?: { text: string; title: string } // the strip's second line, when there is no host:port (Files: the database file)
   footerButtons?: ReactNode // more buttons on the strip, before Disconnect
+  markKey?: string // the server's mark (marks.ts): the strip's mark button and Production badge; none for Files
   disconnectLabel?: string // Disconnect's name (Files: Close workspace)
   onShowConnections?: () => void // the server's client connections (Postgres); none: no button
   onShowMonitor?: () => void // the server's Monitor (Postgres); none: no button
@@ -230,12 +232,12 @@ export default function SchemaSidebar(props: Props) {
 
       <div className="sidebar-footer">
         <div className="sidebar-footer-info">
-          <p className="sidebar-footer-db"><span className="status-dot" aria-hidden="true" /> {connection.database}</p>
+          <p className="sidebar-footer-db"><span className="status-dot" aria-hidden="true" /> <span className="sidebar-footer-name">{connection.database}</span></p>
           {props.footerHost ? (
-            <p className="sidebar-footer-host" title={props.footerHost.title}>{props.footerHost.text}</p>
+            <p className="sidebar-footer-host" title={props.footerHost.title}><ProdBadge short markKey={props.markKey} />{props.footerHost.text}</p>
           ) : (
             <p className="sidebar-footer-host" title={`${connection.user}@${connection.host}:${connection.port} · ${server.label} ${connection.serverVersion}`}>
-              {connection.host}:{connection.port} · {server.short} {connection.serverVersion.split(' ')[0]}
+              <ProdBadge short markKey={props.markKey} />{connection.host}:{connection.port} · {server.short} {connection.serverVersion.split(' ')[0]}
             </p>
           )}
         </div>
@@ -252,6 +254,7 @@ export default function SchemaSidebar(props: Props) {
           </button>
         )}
         {props.footerButtons}
+        {props.markKey && <MarkButton markKey={props.markKey} label={`${connection.host}:${connection.port}`} />}
         <button type="button" className="sidebar-icon-btn danger" onClick={props.onDisconnect} disabled={props.disconnecting}
                 aria-label={props.disconnectLabel ?? 'Disconnect'} title={props.disconnectLabel ?? 'Disconnect'}>
           {props.disconnecting ? <Spinner /> : <PowerIcon />}
