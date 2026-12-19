@@ -16,6 +16,16 @@ import { Call as $Call, CancellablePromise as $CancellablePromise } from "@wails
 import * as $models from "./models.js";
 
 /**
+ * ChooseKeyFile shows the Open dialog for a file a connection uses: an SSH
+ * private key (kind "ssh", starting in ~/.ssh, hidden files shown) or a
+ * certificate or its key (kind "cert"). It returns the path, or "" when the
+ * dialog is cancelled. The file isn't read here: the connection reads it.
+ */
+export function ChooseKeyFile(kind: string): $CancellablePromise<string> {
+    return $Call.ByID(2359923427, kind);
+}
+
+/**
  * Desktop tells if this build has windows and native dialogs. The server
  * build (served to a browser, for the end-to-end tests) has none: the page
  * then picks a SQL file with its own file input.

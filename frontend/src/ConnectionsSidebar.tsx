@@ -11,6 +11,7 @@ import { SidebarResizer, useSidebarWidth } from './resize'
 import { timeAgo } from './timeAgo'
 import { ProdPill, useMarks } from './MarkPicker'
 import { markHex, markKeys, markText } from './marks'
+import { sshHostOfConfig } from './connectionSecurity'
 import { mongoLabel, mongoTarget } from './mongo/mongoConnection'
 
 // files: CSV, Excel, Parquet and JSON files and DuckDB databases, opened in DuckDB (filesdb/).
@@ -27,8 +28,9 @@ export const ENGINES: { id: Engine; label: string; short: string; logo: () => Re
 ]
 
 // "host:port/database", for a saved connection of either SQL engine.
-const target = (c: { config: { host: string; port: number; database: string; user: string } }) =>
-  `${c.config.host}:${c.config.port}/${c.config.database || c.config.user}`
+// "db.example:5432/shop", and " via bastion" through an SSH tunnel.
+const target = (c: { config: { host: string; port: number; database: string; user: string; ssh?: { enabled: boolean; host: string } } }) =>
+  `${c.config.host}:${c.config.port}/${c.config.database || c.config.user}${sshHostOfConfig(c.config.ssh) ? ` via ${c.config.ssh!.host.trim()}` : ''}`
 
 type Props = {
   engine: Engine // the one whose form is shown; New connection is for it
@@ -169,7 +171,7 @@ export default function ConnectionsSidebar({ engine, postgres, dynamo, clickhous
       <div className="tree">
         {section(ENGINES[0], pg.map((c) =>
           item(`pg:${c.id}`, c.id === postgres.selectedId && engine === 'postgres', 'postgres', c.name, target(c),
-            `${target(c)} · ${c.config.user} · last used ${timeAgo(c.lastUsed)}`, (connect) => onPickPostgres(c, connect), () => onDeletePostgres(c.id), markKeys.postgres(c.config.host, c.config.port))),
+            `${target(c)} · ${c.config.user} · last used ${timeAgo(c.lastUsed)}`, (connect) => onPickPostgres(c, connect), () => onDeletePostgres(c.id), markKeys.postgres(c.config.host, c.config.port, sshHostOfConfig(c.config.ssh)))),
           'None yet. Fill in the PostgreSQL form and click Save to keep a connection here.')}
         {section(ENGINES[1], [
           ...keys.map((k) =>
@@ -182,7 +184,7 @@ export default function ConnectionsSidebar({ engine, postgres, dynamo, clickhous
         ], 'None yet: type access keys on the DynamoDB screen and save them, sign in with your browser, or run aws configure.')}
         {section(ENGINES[2], ch.map((c) =>
           item(`ch:${c.id}`, c.id === clickhouse.selectedId && engine === 'clickhouse', 'clickhouse', c.name, target(c),
-            `${target(c)} · ${c.config.user || 'default'} · last used ${timeAgo(c.lastUsed)}`, (connect) => onPickClickHouse(c, connect), () => onDeleteClickHouse(c.id), markKeys.clickhouse(c.config.host, c.config.port))),
+            `${target(c)} · ${c.config.user || 'default'} · last used ${timeAgo(c.lastUsed)}`, (connect) => onPickClickHouse(c, connect), () => onDeleteClickHouse(c.id), markKeys.clickhouse(c.config.host, c.config.port, sshHostOfConfig(c.config.ssh)))),
           'None yet. Fill in the ClickHouse form and click Save to keep a connection here.')}
         {section(ENGINES[3], mg.map((c) =>
           item(`mg:${c.id}`, c.id === mongo.selectedId && engine === 'mongo', 'mongo', c.name, mongoLabel(c.config),

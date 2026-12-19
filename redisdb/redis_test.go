@@ -5,18 +5,17 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"fmt"
-	"io"
 	"net"
 	"os"
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
+	"github.com/anujkaushik1/SpyDB/sshtunnel"
+	"github.com/anujkaushik1/SpyDB/sshtunnel/sshtest"
 	"github.com/redis/go-redis/v9"
-	"golang.org/x/crypto/ssh"
 )
 
 // Against the Redis at SPYDB_REDIS (host:port, e.g. 127.0.0.1:16379), in
@@ -437,85 +436,15 @@ func TestMonitor(t *testing.T) {
 	}
 }
 
-// ----- SSH: a small SSH server in the test forwards to the test Redis -----
-
-func sshServer(t *testing.T, password string, hostKey ed25519.PrivateKey) string {
-	t.Helper()
-	signer, err := ssh.NewSignerFromKey(hostKey)
-	if err != nil {
-		t.Fatal(err)
-	}
-	conf := &ssh.ServerConfig{PasswordCallback: func(c ssh.ConnMetadata, p []byte) (*ssh.Permissions, error) {
-		if c.User() == "tunnel" && string(p) == password {
-			return nil, nil
-		}
-		return nil, fmt.Errorf("no")
-	}}
-	conf.AddHostKey(signer)
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	var wg sync.WaitGroup
-	t.Cleanup(func() { ln.Close(); wg.Wait() })
-	go func() {
-		for {
-			c, err := ln.Accept()
-			if err != nil {
-				return
-			}
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
-				_, chans, reqs, err := ssh.NewServerConn(c, conf)
-				if err != nil {
-					c.Close()
-					return
-				}
-				go ssh.DiscardRequests(reqs)
-				for nc := range chans {
-					if nc.ChannelType() != "direct-tcpip" {
-						nc.Reject(ssh.UnknownChannelType, "no")
-						continue
-					}
-					var to struct {
-						Host       string
-						Port       uint32
-						OriginHost string
-						OriginPort uint32
-					}
-					if err := ssh.Unmarshal(nc.ExtraData(), &to); err != nil {
-						nc.Reject(ssh.ConnectionFailed, "bad")
-						continue
-					}
-					target, err := net.Dial("tcp", net.JoinHostPort(to.Host, strconv.Itoa(int(to.Port))))
-					if err != nil {
-						nc.Reject(ssh.ConnectionFailed, err.Error())
-						continue
-					}
-					ch, chReqs, err := nc.Accept()
-					if err != nil {
-						target.Close()
-						continue
-					}
-					go ssh.DiscardRequests(chReqs)
-					go func() { io.Copy(ch, target); ch.Close() }()
-					go func() { io.Copy(target, ch); target.Close() }()
-				}
-			}()
-		}
-	}()
-	return ln.Addr().String()
-}
+// ----- SSH: a small SSH server in the test (sshtest) forwards to the test Redis -----
 
 func TestSSHTunnel(t *testing.T) {
 	isolate(t)
 	host, port := testAddr(t)
 	raw(t)
 	_, key1, _ := ed25519.GenerateKey(rand.Reader)
-	addr := sshServer(t, "secret", key1)
-	sh, sp, _ := net.SplitHostPort(addr)
-	spn, _ := strconv.Atoi(sp)
+	srv := sshtest.Start(t, "tunnel", "secret", key1)
+	sh, sp, spn := srv.Host, strconv.Itoa(srv.Port), srv.Port
 	cfg := Config{Host: host, Port: port, DB: 9, SSH: SSHConfig{Enabled: true, Host: sh, Port: spn, User: "tunnel", Password: "secret"}}
 	s := &Service{}
 	defer s.Disconnect()
@@ -525,7 +454,7 @@ func TestSSHTunnel(t *testing.T) {
 	if _, err := s.TestConnection(wrong); err == nil || !strings.Contains(err.Error(), "refused the sign-in") {
 		t.Fatalf("wrong password first: %v", err)
 	}
-	if path, _ := knownHostsPathForTest(); fileHas(path, "ssh-ed25519") {
+	if path, _ := sshtunnel.KnownHostsPath(); fileHas(path, "ssh-ed25519") {
 		t.Fatal("a failed sign-in kept the host key")
 	}
 	info, err := s.Connect(cfg)
@@ -551,12 +480,11 @@ func TestSSHTunnel(t *testing.T) {
 	// Another server on the same address and port, with another key: refused.
 	s.Disconnect()
 	_, key2, _ := ed25519.GenerateKey(rand.Reader)
-	addr2 := sshServer(t, "secret", key2)
-	_, sp2, _ := net.SplitHostPort(addr2)
+	sp2 := strconv.Itoa(sshtest.Start(t, "tunnel", "secret", key2).Port)
 	own := cfg
 	own.SSH.Port, _ = strconv.Atoi(sp2)
 	// Pretend it is the first server: put the first key under the second port in SpyDB's file.
-	path, _ := knownHostsPathForTest()
+	path, _ := sshtunnel.KnownHostsPath()
 	data, _ := os.ReadFile(path)
 	line := strings.Replace(strings.TrimSpace(string(data)), "]:"+sp, "]:"+sp2, 1)
 	os.WriteFile(path, []byte(line+"\n"), 0o600)

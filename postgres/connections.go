@@ -110,6 +110,9 @@ func defaultName(cfg DBConfig) string {
 	if host == "" {
 		host = "localhost"
 	}
+	if cfg.SSH.Enabled && strings.TrimSpace(cfg.SSH.Host) != "" {
+		host += " via " + strings.TrimSpace(cfg.SSH.Host)
+	}
 	return what + " @ " + host
 }
 
@@ -169,8 +172,10 @@ func (s *DBService) recordRecent(cfg DBConfig) {
 	_ = writeConnections(lists)
 }
 
+// sameTarget: the same server, login and database, reached the same way
+// ("localhost:5432" through an SSH server isn't the local one).
 func sameTarget(a, b DBConfig) bool {
-	return a.Host == b.Host && a.Port == b.Port && a.User == b.User && a.Database == b.Database
+	return a.Host == b.Host && a.Port == b.Port && a.User == b.User && a.Database == b.Database && a.SSH.Same(b.SSH)
 }
 
 func loadConnections() (ConnectionLists, error) {

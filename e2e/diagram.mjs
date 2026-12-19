@@ -41,6 +41,26 @@ export default async function diagramTest(p, { shots, pg }) {
   check('the view is drawn dashed; customers shows its rows estimate', await evaluate(`${box('v_orders')}.querySelector('rect[stroke-dasharray]') !== null && ${box('customers')}.textContent.includes('~')`), null)
   await shot(`${shots}/1-diagram.png`)
 
+  // Both sources of trackpad pinches. Keep the point under the cursor
+  // fixed and use every delta, including many delivered in one frame.
+  const zoom = () => evaluate(`parseInt(document.querySelector('.er-zoom').textContent)`)
+  const beforeZoom = await zoom()
+  const anchor = await pointOf(box('customers'))
+  const gesture = (type, scale) => evaluate(`document.querySelector('.er-canvas').dispatchEvent(Object.assign(new Event('${type}', {cancelable:true}), {scale:${scale},clientX:${anchor.x},clientY:${anchor.y}}))`)
+  await gesture('gesturestart', 1)
+  await gesture('gesturechange', 1.1)
+  await gesture('gesturechange', 1.3)
+  await gesture('gestureend', 1.3)
+  check('native pinch uses cumulative scale once', await waitFor(`Math.abs(parseInt(document.querySelector('.er-zoom').textContent) - ${beforeZoom * 1.3}) < 1.5`), await zoom())
+  const pinned = await pointOf(box('customers'))
+  check('pinch keeps the same point under the cursor', Math.hypot(pinned.x - anchor.x, pinned.y - anchor.y) < 1, [anchor, pinned])
+  await evaluate(`(() => {
+    const el = document.querySelector('.er-canvas')
+    for(let i=0; i<30; i++) el.dispatchEvent(new WheelEvent('wheel', {ctrlKey:true, deltaY:Math.log(1.3)*100/30, clientX:${anchor.x},clientY:${anchor.y},cancelable:true}))
+  })()`)
+  await sleep(300)
+  check('wheel pinch uses all deltas and settles back to sharp SVG', (await zoom()) === beforeZoom && await evaluate(`!document.querySelector('.er-svg').style.transform`), await zoom())
+
   // ----- Full view: the diagram opens over the whole window (the sidebar's and the tabs' room too) -----
   const fullNow = () => evaluate(`(() => { const e = document.querySelector('.er'); const r = e.getBoundingClientRect(); return { full: e.classList.contains('er-full'), left: Math.round(r.left), sidebarCovered: document.elementFromPoint(150, 300)?.closest('.er') !== null } })()`)
   check('the diagram opens in full view, over the sidebar', await waitFor(`document.querySelector('.er')?.classList.contains('er-full')`) && (await fullNow()).left === 0 && (await fullNow()).sidebarCovered, await fullNow())
@@ -141,11 +161,35 @@ export default async function diagramTest(p, { shots, pg }) {
   await mouse('mousePressed', prod, { clickCount: 2 }); await mouse('mouseReleased', prod, { clickCount: 2 })
   check('double-clicking products opens it in its own tab', await waitFor(`document.querySelector('.tab.active .tab-title')?.innerText === 'products'`, 15000), [await active(), await tabs()])
 
+  // Stub the update check only, with a release that arrives after startup.
+  // The browser build has no installed version and never installs anything.
+  const update = (required) => evaluate(`(() => {
+    const original = window.fetch
+    window.fetch = (url, init) => {
+      if (typeof init?.body === 'string' && init.body.includes('"methodID":3347533315')) {
+        window.fetch = original
+        return Promise.resolve(Response.json({available:true, latest:'1.2.4', current:'1.2.3', platform:'mac', canInstall:true, required:${required}}))
+      }
+      return original(url, init)
+    }
+    window.dispatchEvent(new Event('online'))
+  })()`)
+  await update(false)
+  const prompt = `document.querySelector('.update-backdrop[open]')`
+  check('a new release shows over an open table', await waitFor(`${prompt}?.innerText.includes('Later')`, 3000), await active())
+  await key('Escape')
+  check('Later leaves the table open', !(await evaluate(prompt)) && await active() === 'products', await active())
+
   // ----- Show in ER diagram from the sidebar: the same tab, the table picked -----
   await rightClick(`[...document.querySelectorAll('.tree-group')].find((g) => g.querySelector('.tree-schema .tree-label')?.innerText === ${JSON.stringify(S)})?.querySelector('.tree-items') && [...[...document.querySelectorAll('.tree-group')].find((g) => g.querySelector('.tree-schema .tree-label')?.innerText === ${JSON.stringify(S)}).querySelectorAll('.tree-item')].find((b) => b.querySelector('.tree-label')?.innerText === 'orders')`)
   await click(`[...document.querySelectorAll('.row-menu button')].find((b) => b.innerText.trim() === 'Show in ER diagram')`)
   check('Show in ER diagram: back to the one diagram tab, orders’ 2 links lit', await waitFor(`document.querySelector('.tab.active .tab-title')?.innerText === ${JSON.stringify(title)} && document.querySelectorAll('.er-svg .er-line-hot').length === 2`, 10000)
     && (await tabs()).filter((t) => t.startsWith('ER ·')).length === 1, [await active(), await tabs(), await evaluate(`document.querySelectorAll('.er-svg .er-line-hot').length`)])
   await shot(`${shots}/2-picked.png`)
+  await update(true)
+  check('the same release can become mandatory over the full diagram', await waitFor(`${prompt}?.innerText.includes('Quit SpyDB') && !!document.querySelector('.er-full')`, 3000), await evaluate(`${prompt}?.innerText`))
+  await key('Escape')
+  check('Esc cannot dismiss a required update or reach the diagram underneath', await evaluate(`!!${prompt} && !!document.querySelector('.er-full')`), null)
+  await shot(`${shots}/3-required.png`)
   check('no errors in the page', p.errors.length === 0, p.errors)
 }

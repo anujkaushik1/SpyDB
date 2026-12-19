@@ -9,6 +9,8 @@ import (
 	"encoding/hex"
 	"errors"
 	"strings"
+
+	"github.com/anujkaushik1/SpyDB/sshtunnel"
 )
 
 // Config is a Redis server and how to reach it.
@@ -22,16 +24,9 @@ type Config struct {
 }
 
 // SSHConfig is an SSH server Redis is reached through (Redis seen from that
-// server: Host is often "localhost" or a private address then).
-type SSHConfig struct {
-	Enabled       bool   `json:"enabled"`
-	Host          string `json:"host"`
-	Port          int    `json:"port"`
-	User          string `json:"user"`
-	Password      string `json:"password"`      // or
-	KeyFile       string `json:"keyFile"`       // a private key file ("" tries ~/.ssh/id_ed25519, id_ecdsa, id_rsa and the SSH agent)
-	KeyPassphrase string `json:"keyPassphrase"` // for a key file with a passphrase
-}
+// server: Host is often "localhost" or a private address then). The same
+// tunnel as Postgres's and ClickHouse's (sshtunnel).
+type SSHConfig = sshtunnel.Config
 
 var defaultConfig = Config{Host: "localhost", Port: 6379, SSH: SSHConfig{Port: 22}}
 
@@ -45,15 +40,7 @@ func (c Config) validate() error {
 	if c.DB < 0 || c.DB > 10000 {
 		return errors.New("The database number must be 0 or more.")
 	}
-	if c.SSH.Enabled {
-		if strings.TrimSpace(c.SSH.Host) == "" || strings.TrimSpace(c.SSH.User) == "" {
-			return errors.New("Enter the SSH server and its user.")
-		}
-		if c.SSH.Port <= 0 || c.SSH.Port > 65535 {
-			return errors.New("The SSH port must be between 1 and 65535.")
-		}
-	}
-	return nil
+	return c.SSH.Validate()
 }
 
 // newID is a random id for saved connections.

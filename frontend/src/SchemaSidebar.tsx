@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import type { ConnectionInfo, SchemaInfo, TableInfo } from '../bindings/github.com/anujkaushik1/SpyDB/postgres'
-import { ActivityIcon, ChartIcon, ChevronIcon, DiagramIcon, PlusIcon, PowerIcon, RefreshIcon, SearchIcon, Spinner, UploadIcon } from './icons'
+import { ActivityIcon, ChartIcon, ChevronIcon, DiagramIcon, PlusIcon, PowerIcon, RefreshIcon, SearchIcon, Spinner, TunnelIcon, UploadIcon } from './icons'
 import { SidebarResizer, useSidebarWidth } from './resize'
 import { compactCount, Highlight, KindIcon, kindClass, tableTooltip } from './tableMeta'
 import ContextMenu, { type MenuItem } from './ContextMenu'
@@ -8,6 +8,7 @@ import { copyText } from './clipboard'
 import { FindValueIcon, findValueKeys } from './FindValueDialog'
 import { useShortcuts } from './shortcutsContext'
 import { MarkButton, ProdBadge } from './MarkPicker'
+import { sshHostOf } from './marks'
 
 type Props = {
   databasePicker: ReactNode // shown at the very top
@@ -26,7 +27,9 @@ type Props = {
   tableMenu?: (table: TableInfo) => MenuItem[] // more right-click items for a table (Files: Import as table, Copy path)
   onOpenPalette: () => void
   onFindValue?: () => void // Find a value in every table (⇧⌘F); none: no button
-  connection: Pick<ConnectionInfo, 'host' | 'port' | 'user' | 'database' | 'serverVersion'> // the footer's strip (Files: a DuckDB workspace)
+  // The footer's strip (Files: a DuckDB workspace). ssh: "user@host" of an SSH tunnel; tls: "TLS 1.3"
+  // (Postgres); secure: HTTPS (ClickHouse).
+  connection: Pick<ConnectionInfo, 'host' | 'port' | 'user' | 'database' | 'serverVersion'> & { ssh?: string; tls?: string; secure?: boolean }
   server?: { label: string; short: string } // the product, for the strip at the bottom: PostgreSQL / PG unless given
   footerHost?: { text: string; title: string } // the strip's second line, when there is no host:port (Files: the database file)
   footerButtons?: ReactNode // more buttons on the strip, before Disconnect
@@ -42,6 +45,10 @@ type Props = {
 // Schemas with their tables and views, plus the connection strip at the bottom.
 // ClickHouse's databases are shown the same way: the engine decides which
 // buttons there are.
+// How the connection is encrypted, for the footer's title: "TLS 1.3",
+// "HTTPS", or "not encrypted" (Postgres without TLS, ClickHouse over HTTP).
+const encryption = (c: { tls?: string; secure?: boolean }) => c.tls || (c.secure ? 'HTTPS' : 'not encrypted')
+
 export default function SchemaSidebar(props: Props) {
   const { keyOf } = useShortcuts() // the keys set in Keyboard shortcuts, for the hints
   const [menu, setMenu] = useState<{ x: number; y: number; table: TableInfo } | null>(null)
@@ -236,8 +243,10 @@ export default function SchemaSidebar(props: Props) {
           {props.footerHost ? (
             <p className="sidebar-footer-host" title={props.footerHost.title}><ProdBadge short markKey={props.markKey} />{props.footerHost.text}</p>
           ) : (
-            <p className="sidebar-footer-host" title={`${connection.user}@${connection.host}:${connection.port} · ${server.label} ${connection.serverVersion}`}>
-              <ProdBadge short markKey={props.markKey} />{connection.host}:{connection.port} · {server.short} {connection.serverVersion.split(' ')[0]}
+            <p className="sidebar-footer-host" title={`${connection.user}@${connection.host}:${connection.port}${connection.ssh ? ` via ${connection.ssh}` : ''} · ${encryption(connection)} · ${server.label} ${connection.serverVersion}`}>
+              <ProdBadge short markKey={props.markKey} />
+              {connection.ssh && <span className="footer-tunnel" role="img" aria-label={`through ${sshHostOf(connection.ssh)}`}><TunnelIcon /></span>}
+              {connection.host}:{connection.port} · {server.short} {connection.serverVersion.split(' ')[0]}
             </p>
           )}
         </div>

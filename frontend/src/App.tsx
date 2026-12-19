@@ -74,6 +74,7 @@ import { useKeptTabs } from './useKeptTabs'
 import { ClockIcon, XIcon } from './icons'
 import FindValueDialog from './FindValueDialog'
 import { markHex, markKeys, sshHostOf } from './marks'
+import { withPgSecurity } from './connectionSecurity'
 import { MarksProvider, ProdPill, useMarksState } from './MarkPicker'
 import { ShieldIcon } from './icons'
 import { NearbyProvider, useNearbyState } from './nearby/useNearby'
@@ -221,9 +222,9 @@ function App() {
   // its engine is shown and connected (at once, when it already is).
   const [sharedSql, setSharedSql] = useState<{ sql: string; title: string; engine: SqlEngine } | null>(null)
   const markKeyOf: Record<Engine, string | null> = {
-    postgres: connection ? markKeys.postgres(connection.host, connection.port) : null,
+    postgres: connection ? markKeys.postgres(connection.host, connection.port, sshHostOf(connection.ssh)) : null,
     dynamo: dynamo ? markKeys.dynamo(dynamo.connection.profile) : null,
-    clickhouse: clickhouse ? markKeys.clickhouse(clickhouse.host, clickhouse.port) : null,
+    clickhouse: clickhouse ? markKeys.clickhouse(clickhouse.host, clickhouse.port, sshHostOf(clickhouse.ssh)) : null,
     mongo: mongo ? markKeys.mongo(mongo.host) : null,
     redis: redis ? markKeys.redis(redis.host, redis.port, sshHostOf(redis.ssh)) : null,
     files: null,
@@ -294,7 +295,7 @@ function App() {
   const [saveMenu, setSaveMenu] = useState<{ x: number; y: number; items: MenuItem[] } | null>(null) // the Files sidebar's Save
   const [saveResultAsk, setSaveResultAsk] = useState<ResultExport | null>(null) // its path box, in the browser build
   const [saveQueryAsk, setSaveQueryAsk] = useState<QueryFileAsk | null>(null) // a query result's edits: the path box, in the browser build
-  const [notice, setNotice] = useState<{ text: string; error: boolean } | null>(null)
+  const [notice, setNotice] = useState<{ text: string; error: boolean; ms?: number } | null>(null)
   const desktop = useRef<boolean | null>(null) // FileService.Desktop(): null until it answers
   const sqlInput = useRef<HTMLInputElement>(null)
   const openSqlFileRef = useRef<(file: SqlFile) => void>(() => {})
@@ -563,8 +564,14 @@ function App() {
 
   // Disconnecting keeps every workspace's tabs; reconnecting to the same
   // connection brings them back.
+  // The first connection through an SSH server: the key SpyDB keeps for it
+  // (it refuses a different one later). Long enough on screen to read.
+  const sayHostKey = (next: { ssh?: string; hostKey?: string } | null) => {
+    if (next?.hostKey) setNotice({ text: `First connection to ${sshHostOf(next.ssh ?? '')}: SpyDB keeps its SSH key ${next.hostKey} and refuses a different one later.`, error: false, ms: 9000 })
+  }
   const changeConnection = (next: ConnectionInfo | null) => {
     setConnection(next)
+    sayHostKey(next)
     if (!next) {
       setSchemas(null)
       setPaletteOpen(false)
@@ -578,9 +585,9 @@ function App() {
 
   const newConnection = async () => {
     setSelectedSaved(null)
-    let config = { host: 'localhost', port: 5432, user: '', password: '', database: '' }
+    let config = withPgSecurity({ host: 'localhost', port: 5432, user: '', password: '', database: '' })
     try {
-      config = await DBService.DefaultConfig()
+      config = withPgSecurity(await DBService.DefaultConfig())
     } catch { /* keep the blank form */ }
     setFormRequest((r) => ({ config, savedId: null, name: '', connect: false, seq: (r?.seq ?? 0) + 1 }))
   }
@@ -765,6 +772,7 @@ function App() {
   // workspaces' tabs, a switch gives the sidebar a new connection to list.
   const changeClickHouse = (next: ClickHouseConnection | null) => {
     setClickhouse(next)
+    sayHostKey(next)
     if (!next) {
       setChSchemas(null)
       setPaletteOpen(false)
@@ -1059,7 +1067,7 @@ function App() {
   }
   const openConnections = () => {
     if (!connection || !workspace) return
-    const config = { host: connection.host, port: connection.port, user: connection.user, password: '', database: connection.database }
+    const config = withPgSecurity({ host: connection.host, port: connection.port, user: connection.user, password: '', database: connection.database })
     openTab({ id: `${workspace}|connections`, workspace, kind: 'connections', title: 'Connections', config })
   }
   const newQueryTab = () => {
@@ -1315,7 +1323,7 @@ function App() {
       workspace: targetKey(connection), key: connectionKey(target), label: connectionLabel(target), engine: 'postgres',
       tables: async () => ((await DBService.ListTables()) ?? []).flatMap((s) => s.tables ?? []),
       probe: postgresTableThere,
-      config: { host: connection.host, port: connection.port, user: connection.user, password: '', database: connection.database },
+      config: withPgSecurity({ host: connection.host, port: connection.port, user: connection.user, password: '', database: connection.database }),
     })
   }, [connection])
   useEffect(() => {
@@ -1562,7 +1570,7 @@ function App() {
   }, [])
   useEffect(() => {
     if (!notice) return
-    const timer = setTimeout(() => setNotice(null), 3000)
+    const timer = setTimeout(() => setNotice(null), notice.ms ?? 3000)
     return () => clearTimeout(timer)
   }, [notice])
   const copy = copyState(copyTarget)

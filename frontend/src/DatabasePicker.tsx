@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
-import type { ConnectionInfo } from '../bindings/github.com/anujkaushik1/SpyDB/postgres'
 import { errorMessage } from './Banner'
 import { connectionDetail, connectionTitle, pickerSections, sameTarget } from './connectionSearch'
 import { ChevronDownIcon, DatabaseIcon, SearchIcon, Spinner, TickIcon } from './icons'
@@ -7,7 +6,10 @@ import { useDismiss } from './useDismiss'
 
 // A saved connection as the picker needs it: either engine's fits (the
 // engine's own is what onSwitchConnection gets back).
-type SavedConnectionLike = { id: string; name: string; config: { host: string; port: number; user: string; database: string } }
+type SavedConnectionLike = { id: string; name: string; config: { host: string; port: number; user: string; database: string; ssh?: { enabled: boolean; host: string } } }
+
+// The open connection, as either engine's ConnectionInfo has it (ssh: "user@host" of its tunnel, or "").
+type ConnectionInfo = { host: string; port: number; user: string; database: string; ssh?: string }
 
 type Props<C extends SavedConnectionLike> = {
   connection: ConnectionInfo

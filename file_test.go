@@ -125,6 +125,9 @@ func TestDesktopOrServer(t *testing.T) {
 	if f, err := s.OpenSQLFile(); f != nil || err != errNoDialogs {
 		t.Fatalf("OpenSQLFile in the server build: %v, %v", f, err)
 	}
+	if p, err := s.ChooseKeyFile("ssh"); p != "" || err != errNoDialogs {
+		t.Fatalf("ChooseKeyFile in the server build: %q, %v", p, err)
+	}
 }
 
 // startDetached starts a program and returns at once; a program that

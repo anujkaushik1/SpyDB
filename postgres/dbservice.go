@@ -12,6 +12,7 @@ import (
 
 	"github.com/anujkaushik1/SpyDB/findvalue"
 	"github.com/anujkaushik1/SpyDB/reopen"
+	"github.com/anujkaushik1/SpyDB/sshtunnel"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgconn/ctxwatch"
@@ -30,9 +31,10 @@ type DBService struct {
 	// goroutine, so two calls can touch them at the same time.
 	mu          sync.Mutex
 	pool        *pgxpool.Pool
-	editor      *pgxpool.Conn // the query editor's connection, held until Disconnect
-	editorLoss  string        // what editor's session holds that a new connection wouldn't (see reconnect.go)
-	editorPath  string        // the search_path SET in editor's session, or "": table tabs save with it too (beginRowWrite)
+	tunnel      *sshtunnel.Tunnel // the SSH connection pool's connections go through, or nil
+	editor      *pgxpool.Conn     // the query editor's connection, held until Disconnect
+	editorLoss  string            // what editor's session holds that a new connection wouldn't (see reconnect.go)
+	editorPath  string            // the search_path SET in editor's session, or "": table tabs save with it too (beginRowWrite)
 	info        *ConnectionInfo
 	cancelQuery context.CancelFunc    // stops the running query, if any
 	runs        map[string]*storedRun // latest RunQuery rows per query tab, for FetchRows (see closeLocked)
@@ -53,6 +55,10 @@ type ConnectionInfo struct {
 	Database      string `json:"database"`
 	ServerVersion string `json:"serverVersion"`
 	HasPassword   bool   `json:"hasPassword"` // the connection was made with a password (Copy connection string with password)
+	SSLMode       string `json:"sslMode"`     // as asked ("" is prefer), for Copy connection string
+	TLS           string `json:"tls"`         // "TLS 1.3" when the connection is encrypted, "" when it isn't
+	SSH           string `json:"ssh"`         // "user@host" of the SSH tunnel, or ""
+	HostKey       string `json:"hostKey"`     // the SSH server's key (SHA256:…) when it was met for the first time
 }
 
 // ServerConnections is the list of client connections on the server.
@@ -107,17 +113,36 @@ func (s *DBService) TestConnection(cfg DBConfig) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), connectTimeout)
 	defer cancel()
 
-	conn, err := pgx.Connect(ctx, cfg.connString())
+	conn, tunnel, done, err := connectOnce(ctx, cfg)
 	if err != nil {
 		return "", &ConnectionError{Summary: describeConnectError(err, cfg), Detail: err.Error()}
 	}
-	defer conn.Close(context.Background())
+	defer done()
 
 	info, err := selectOne(ctx, conn)
 	if err != nil {
 		return "", err
 	}
-	return fmt.Sprintf("Connected to %s on %s:%d as %s", info.Database, info.Host, info.Port, info.User), nil
+	if tunnel != nil {
+		info.SSH, info.HostKey = tunnel.Via(), tunnel.NewHostKey()
+	}
+	return fmt.Sprintf("Connected to %s on %s:%d as %s", info.Database, info.Host, info.Port, info.User) + securityNote(info), nil
+}
+
+// securityNote is the end of Test's message: how the connection is made
+// (", over TLS 1.3, through ubuntu@bastion") and a first-seen SSH host key.
+func securityNote(info ConnectionInfo) string {
+	note := ", without TLS"
+	if info.TLS != "" {
+		note = ", over " + info.TLS
+	}
+	if info.SSH != "" {
+		note += ", through " + info.SSH
+	}
+	if info.HostKey != "" {
+		note += ". First connection to this SSH server: SpyDB keeps its key " + info.HostKey + " and refuses a different one later"
+	}
+	return note
 }
 
 // Connect opens a connection pool with cfg and keeps it open until Disconnect.
@@ -142,6 +167,7 @@ func (s *DBService) Connect(cfg DBConfig) (ConnectionInfo, error) {
 	defer s.mu.Unlock()
 	s.closeLocked()
 	s.pool = opened.pool
+	s.tunnel = opened.tunnel
 	s.editor = opened.editor
 	s.info = &opened.info
 	s.cfg = cfg
@@ -211,6 +237,7 @@ func (s *DBService) ListDatabases() ([]string, error) {
 
 type openedConnection struct {
 	pool   *pgxpool.Pool
+	tunnel *sshtunnel.Tunnel // nil without SSH
 	editor *pgxpool.Conn
 	info   ConnectionInfo
 }
@@ -220,7 +247,7 @@ type openedConnection struct {
 func openConnection(cfg DBConfig) (*openedConnection, error) {
 	poolCfg, err := pgxpool.ParseConfig(cfg.connString())
 	if err != nil {
-		return nil, err
+		return nil, &ConnectionError{Summary: describeConnectError(err, cfg), Detail: err.Error()}
 	}
 	// The pool connects lazily; MinConns keeps one connection open while idle.
 	poolCfg.MinConns = 1
@@ -233,23 +260,42 @@ func openConnection(cfg DBConfig) (*openedConnection, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), connectTimeout)
 	defer cancel()
 
+	tunnel, err := openTunnel(ctx, cfg)
+	if err != nil {
+		return nil, &ConnectionError{Summary: describeConnectError(err, cfg), Detail: err.Error()}
+	}
+	closeTunnel := func() {
+		if tunnel != nil {
+			tunnel.Close()
+		}
+	}
+	if tunnel != nil {
+		throughTunnel(&poolCfg.ConnConfig.Config, tunnel)
+	}
 	pool, err := pgxpool.NewWithConfig(ctx, poolCfg)
 	if err != nil {
+		closeTunnel()
 		return nil, err
 	}
 	editor, err := pool.Acquire(ctx)
 	if err != nil {
 		pool.Close()
+		closeTunnel()
 		return nil, &ConnectionError{Summary: describeConnectError(err, cfg), Detail: err.Error()}
 	}
 	info, err := selectOne(ctx, editor.Conn())
 	if err != nil {
 		editor.Release()
 		pool.Close()
+		closeTunnel()
 		return nil, err
 	}
 	info.HasPassword = cfg.Password != ""
-	return &openedConnection{pool: pool, editor: editor, info: info}, nil
+	info.SSLMode = cfg.SSLMode
+	if tunnel != nil {
+		info.SSH, info.HostKey = tunnel.Via(), tunnel.NewHostKey()
+	}
+	return &openedConnection{pool: pool, tunnel: tunnel, editor: editor, info: info}, nil
 }
 
 // Disconnect stops a running query and closes the open connection. It does
@@ -325,11 +371,11 @@ func (s *DBService) ActiveConnections(cfg DBConfig) (ServerConnections, error) {
 	if err := cfg.validate(); err != nil {
 		return ServerConnections{}, err
 	}
-	conn, err := pgx.Connect(ctx, cfg.connString())
+	conn, _, done, err := connectOnce(ctx, cfg)
 	if err != nil {
 		return ServerConnections{}, &ConnectionError{Summary: describeConnectError(err, cfg), Detail: err.Error()}
 	}
-	defer conn.Close(context.Background())
+	defer done()
 	return listConnections(ctx, conn)
 }
 
@@ -386,9 +432,17 @@ func (s *DBService) closeLocked() {
 	if s.pool != nil {
 		// In the background: after the network changed, pgx can take up to a
 		// minute to finish closing the pool's silent connections, and nothing
-		// needs to wait for that (no one can reach this pool any more).
-		go s.pool.Close()
+		// needs to wait for that (no one can reach this pool any more). The
+		// tunnel closes after it, so each connection can say goodbye first.
+		pool, tunnel := s.pool, s.tunnel
+		go func() {
+			pool.Close()
+			if tunnel != nil {
+				tunnel.Close()
+			}
+		}()
 	}
+	s.tunnel = nil
 	s.editor = nil
 	s.editorLoss = ""
 	s.editorPath = ""
@@ -413,5 +467,6 @@ func selectOne(ctx context.Context, conn *pgx.Conn) (ConnectionInfo, error) {
 		User:          pg.User,
 		Database:      pg.Database,
 		ServerVersion: conn.PgConn().ParameterStatus("server_version"),
+		TLS:           tlsVersion(conn),
 	}, nil
 }

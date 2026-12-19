@@ -7,31 +7,61 @@ import { DatabaseIcon, EyeIcon, EyeOffIcon, Spinner } from './icons'
 import { isMac } from './platform'
 import { MarkPicker } from './MarkPicker'
 import { markKeys } from './marks'
+import { FileField, OptionRow, OptionRows, SshTunnelFields, Switch } from './ConnectionOptions'
+import {
+  pairError, PG_SSL_MODES, pgSslMode, SSH_OFF, sshConfig, sshErrors, sshNote, sshValues, sslUsesCertificates,
+  type SshValues, type SslMode,
+} from './connectionSecurity'
 
 type FieldName = 'host' | 'port' | 'user' | 'password' | 'database'
 
-// Port is kept as text while editing and converted when testing.
-type FormValues = Record<FieldName, string>
+// Port is kept as text while editing and converted when testing. SSL's
+// mode and files, and the SSH tunnel, sit under the fields.
+type FormValues = Record<FieldName, string> & {
+  sslMode: SslMode; sslRootCert: string; sslCert: string; sslKey: string; ssh: SshValues
+}
 
 type Busy = 'testing' | 'connecting' | null
 
-const initialValues: FormValues = { host: 'localhost', port: '5432', user: '', password: '', database: '' }
+const SSH_ID = 'pg-ssh' // the SSH fields' ids: pg-ssh-host, pg-ssh-port, …
 
-function validate(v: FormValues): Partial<Record<FieldName, string>> {
-  const errors: Partial<Record<FieldName, string>> = {}
+const initialValues: FormValues = {
+  host: 'localhost', port: '5432', user: '', password: '', database: '',
+  sslMode: 'prefer', sslRootCert: '', sslCert: '', sslKey: '', ssh: sshValues(SSH_OFF),
+}
+
+// Errors by the id of the input they belong to, in the form's order.
+function validate(v: FormValues): Record<string, string> {
+  const errors: Record<string, string> = {}
   if (!v.host.trim()) errors.host = 'Host is required'
   const port = Number(v.port)
   if (!v.port || port < 1 || port > 65535) errors.port = 'Use 1–65535'
+  if (sslUsesCertificates(v.sslMode)) {
+    const pair = pairError(v.sslCert, v.sslKey)
+    if (pair.cert) errors.sslCert = pair.cert
+    if (pair.key) errors.sslKey = pair.key
+  }
+  for (const [field, message] of Object.entries(sshErrors(v.ssh))) errors[`${SSH_ID}-${field}`] = message
   return errors
 }
 
 const fromConfig = (c: DBConfig): FormValues => ({
   host: c.host, port: String(c.port), user: c.user, password: c.password, database: c.database,
+  sslMode: pgSslMode(c.sslMode), sslRootCert: c.sslRootCert ?? '', sslCert: c.sslCert ?? '', sslKey: c.sslKey ?? '',
+  ssh: sshValues(c.ssh),
 })
 
-const toConfig = (v: FormValues): DBConfig => ({
-  host: v.host.trim(), port: Number(v.port), user: v.user.trim(), password: v.password, database: v.database.trim(),
-})
+// SSL's files go only with a mode that uses them; prefer is sent as "", as
+// SpyDB connected before SSL had a choice (and the saved ones say).
+const toConfig = (v: FormValues): DBConfig => {
+  const files = sslUsesCertificates(v.sslMode)
+  return {
+    host: v.host.trim(), port: Number(v.port), user: v.user.trim(), password: v.password, database: v.database.trim(),
+    sslMode: v.sslMode === 'prefer' ? '' : v.sslMode,
+    sslRootCert: files ? v.sslRootCert.trim() : '', sslCert: files ? v.sslCert.trim() : '', sslKey: files ? v.sslKey.trim() : '',
+    ssh: sshConfig(v.ssh),
+  }
+}
 
 const describe = (c: ConnectionInfo) => `${c.database} on ${c.host}:${c.port} as ${c.user}`
 
@@ -86,6 +116,14 @@ export default function ConnectionForm({ connection, onConnectionChange, request
 
   const errors = validate(values)
   const visibleError = (f: FieldName) => (touched[f] || submitted ? errors[f] : undefined)
+  // SSL and SSH: their errors show after the first Test, Connect or Save.
+  const optionError = (id: string) => (submitted ? errors[id] : undefined)
+  const changeOptions = (patch: Partial<FormValues>) => {
+    setValues((v) => ({ ...v, ...patch }))
+    setNotice(null)
+    setPanelConfig(null)
+  }
+  const sslMode = PG_SSL_MODES.find((m) => m.id === values.sslMode) ?? PG_SSL_MODES[0]
 
   const update = (field: FieldName) => (e: ChangeEvent<HTMLInputElement>) => {
     const value = field === 'port' ? e.target.value.replace(/\D/g, '') : e.target.value
@@ -98,9 +136,9 @@ export default function ConnectionForm({ connection, onConnectionChange, request
   // Shows field errors and focuses the first invalid field; returns null if invalid.
   const validConfig = (): DBConfig | null => {
     setSubmitted(true)
-    const firstInvalid = (Object.keys(errors) as FieldName[])[0]
+    const firstInvalid = Object.keys(errors)[0]
     if (firstInvalid) {
-      inputs.current[firstInvalid]?.focus()
+      document.getElementById(firstInvalid)?.focus()
       return null
     }
     return toConfig(values)
@@ -206,7 +244,8 @@ export default function ConnectionForm({ connection, onConnectionChange, request
       setSaveState({ kind: 'error', message: errorMessage(err) })
     }
   }
-  const defaultName = `${values.database || values.user || 'postgres'} @ ${values.host || 'localhost'}`
+  const via = values.ssh.enabled && values.ssh.host.trim() ? ` via ${values.ssh.host.trim()}` : ''
+  const defaultName = `${values.database || values.user || 'postgres'} @ ${values.host || 'localhost'}${via}`
 
   // Fill the form from a postgres:// URL. Nothing connects or saves until you
   // click Connect or Save; the URL box is cleared so the password isn't left on screen.
@@ -345,8 +384,31 @@ export default function ConnectionForm({ connection, onConnectionChange, request
           <Field id="database" label="Database" className="col-full">
             <input {...inputProps('database')} placeholder="Default: same as user" />
           </Field>
+          <OptionRows>
+            <OptionRow title="SSL" note={sslMode.note} controlId="pg-ssl-mode" open={sslUsesCertificates(values.sslMode)}
+                       control={(
+                         <select id="pg-ssl-mode" className="select conn-option-select" value={values.sslMode}
+                                 onChange={(e) => changeOptions({ sslMode: e.target.value as SslMode })}>
+                           {PG_SSL_MODES.map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}
+                         </select>
+                       )}>
+              <FileField id="sslRootCert" label="CA certificate" kind="cert" className="col-full" value={values.sslRootCert}
+                         onChange={(sslRootCert) => changeOptions({ sslRootCert })}
+                         placeholder={values.sslMode === 'require' ? 'None: the certificate isn’t checked' : 'None: this computer’s trusted CAs'} />
+              <FileField id="sslCert" label="Client certificate" kind="cert" value={values.sslCert} error={optionError('sslCert')}
+                         onChange={(sslCert) => changeOptions({ sslCert })} placeholder="None" />
+              <FileField id="sslKey" label="Client key" kind="cert" value={values.sslKey} error={optionError('sslKey')}
+                         onChange={(sslKey) => changeOptions({ sslKey })} placeholder="None" />
+            </OptionRow>
+            <OptionRow title="SSH tunnel" note={sshNote(values.ssh)} controlId={`${SSH_ID}-on`} open={values.ssh.enabled}
+                       control={<Switch id={`${SSH_ID}-on`} label="SSH tunnel" checked={values.ssh.enabled}
+                                        onChange={(enabled) => changeOptions({ ssh: { ...values.ssh, enabled } })} />}>
+              <SshTunnelFields idPrefix={SSH_ID} values={values.ssh} showErrors={submitted}
+                               onChange={(ssh) => changeOptions({ ssh })} />
+            </OptionRow>
+          </OptionRows>
         </fieldset>
-        <MarkPicker markKey={markKeys.postgres(values.host, Number(values.port))} />
+        <MarkPicker markKey={markKeys.postgres(values.host, Number(values.port), values.ssh.enabled ? values.ssh.host : '')} />
 
         <div className="result-slot" aria-live="polite">
           {notice && <Banner {...notice} />}

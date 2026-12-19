@@ -3,7 +3,8 @@
 // imports, so the unit tests can load it.
 
 // The parts of the bindings' ConnectionInfo that a connection string uses.
-export type PostgresTarget = { host: string; port: number; user: string; database: string; hasPassword: boolean }
+// sslMode: the connection's ("" or none is prefer).
+export type PostgresTarget = { host: string; port: number; user: string; database: string; hasPassword: boolean; sslMode?: string }
 export type ClickHouseTarget = PostgresTarget & { secure: boolean }
 
 // The connection on screen: Postgres, ClickHouse, DynamoDB (no string), or
@@ -15,8 +16,9 @@ export type CopyTarget =
   | { engine: 'files' }
   | null
 
-// SpyDB connects to Postgres with pgx's default TLS mode, "prefer": TLS
-// when the server has it, plain otherwise. The copy says so.
+// SpyDB connects to Postgres with pgx's default TLS mode, "prefer" (TLS
+// when the server has it, plain otherwise), unless the form chose another
+// SSL mode. The copy says which.
 export const SPYDB_SSLMODE = 'prefer'
 
 export const NOT_CONNECTED = 'Connect to a database first.'
@@ -69,5 +71,5 @@ export function clickhouseUrl(info: Omit<ClickHouseTarget, 'hasPassword'>, passw
 
 // The string to copy for the connection on screen (Postgres or ClickHouse).
 export function connectionString(target: Exclude<CopyTarget, null | { engine: 'dynamo' } | { engine: 'files' }>, password = ''): string {
-  return target.engine === 'postgres' ? postgresUrl(target.info, password) : clickhouseUrl(target.info, password)
+  return target.engine === 'postgres' ? postgresUrl(target.info, password, target.info.sslMode || SPYDB_SSLMODE) : clickhouseUrl(target.info, password)
 }

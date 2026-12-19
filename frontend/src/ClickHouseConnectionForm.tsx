@@ -6,32 +6,58 @@ import { DatabaseIcon, EyeIcon, EyeOffIcon, Spinner } from './icons'
 import { isMac } from './platform'
 import { MarkPicker } from './MarkPicker'
 import { markKeys } from './marks'
+import { FileField, OptionRow, OptionRows, SshTunnelFields, Switch } from './ConnectionOptions'
+import { pairError, sshConfig, sshErrors, sshNote, sshValues, type SshValues } from './connectionSecurity'
 
 type FieldName = 'host' | 'port' | 'user' | 'password' | 'database'
 
-// Port is kept as text while editing and converted when testing. Secure
-// (HTTPS) is the one box that isn't text.
-type FormValues = Record<FieldName, string> & { secure: boolean }
+// Port is kept as text while editing and converted when testing. HTTPS
+// and its certificates, and the SSH tunnel, sit under the fields.
+type FormValues = Record<FieldName, string> & {
+  secure: boolean; caCert: string; clientCert: string; clientKey: string; skipVerify: boolean; ssh: SshValues
+}
 
 type Busy = 'testing' | 'connecting' | null
 
+const SSH_ID = 'ch-ssh' // the SSH fields' ids: ch-ssh-host, ch-ssh-port, …
+
 const initialValues: FormValues = fromConfig(DEFAULT_CONFIG)
 
-function validate(v: FormValues): Partial<Record<FieldName, string>> {
-  const errors: Partial<Record<FieldName, string>> = {}
+// Errors by the id of the input they belong to, in the form's order.
+function validate(v: FormValues): Record<string, string> {
+  const errors: Record<string, string> = {}
   if (!v.host.trim()) errors.host = 'Host is required'
   const port = Number(v.port)
   if (!v.port || port < 1 || port > 65535) errors.port = 'Use 1–65535'
+  if (v.secure) {
+    const pair = pairError(v.clientCert, v.clientKey)
+    if (pair.cert) errors.clientCert = pair.cert
+    if (pair.key) errors.clientKey = pair.key
+  }
+  for (const [field, message] of Object.entries(sshErrors(v.ssh))) errors[`${SSH_ID}-${field}`] = message
   return errors
 }
 
 function fromConfig(c: Config): FormValues {
-  return { host: c.host, port: String(c.port), user: c.user, password: c.password, database: c.database, secure: c.secure }
+  return {
+    host: c.host, port: String(c.port), user: c.user, password: c.password, database: c.database, secure: c.secure,
+    caCert: c.caCert ?? '', clientCert: c.clientCert ?? '', clientKey: c.clientKey ?? '', skipVerify: !!c.skipVerify, ssh: sshValues(c.ssh),
+  }
 }
 
+// The certificate settings go only with HTTPS.
 const toConfig = (v: FormValues): Config => ({
   host: v.host.trim(), port: Number(v.port), user: v.user.trim(), password: v.password, database: v.database.trim(), secure: v.secure,
+  caCert: v.secure ? v.caCert.trim() : '', clientCert: v.secure ? v.clientCert.trim() : '', clientKey: v.secure ? v.clientKey.trim() : '',
+  skipVerify: v.secure && v.skipVerify, ssh: sshConfig(v.ssh),
 })
+
+// The HTTPS row's words.
+const httpsNote = (v: FormValues) =>
+  !v.secure ? 'Off: plain HTTP, port 8123.'
+    : v.skipVerify ? 'Encrypted, but the certificate isn’t checked.'
+      : v.caCert.trim() ? 'Encrypted, checked against your CA file.'
+        : 'Encrypted, checked against this computer’s trusted CAs.'
 
 const describe = (c: ConnectionInfo) => `${c.database} on ${c.host}:${c.port} as ${c.user}`
 
@@ -82,6 +108,12 @@ export default function ClickHouseConnectionForm({ connection, onConnectionChang
 
   const errors = validate(values)
   const visibleError = (f: FieldName) => (touched[f] || submitted ? errors[f] : undefined)
+  // HTTPS and SSH: their errors show after the first Test, Connect or Save.
+  const optionError = (id: string) => (submitted ? errors[id] : undefined)
+  const changeOptions = (patch: Partial<FormValues>) => {
+    setValues((v) => ({ ...v, ...patch }))
+    setNotice(null)
+  }
 
   const update = (field: FieldName) => (e: ChangeEvent<HTMLInputElement>) => {
     const value = field === 'port' ? e.target.value.replace(/\D/g, '') : e.target.value
@@ -89,9 +121,8 @@ export default function ClickHouseConnectionForm({ connection, onConnectionChang
     setNotice(null) // the last result no longer matches the form
   }
 
-  // Secure moves between the two default ports; a port the user typed stays.
-  const toggleSecure = (e: ChangeEvent<HTMLInputElement>) => {
-    const secure = e.target.checked
+  // HTTPS moves between the two default ports; a port the user typed stays.
+  const toggleSecure = (secure: boolean) => {
     setValues((v) => ({ ...v, secure, port: portForSecure(v.port, secure) }))
     setNotice(null)
   }
@@ -99,9 +130,9 @@ export default function ClickHouseConnectionForm({ connection, onConnectionChang
   // Shows field errors and focuses the first invalid field; returns null if invalid.
   const validConfig = (): Config | null => {
     setSubmitted(true)
-    const firstInvalid = (Object.keys(errors) as FieldName[])[0]
+    const firstInvalid = Object.keys(errors)[0]
     if (firstInvalid) {
-      inputs.current[firstInvalid]?.focus()
+      document.getElementById(firstInvalid)?.focus()
       return null
     }
     return toConfig(values)
@@ -263,12 +294,28 @@ export default function ClickHouseConnectionForm({ connection, onConnectionChang
         <Field id="database" label="Database" className="col-full">
           <input {...inputProps('database')} placeholder="Default: the user's default" />
         </Field>
-        <label className="field col-full secure-field" htmlFor="secure">
-          <input type="checkbox" id="secure" name="secure" checked={values.secure} onChange={toggleSecure} />
-          {' '}Secure (HTTPS)
-        </label>
+        <OptionRows>
+          <OptionRow title="HTTPS" note={httpsNote(values)} controlId="secure" open={values.secure}
+                     control={<Switch id="secure" label="HTTPS" checked={values.secure} onChange={toggleSecure} />}>
+            <FileField id="caCert" label="CA certificate" kind="cert" className="col-full" value={values.caCert}
+                       onChange={(caCert) => changeOptions({ caCert })} placeholder="None: this computer’s trusted CAs" />
+            <FileField id="clientCert" label="Client certificate" kind="cert" value={values.clientCert} error={optionError('clientCert')}
+                       onChange={(clientCert) => changeOptions({ clientCert })} placeholder="None" />
+            <FileField id="clientKey" label="Client key" kind="cert" value={values.clientKey} error={optionError('clientKey')}
+                       onChange={(clientKey) => changeOptions({ clientKey })} placeholder="None" />
+            <label className="conn-check col-full" htmlFor="skipVerify">
+              <input type="checkbox" id="skipVerify" checked={values.skipVerify} onChange={(e) => changeOptions({ skipVerify: e.target.checked })} />
+              <span>Don’t check the certificate <span className="conn-check-note">(a self-signed one)</span></span>
+            </label>
+          </OptionRow>
+          <OptionRow title="SSH tunnel" note={sshNote(values.ssh)} controlId={`${SSH_ID}-on`} open={values.ssh.enabled}
+                     control={<Switch id={`${SSH_ID}-on`} label="SSH tunnel" checked={values.ssh.enabled}
+                                      onChange={(enabled) => changeOptions({ ssh: { ...values.ssh, enabled } })} />}>
+            <SshTunnelFields idPrefix={SSH_ID} values={values.ssh} showErrors={submitted} onChange={(ssh) => changeOptions({ ssh })} />
+          </OptionRow>
+        </OptionRows>
       </fieldset>
-      <MarkPicker markKey={markKeys.clickhouse(values.host, Number(values.port))} />
+      <MarkPicker markKey={markKeys.clickhouse(values.host, Number(values.port), values.ssh.enabled ? values.ssh.host : '')} />
 
       <div className="result-slot" aria-live="polite">
         {notice && <Banner {...notice} />}

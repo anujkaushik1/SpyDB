@@ -3,7 +3,7 @@
 // person would: clicks, typing, keys. The same on macOS, Ubuntu and Windows
 // (.github/workflows/e2e.yml runs it on each).
 //
-//   node e2e/run.mjs [postgres] [diagram] [analytics] [marks] [share] [dynamo] [clickhouse] [mongo] [redis] [reopen] [duckdb] …   (default: all)
+//   node e2e/run.mjs [postgres] [diagram] [analytics] [marks] [share] [dynamo] [clickhouse] [mongo] [redis] [tunnel] [reopen] [duckdb] …   (default: all)
 //
 // Needs, already running: Postgres (E2E_PG_USER, E2E_PG_DB, E2E_PG_PASSWORD;
 // psql on the PATH or E2E_PSQL), DynamoDB Local (E2E_DDB, default
@@ -122,6 +122,17 @@ END $fn$;
   redis: {
     before: () => redisseed('reset'),
     after: () => redisseed('drop'),
+  },
+  // SSL and the SSH tunnel (Postgres, ClickHouse), through a small SSH server (redisseed sshd).
+  tunnel: {
+    before: async () => {
+      sql(`DROP TABLE IF EXISTS spydb_ui_tunnel; CREATE TABLE spydb_ui_tunnel (id int PRIMARY KEY, name text); INSERT INTO spydb_ui_tunnel SELECT i, 'row ' || i FROM generate_series(1, 3) i`)
+      if (process.platform !== 'win32') await seedClickHouse() // no ClickHouse on Windows: tunnel.mjs leaves it out there
+    },
+    after: async () => {
+      sql('DROP TABLE IF EXISTS spydb_ui_tunnel')
+      if (process.platform !== 'win32') await dropClickHouse()
+    },
   },
   // The connections open at a quit open again at the next start (a real restart of the app).
   reopen: {

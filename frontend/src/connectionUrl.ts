@@ -1,14 +1,20 @@
 import type { DBConfig } from '../bindings/github.com/anujkaushik1/SpyDB/postgres'
-import { SPYDB_SSLMODE } from './connectionString'
+import { withPgSecurity } from './connectionSecurity'
 
 // Query parameters that set connection fields (libpq allows these in the URL).
-const FIELD_PARAMS: Record<string, keyof DBConfig> = {
+const FIELD_PARAMS: Record<string, 'host' | 'port' | 'user' | 'password' | 'database' | 'sslRootCert' | 'sslCert' | 'sslKey'> = {
   host: 'host',
   port: 'port',
   user: 'user',
   password: 'password',
   dbname: 'database',
+  sslrootcert: 'sslRootCert',
+  sslcert: 'sslCert',
+  sslkey: 'sslKey',
 }
+
+// libpq's SSL modes: the form has each (allow shows as Prefer).
+const SSL_MODES = ['disable', 'allow', 'prefer', 'require', 'verify-ca', 'verify-full']
 
 // sslmode: the URL's sslmode, or '' with none.
 export type ParsedUrl = { config: DBConfig; ignored: string[]; sslmode: string }
@@ -25,10 +31,10 @@ function decode(part: string) {
 // Parses postgres://user:password@host:port/database?params into the form's
 // fields. Parsed by hand rather than with new URL(), because pasted URLs often
 // carry unescaped passwords: the last "@" ends the login, so a password may
-// contain "@", ":" or "/". Unknown parameters (pool_size, TrustServerCertificate,
-// …) are listed in `ignored`, and so is an sslmode other than "prefer", the one
-// SpyDB connects with (Copy connection string writes it). Throws with a
-// readable message.
+// contain "@", ":" or "/". sslmode and the certificate files (sslrootcert,
+// sslcert, sslkey) fill the form's SSL. Unknown parameters (pool_size,
+// TrustServerCertificate, …) and an unknown sslmode are listed in `ignored`.
+// Throws with a readable message.
 export function parseConnectionUrl(text: string): ParsedUrl {
   const trimmed = text.trim()
   const scheme = /^(postgres|postgresql):\/\//i.exec(trimmed)
@@ -42,7 +48,7 @@ export function parseConnectionUrl(text: string): ParsedUrl {
     rest = rest.slice(0, q)
   }
 
-  const config: DBConfig = { host: '', port: 5432, user: '', password: '', database: '' }
+  const config: DBConfig = withPgSecurity({ host: '', port: 5432, user: '', password: '', database: '' })
 
   const at = rest.lastIndexOf('@')
   if (at >= 0) {
@@ -74,7 +80,8 @@ export function parseConnectionUrl(text: string): ParsedUrl {
     const field = FIELD_PARAMS[key.toLowerCase()]
     if (key.toLowerCase() === 'sslmode') {
       sslmode = value
-      if (value.toLowerCase() !== SPYDB_SSLMODE) ignored.push(key)
+      if (SSL_MODES.includes(value.toLowerCase())) config.sslMode = value.toLowerCase()
+      else ignored.push(key)
     } else if (!field) ignored.push(key)
     else if (field === 'port') config.port = Number(value)
     else config[field] = value

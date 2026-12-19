@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"context"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"net"
@@ -10,6 +11,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/anujkaushik1/SpyDB/sshtunnel"
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
@@ -34,6 +36,16 @@ var pgErrorHints = map[string]string{
 func describeConnectError(err error, cfg DBConfig) string {
 	addr := net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port))
 
+	// The SSH tunnel's own words: the server, the sign-in, its host key, or
+	// the database unreachable from the SSH server.
+	var tunnelErr *sshtunnel.Error
+	if errors.As(err, &tunnelErr) {
+		return tunnelErr.Message
+	}
+	if msg := describeTLSError(err, cfg); msg != "" {
+		return msg
+	}
+
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) {
 		msg := sentence(pgErr.Message)
@@ -56,6 +68,34 @@ func describeConnectError(err error, cfg DBConfig) string {
 		return fmt.Sprintf("Timed out connecting to %s. Check the host, port and any firewall.", addr)
 	}
 	return fmt.Sprintf("Couldn't connect to %s.", addr)
+}
+
+// describeTLSError says what went wrong with SSL, or "" when it wasn't SSL.
+func describeTLSError(err error, cfg DBConfig) string {
+	var unknownCA x509.UnknownAuthorityError
+	var badHost x509.HostnameError
+	var invalid x509.CertificateInvalidError
+	msg := err.Error()
+	switch {
+	case strings.Contains(msg, "server refused TLS connection"):
+		return fmt.Sprintf("%s doesn't take SSL connections. Choose SSL: Prefer or Disable, or turn SSL on in the server.", cfg.Host)
+	case errors.As(err, &badHost):
+		return fmt.Sprintf("The server's certificate isn't for %q (%s). Connect with the name on the certificate, or choose SSL: Verify CA.", cfg.Host, sentence(badHost.Error()))
+	case errors.As(err, &unknownCA):
+		if strings.TrimSpace(cfg.SSLRootCert) == "" {
+			return "The server's certificate isn't signed by a CA this computer trusts. Choose the CA certificate file your provider gives (for Amazon RDS, its global bundle), or choose SSL: Require."
+		}
+		return "The server's certificate isn't signed by the CA certificate chosen. Check the CA file."
+	case errors.As(err, &invalid):
+		return "The server's certificate isn't valid: " + sentence(invalid.Error())
+	case strings.Contains(msg, "unable to read CA") || strings.Contains(msg, "unable to add CA"):
+		return "SpyDB couldn't read the CA certificate file. Choose a PEM file (.crt or .pem)."
+	case strings.Contains(msg, "unable to read cert") || strings.Contains(msg, "unable to load cert") || strings.Contains(msg, "sslkey") || strings.Contains(msg, "decrypt key"):
+		return "SpyDB couldn't read the client certificate or its key. Choose the PEM files (a key with a passphrase isn't supported)."
+	case strings.Contains(msg, "certificate required") || strings.Contains(msg, "bad certificate"):
+		return "The server asks for a client certificate. Choose the client certificate and key files."
+	}
+	return ""
 }
 
 // isAny says whether err is one of targets (errors.Is).

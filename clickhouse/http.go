@@ -4,6 +4,8 @@ import (
 	"bufio"
 	"context"
 	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -12,9 +14,13 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/anujkaushik1/SpyDB/sshtunnel"
 )
 
 // ClickHouse is spoken to over its HTTP interface (port 8123, or 8443 with
@@ -38,26 +44,96 @@ type client struct {
 	password string
 	database string // the connection's database, sent with every query unless it keeps its session's
 	http     *http.Client
+	tunnel   *sshtunnel.Tunnel // the SSH connection requests go through, or nil
 }
 
-func newClient(cfg Config) *client {
+// openClient is a client for cfg: its certificates read, and signed in to
+// its SSH server when it has one. close() ends both.
+func openClient(cfg Config) (*client, error) {
+	tlsCfg, err := cfg.tlsConfig()
+	if err != nil {
+		return nil, &ConnectionError{Summary: err.Error(), Detail: err.Error()}
+	}
+	var tunnel *sshtunnel.Tunnel
+	if cfg.SSH.Enabled {
+		ctx, cancel := context.WithTimeout(context.Background(), connectTimeout)
+		defer cancel()
+		if tunnel, err = sshtunnel.Open(ctx, cfg.SSH); err != nil {
+			return nil, &ConnectionError{Summary: describeConnectError(err, cfg), Detail: err.Error()}
+		}
+	}
+	return newClientWith(cfg, tlsCfg, tunnel), nil
+}
+
+// newClient is a client for cfg straight to the server, the system's CAs
+// checking HTTPS (the tests' setup client).
+func newClient(cfg Config) *client { return newClientWith(cfg, nil, nil) }
+
+func newClientWith(cfg Config, tlsCfg *tls.Config, tunnel *sshtunnel.Tunnel) *client {
 	scheme := "http"
 	if cfg.Secure {
 		scheme = "https"
+	}
+	transport := &http.Transport{
+		Proxy:               http.ProxyFromEnvironment,
+		DialContext:         (&net.Dialer{Timeout: connectTimeout}).DialContext,
+		TLSClientConfig:     tlsCfg,
+		TLSHandshakeTimeout: connectTimeout,
+		MaxIdleConnsPerHost: 4,
+		IdleConnTimeout:     90 * time.Second,
+	}
+	if tunnel != nil {
+		// Through the SSH server, which also looks the host up; never through
+		// an HTTP proxy, which couldn't reach the far side.
+		transport.Proxy = nil
+		transport.DialContext = tunnel.DialContext
 	}
 	return &client{
 		base:     scheme + "://" + net.JoinHostPort(strings.TrimSpace(cfg.Host), strconv.Itoa(cfg.Port)),
 		user:     strings.TrimSpace(cfg.User),
 		password: cfg.Password,
 		database: strings.TrimSpace(cfg.Database),
-		http: &http.Client{Transport: &http.Transport{
-			Proxy:               http.ProxyFromEnvironment,
-			DialContext:         (&net.Dialer{Timeout: connectTimeout}).DialContext,
-			TLSHandshakeTimeout: connectTimeout,
-			MaxIdleConnsPerHost: 4,
-			IdleConnTimeout:     90 * time.Second,
-		}},
+		http:     &http.Client{Transport: transport},
+		tunnel:   tunnel,
 	}
+}
+
+// close lets the client go. Its tunnel closes a little later: a query
+// stopped just now still sends its KILL QUERY through it (kill).
+func (c *client) close() {
+	go func() {
+		time.Sleep(killTimeout)
+		c.http.CloseIdleConnections()
+		c.tunnel.Close()
+	}()
+}
+
+// tlsConfig is how HTTPS checks the server and shows SpyDB's own
+// certificate: nil (Go's defaults, the system's CAs) when nothing is set.
+func (c Config) tlsConfig() (*tls.Config, error) {
+	if !c.Secure || (c.CACert == "" && c.ClientCert == "" && c.ClientKey == "" && !c.SkipVerify) {
+		return nil, nil
+	}
+	t := &tls.Config{MinVersion: tls.VersionTLS12, InsecureSkipVerify: c.SkipVerify}
+	if p := sshtunnel.ExpandHome(c.CACert); p != "" {
+		data, err := os.ReadFile(p)
+		if err != nil {
+			return nil, fmt.Errorf("Can't read the CA certificate file %s.", p)
+		}
+		pool := x509.NewCertPool()
+		if !pool.AppendCertsFromPEM(data) {
+			return nil, fmt.Errorf("%s isn't a PEM certificate (.crt or .pem).", filepath.Base(p))
+		}
+		t.RootCAs = pool
+	}
+	if cert, key := sshtunnel.ExpandHome(c.ClientCert), sshtunnel.ExpandHome(c.ClientKey); cert != "" || key != "" {
+		pair, err := tls.LoadX509KeyPair(cert, key)
+		if err != nil {
+			return nil, fmt.Errorf("Can't use the client certificate and key: %s.", strings.TrimSuffix(err.Error(), "."))
+		}
+		t.Certificates = []tls.Certificate{pair}
+	}
+	return t, nil
 }
 
 // request is one query to run.

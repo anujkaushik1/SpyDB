@@ -11,16 +11,16 @@ import (
 	"time"
 
 	"github.com/anujkaushik1/SpyDB/reopen"
+	"github.com/anujkaushik1/SpyDB/sshtunnel"
 
 	"github.com/redis/go-redis/v9"
-	"golang.org/x/crypto/ssh"
 )
 
 // Service is the Redis service the frontend calls (bindings: Service).
 type Service struct {
 	mu     sync.Mutex
 	client *redis.Client
-	tunnel *ssh.Client // the SSH connection Redis goes through, or nil
+	tunnel *sshtunnel.Tunnel // the SSH connection Redis goes through, or nil
 	cfg    Config
 	info   *ConnectionInfo
 	conn   uint64 // counts connections: a new one makes open tabs read again
@@ -52,7 +52,7 @@ const (
 func (s *Service) DefaultConfig() Config { return defaultConfig }
 
 // open makes a client for cfg (through SSH when asked) and checks it answers.
-func open(ctx context.Context, cfg Config) (*redis.Client, *ssh.Client, ConnectionInfo, error) {
+func open(ctx context.Context, cfg Config) (*redis.Client, *sshtunnel.Tunnel, ConnectionInfo, error) {
 	if err := cfg.validate(); err != nil {
 		return nil, nil, ConnectionInfo{}, err
 	}
@@ -62,23 +62,19 @@ func open(ctx context.Context, cfg Config) (*redis.Client, *ssh.Client, Connecti
 		Protocol: 2, DialTimeout: dialTimeout, ReadTimeout: readTimeout, WriteTimeout: readTimeout,
 		PoolSize: 4, MaxRetries: -1, ClientName: "SpyDB", DisableIdentity: true,
 	}
-	var tunnel *ssh.Client
+	var tunnel *sshtunnel.Tunnel
 	if cfg.SSH.Enabled {
-		t, newKey, err := sshDial(ctx, cfg.SSH)
+		t, err := sshtunnel.Open(ctx, cfg.SSH)
 		if err != nil {
 			return nil, nil, info, err
 		}
-		tunnel, info.HostKey, info.SSH = t, newKey, cfg.SSH.User+"@"+cfg.SSH.Host
-		opts.Dialer = func(ctx context.Context, network, addr string) (net.Conn, error) {
-			c, err := tunnel.DialContext(ctx, "tcp", addr)
-			if err != nil {
-				return nil, fmt.Errorf("SSH: the server couldn’t reach Redis at %s: %w", addr, err)
-			}
-			return &deadlineConn{Conn: c}, nil
+		tunnel, info.HostKey, info.SSH = t, t.NewHostKey(), t.Via()
+		opts.Dialer = func(ctx context.Context, _, addr string) (net.Conn, error) {
+			return tunnel.DialContext(ctx, "tcp", addr)
 		}
 	}
 	client := redis.NewClient(opts)
-	fail := func(err error) (*redis.Client, *ssh.Client, ConnectionInfo, error) {
+	fail := func(err error) (*redis.Client, *sshtunnel.Tunnel, ConnectionInfo, error) {
 		client.Close()
 		if tunnel != nil {
 			tunnel.Close()
@@ -190,7 +186,7 @@ func (s *Service) Reopen() (*ConnectionInfo, error) {
 	return &info, nil
 }
 
-func closeAll(c *redis.Client, t *ssh.Client) {
+func closeAll(c *redis.Client, t *sshtunnel.Tunnel) {
 	if c != nil {
 		c.Close()
 	}

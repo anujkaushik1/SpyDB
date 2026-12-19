@@ -1,18 +1,14 @@
-package redisdb
+package sshtunnel
 
 import (
-	"bytes"
-	"context"
 	"crypto/sha256"
 	"encoding/base64"
 	"errors"
-	"fmt"
 	"net"
 	"os"
 	"path/filepath"
-	"strconv"
+	"strings"
 	"sync"
-	"time"
 
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/agent"
@@ -20,10 +16,6 @@ import (
 
 	"github.com/anujkaushik1/SpyDB/appdata"
 )
-
-// The SSH tunnel: SpyDB signs in to the SSH server and asks it to open each
-// connection to Redis (as `ssh -L` does), so Redis needn't be reachable from
-// this computer.
 
 // The server's host key is checked: it must match ~/.ssh/known_hosts, or the
 // one SpyDB kept the first time it met that server (ssh-known_hosts in its
@@ -33,68 +25,23 @@ const spydbKnownHosts = "ssh-known_hosts"
 
 var knownMu sync.Mutex
 
-// sshDial signs in to the SSH server of cfg. newKey is the fingerprint of a
-// host key met for the first time, "" when it was known. A new key is kept
-// only once the sign-in worked: a wrong password keeps nothing.
-func sshDial(ctx context.Context, cfg SSHConfig) (client *ssh.Client, newKey string, err error) {
-	auth, closeAgent := sshAuth(cfg)
-	defer closeAgent()
-	if len(auth) == 0 {
-		return nil, "", errors.New("SSH: enter a password or a key file (no key in ~/.ssh and no SSH agent).")
-	}
-	addr := net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port))
-	var keep func() error // keeps a new host key
-	conf := &ssh.ClientConfig{
-		User:    cfg.User,
-		Auth:    auth,
-		Timeout: 10 * time.Second,
-		HostKeyCallback: func(host string, remote net.Addr, key ssh.PublicKey) error {
-			fresh, err := checkHostKey(host, remote, key)
-			if fresh {
-				newKey = fingerprint(key)
-				keep = func() error { return keepHostKey(host, key) }
-			}
-			return err
-		},
-	}
-	var d net.Dialer
-	conn, err := d.DialContext(ctx, "tcp", addr)
-	if err != nil {
-		return nil, "", fmt.Errorf("SSH: couldn't reach %s: %w", addr, err)
-	}
-	if deadline, ok := ctx.Deadline(); ok {
-		_ = conn.SetDeadline(deadline)
-	}
-	c, chans, reqs, err := ssh.NewClientConn(conn, addr, conf)
-	if err != nil {
-		conn.Close()
-		return nil, "", fmt.Errorf("SSH: %w", sshError(err))
-	}
-	_ = conn.SetDeadline(time.Time{})
-	client = ssh.NewClient(c, chans, reqs)
-	if keep != nil {
-		if err := keep(); err != nil {
-			client.Close()
-			return nil, "", fmt.Errorf("SSH: couldn't keep the server's host key: %w", err)
-		}
-	}
-	return client, newKey, nil
-}
+// KnownHostsPath is SpyDB's own known_hosts file (for the tests).
+func KnownHostsPath() (string, error) { return appdata.Path(spydbKnownHosts) }
 
-func sshError(err error) error {
+func signInError(err error) string {
 	var kerr *knownhosts.KeyError
 	if errors.As(err, &kerr) && len(kerr.Want) > 0 {
-		return errors.New("the server's host key changed since it was last seen. That can mean another server is in the middle: check with whoever runs it before you connect (then remove its line from ~/.ssh/known_hosts or SpyDB's ssh-known_hosts)")
+		return "the server's host key changed since it was last seen. That can mean another server is in the middle: check with whoever runs it before you connect (then remove its line from ~/.ssh/known_hosts or SpyDB's ssh-known_hosts)."
 	}
-	if bytes.Contains([]byte(err.Error()), []byte("unable to authenticate")) {
-		return errors.New("the server refused the sign-in (user, password or key)")
+	if strings.Contains(err.Error(), "unable to authenticate") {
+		return "the server refused the sign-in (user, password or key)."
 	}
-	return err
+	return strings.TrimSuffix(err.Error(), ".") + "."
 }
 
-// sshAuth is how SpyDB signs in: the password, the key file, or (with
+// authMethods is how SpyDB signs in: the password, the key file, or (with
 // neither) the default keys in ~/.ssh and the SSH agent.
-func sshAuth(cfg SSHConfig) ([]ssh.AuthMethod, func()) {
+func authMethods(cfg Config) ([]ssh.AuthMethod, func()) {
 	var out []ssh.AuthMethod
 	closeAgent := func() {}
 	if cfg.Password != "" {
@@ -106,9 +53,10 @@ func sshAuth(cfg SSHConfig) ([]ssh.AuthMethod, func()) {
 			return answers, nil
 		}))
 	}
+	keyFile := strings.TrimSpace(cfg.KeyFile)
 	var signers []ssh.Signer
-	keyFiles := []string{cfg.KeyFile}
-	if cfg.KeyFile == "" && cfg.Password == "" {
+	keyFiles := []string{keyFile}
+	if keyFile == "" && cfg.Password == "" {
 		home, _ := os.UserHomeDir()
 		keyFiles = []string{filepath.Join(home, ".ssh", "id_ed25519"), filepath.Join(home, ".ssh", "id_ecdsa"), filepath.Join(home, ".ssh", "id_rsa")}
 	}
@@ -116,7 +64,7 @@ func sshAuth(cfg SSHConfig) ([]ssh.AuthMethod, func()) {
 		if f == "" {
 			continue
 		}
-		data, err := os.ReadFile(expandHome(f))
+		data, err := os.ReadFile(ExpandHome(f))
 		if err != nil {
 			continue
 		}
@@ -133,7 +81,7 @@ func sshAuth(cfg SSHConfig) ([]ssh.AuthMethod, func()) {
 	if len(signers) > 0 {
 		out = append(out, ssh.PublicKeys(signers...))
 	}
-	if cfg.KeyFile == "" && cfg.Password == "" {
+	if keyFile == "" && cfg.Password == "" {
 		if sock := os.Getenv("SSH_AUTH_SOCK"); sock != "" {
 			if conn, err := net.Dial("unix", sock); err == nil {
 				out = append(out, ssh.PublicKeysCallback(agent.NewClient(conn).Signers))
@@ -144,7 +92,10 @@ func sshAuth(cfg SSHConfig) ([]ssh.AuthMethod, func()) {
 	return out, closeAgent
 }
 
-func expandHome(p string) string {
+// ExpandHome turns a leading ~/ (or ~\ on Windows) into the home folder, as
+// a shell would: key and certificate paths are often typed so.
+func ExpandHome(p string) string {
+	p = strings.TrimSpace(p)
 	if len(p) > 1 && p[0] == '~' && (p[1] == '/' || p[1] == '\\') {
 		if home, err := os.UserHomeDir(); err == nil {
 			return filepath.Join(home, p[2:])
@@ -219,40 +170,4 @@ func keepHostKey(host string, key ssh.PublicKey) error {
 func fingerprint(key ssh.PublicKey) string {
 	sum := sha256.Sum256(key.Marshal())
 	return "SHA256:" + base64.RawStdEncoding.EncodeToString(sum[:])
-}
-
-// knownHostsPathForTest is SpyDB's own known_hosts file (for the tests).
-func knownHostsPathForTest() (string, error) { return appdata.Path(spydbKnownHosts) }
-
-// deadlineConn is a connection through the SSH tunnel with time limits: an
-// SSH channel has none of its own, so a limit that passes closes the
-// connection (the read or write waiting on it then fails), as a socket's
-// deadline would end it. go-redis sets one before each command.
-type deadlineConn struct {
-	net.Conn
-	mu    sync.Mutex
-	timer *time.Timer
-}
-
-func (c *deadlineConn) SetDeadline(t time.Time) error {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.timer != nil {
-		c.timer.Stop()
-		c.timer = nil
-	}
-	if !t.IsZero() {
-		c.timer = time.AfterFunc(time.Until(t), func() { c.Conn.Close() })
-	}
-	return nil
-}
-func (c *deadlineConn) SetReadDeadline(t time.Time) error  { return c.SetDeadline(t) }
-func (c *deadlineConn) SetWriteDeadline(t time.Time) error { return c.SetDeadline(t) }
-func (c *deadlineConn) Close() error {
-	c.mu.Lock()
-	if c.timer != nil {
-		c.timer.Stop()
-	}
-	c.mu.Unlock()
-	return c.Conn.Close()
 }
