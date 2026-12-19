@@ -1292,10 +1292,17 @@ kbd {
 .select:focus { outline: none; border-color: var(--focus); box-shadow: 0 0 0 3px var(--focus-ring); }
 .select-column { width: 180px; }
 .select-operator { width: 128px; }
+.filter-entry { position: relative; flex: 1; min-width: 140px; }
+.filter-entry .filter-clock { position: absolute; right: 3px; top: 3px; width: 24px; height: 24px; }
+.filter-entry .filter-history { width: 100%; min-width: 280px; max-width: none; right: 0; left: auto; }
+.filter-history-head { display: flex; align-items: center; justify-content: space-between; padding: 8px 12px; color: var(--text-subtle); font-size: 12px; border-bottom: 1px solid var(--border); }
+.filter-history .field-picker-name { flex: 1; color: var(--text); }
+.filter-history .field-picker-item:hover { background: var(--hover); }
+.filter-history .field-picker-note { flex: none; }
+.filter-history .filter-op { color: var(--text-subtle); }
 .input.filter-value {
-    flex: 1;
-    width: auto;
-    min-width: 140px;
+    width: 100%;
+    padding-right: 30px;
     height: 30px;
     font-size: 12.5px;
 }
@@ -2827,7 +2834,7 @@ body.resizing-rows * { cursor: row-resize !important; user-select: none !importa
 .dynamo-filters .sql-toggle { grid-column: 1; }
 .dynamo-filters .dynamo-field { grid-column: 2; width: 100%; } /* key fields carry whose key they are: wider than Postgres's */
 .dynamo-filters .select-operator { grid-column: 3; width: 100%; }
-.dynamo-filters .filter-value { grid-column: 4; width: 100%; min-width: 0; }
+.dynamo-filters .filter-entry { grid-column: 4; width: 100%; min-width: 0; }
 .dynamo-filters .filter-remove { grid-column: 5; }
 .dynamo-filters .filter-actions { grid-column: 6; display: flex; align-items: center; gap: 6px; min-width: 0; }
 /* Add field: a small form above its button in the footer. */
@@ -4391,6 +4398,8 @@ body:has(.nb-backdrop) .cm-tooltip { display: none; }
 .nb-status svg { width: 12px; height: 12px; stroke-width: 2.5; }
 .nb-status.wait { color: var(--focus); background: var(--accent-bg); }
 .nb-status.ok { color: var(--ok); background: color-mix(in srgb, var(--ok) 13%, transparent); }
+.nb-result .nb-status.bad { max-width: 58%; border-radius: 8px; padding: 6px 9px; }
+.nb-result .nb-status.bad .nb-status-text { white-space: normal; overflow-wrap: anywhere; line-height: 1.45; }
 .nb-status.bad { color: var(--error); background: color-mix(in srgb, var(--error) 12%, transparent); }
 .nb-status-pulse { width: 6px; height: 6px; border-radius: 50%; background: currentColor; animation: nb-pulse 1.4s ease-in-out infinite; }
 @keyframes nb-pulse { 50% { opacity: 0.3; } }

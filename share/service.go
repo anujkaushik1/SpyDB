@@ -20,18 +20,18 @@ import (
 )
 
 const (
-	serviceType   = "_spydb._tcp"
-	firstPort     = 47800
-	portTries     = 10
-	wireVersion   = 1
-	maxBody       = 1 << 20   // one request
-	maxSQL        = 512 << 10 // one query
-	maxNote       = 500       // runes
-	offerLife     = 10 * time.Minute
-	peerLife      = 20 * time.Second // not heard from for this long: off the list
-	lookEvery     = 4 * time.Second
-	perMinute     = 10 // offers one address may send in a minute
-	requestTimout = 6 * time.Second
+	serviceType    = "_spydb._tcp"
+	firstPort      = 47800
+	portTries      = 10
+	wireVersion    = 1
+	maxBody        = 1 << 20   // one request
+	maxSQL         = 512 << 10 // one query
+	maxNote        = 500       // runes
+	offerLife      = 10 * time.Minute
+	peerLife       = 20 * time.Second // not heard from for this long: off the list
+	lookEvery      = 4 * time.Second
+	perMinute      = 10 // offers one address may send in a minute
+	requestTimeout = 6 * time.Second
 )
 
 // The events the window listens for (App.tsx, share/useNearby.ts).
@@ -46,11 +46,13 @@ const (
 // Peer is another SpyDB that can be sent to.
 type Peer struct {
 	Person
-	Address string `json:"address"` // "192.168.1.23:47800"
-	SeenAt  int64  `json:"seenAt"`  // Unix ms
-	fp      string
-	static  bool // from SPYDB_SHARE_PEERS or Add by address: asked, not announced
-	off     bool // its hello said receiving is off: not listed
+	Address     string   `json:"address"` // "192.168.1.23:47800"
+	SeenAt      int64    `json:"seenAt"`  // Unix ms
+	Unreachable bool     `json:"unreachable"`
+	addresses   []string // local endpoints from one identity and fingerprint
+	fp          string
+	static      bool // from SPYDB_SHARE_PEERS or Add by address: asked, not announced
+	off         bool // its hello said receiving is off: not listed
 }
 
 // Me is this SpyDB as others see it.

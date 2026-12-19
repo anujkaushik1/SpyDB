@@ -50,6 +50,9 @@ export function useNearbyState(): NearbyState {
   const [toasts, setToasts] = useState<string[]>([])
   const [compose, setCompose] = useState<Compose | null>(null)
   const [panelOpen, setPanelOpen] = useState(false)
+  // Share.Send waits for every delivery. Someone can accept before
+  // another computer times out and before we have this batch's offer IDs.
+  const pending = useRef(new Set<Map<string, Sent['status']>>())
   const inDialog = useRef(new Set<string>())
 
   useEffect(() => {
@@ -67,6 +70,7 @@ export function useNearbyState(): NearbyState {
       Events.On('spydb:share-offer-gone', (e) => setOffers((list) => list.filter((x) => x.id !== (e.data as string)))),
       Events.On('spydb:share-answer', (e) => {
         const a = e.data as Answer
+        for (const batch of pending.current) batch.set(a.offerId, a.status as Sent['status'])
         setSent((list) => list.map((s) => (s.offerId === a.offerId ? { ...s, status: a.status as Sent['status'] } : s)))
         // An answer the open dialog shows stays there; any other goes in the corner.
         if (!inDialog.current.has(a.offerId)) setToasts((t) => (t.includes(a.offerId) ? t : [...t, a.offerId]))
@@ -88,6 +92,8 @@ export function useNearbyState(): NearbyState {
     const sql = c.whole || !c.selection.trim() ? c.sql : c.selection
     const at = Date.now()
     const draft = { engine: c.engine, database: c.database, sql, note: c.note }
+    const early = new Map<string, Sent['status']>()
+    pending.current.add(early)
     let deliveries
     try {
       deliveries = (await Share.Send(to.map((p) => p.id), draft)) ?? []
@@ -95,9 +101,11 @@ export function useNearbyState(): NearbyState {
       const failed = to.map((p): Sent => ({ offerId: `failed-${p.id}-${at}`, to: p, status: 'failed', error: errorMessage(err), at, preview: preview(sql, 2) }))
       setSent((list) => [...failed, ...list])
       return failed
+    } finally {
+      pending.current.delete(early)
     }
     const made = deliveries.map((d): Sent => ({
-      offerId: d.offerId, to: to.find((p) => p.id === d.to)!, status: d.status === 'waiting' ? 'waiting' : 'failed', error: d.error, at, preview: preview(sql, 2),
+      offerId: d.offerId, to: to.find((p) => p.id === d.to)!, status: early.get(d.offerId) ?? (d.status === 'waiting' ? 'waiting' : 'failed'), error: d.error, at, preview: preview(sql, 2),
     }))
     setSent((list) => [...made, ...list].slice(0, 50))
     return made

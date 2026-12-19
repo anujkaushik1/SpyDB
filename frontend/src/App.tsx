@@ -65,6 +65,7 @@ import { SqlSchemaContext } from './sqlSchema'
 // The query history and the tabs kept for the next start.
 import { HistoryService, SessionService, type HistoryEntry } from '../bindings/github.com/anujkaushik1/SpyDB'
 import HistoryPanel from './HistoryPanel'
+import { FilterWorkspace } from './FilterValue'
 import { HistoryContext } from './historyContext'
 import { connectionKey, connectionLabel, duckdbTarget, dynamoTarget, type ConnectionTarget, type HistoryEngine, type RunRecord } from './history'
 import { diagramTitle, type StoredTable, type TabState } from './session'
@@ -2042,7 +2043,13 @@ function App() {
                 )}
               </div>
             )
-            const recorded = <HistoryContext.Provider key={tab.id} value={recorderFor(tab.workspace)}>{panel}</HistoryContext.Provider>
+            const filterWorkspace = tab.workspace.startsWith('dynamo|') && dynamo
+              ? connectionKey(dynamoOf(dynamo)) : tab.workspace
+            const recorded = (
+              <HistoryContext.Provider key={tab.id} value={recorderFor(tab.workspace)}>
+                <FilterWorkspace.Provider value={filterWorkspace}>{panel}</FilterWorkspace.Provider>
+              </HistoryContext.Provider>
+            )
             return ch ? <SqlSchemaContext.Provider key={tab.id} value={chCompletion}>{recorded}</SqlSchemaContext.Provider>
               : duck ? <SqlSchemaContext.Provider key={tab.id} value={fileCompletion}>{recorded}</SqlSchemaContext.Provider> : recorded
           })}

@@ -54,7 +54,7 @@ function NearbyPanel() {
           <div className="nb-me-text">
             <p className="nb-me-name">{me.name} <span className="nb-you">You</span></p>
             <p className="nb-me-detail" title={personDetail(me)}>{personDetail(me)}</p>
-            {me.addresses?.[0] && <p className="nb-me-addr" title="Your address on this network: others can add you by it">{me.addresses.slice(0, 2).join(' · ')}</p>}
+            {me.addresses?.[0] && <p className="nb-me-addr" title="Your address on this network: others can add you by it">{me.addresses.slice(0, 2).map((ip) => me.port === 47800 ? ip : `${ip}:${me.port}`).join(' · ')}</p>}
           </div>
           <label className={me.receiving ? 'nb-switch on' : 'nb-switch'} title={me.receiving ? 'Turn off: nobody can send you queries' : 'Turn on: others can send you queries'}>
             <input type="checkbox" checked={me.receiving} disabled={busy} onChange={toggle} aria-label="Receive queries" />
@@ -77,10 +77,10 @@ function NearbyPanel() {
         <ul className="nb-people">
           {nb.peers.map((p) => (
             <li key={p.id} className="nb-person" title={`${p.name} · ${p.address}`}>
-              <Avatar id={p.id} name={p.name} live />
+              <Avatar id={p.id} name={p.name} live={!p.unreachable} />
               <span className="nb-person-text">
                 <span className="nb-person-name">{p.name}</span>
-                <span className="nb-person-detail">{personDetail(p)}</span>
+                <span className="nb-person-detail">{p.unreachable ? `Unreachable · ${p.address}` : personDetail(p)}</span>
               </span>
             </li>
           ))}

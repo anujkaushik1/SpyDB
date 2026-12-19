@@ -95,13 +95,23 @@ func (s *Service) Send(to []string, d Draft) ([]Delivery, error) {
 				out[i].Error = "They aren’t on the network any more."
 				return
 			}
+			ctx, stop := context.WithTimeout(context.Background(), requestTimeout)
+			defer stop()
+			// Verify alternatives before sending. Never replay a POST that
+			// could already have reached the receiver.
+			if len(p.addresses) > 1 || p.Unreachable {
+				addr, err := s.reachable(ctx, p)
+				if err != nil {
+					out[i].Error = fmt.Sprintf("%s Tried %s.", err, strings.Join(p.addresses, ", "))
+					return
+				}
+				p.Address = addr
+			}
 			s.mu.Lock()
 			o := &outgoing{to: p.Person}
 			o.timer = time.AfterFunc(offerLife, func() { s.expireOutgoing(id) })
 			s.outgoing[id] = o
 			s.mu.Unlock()
-			ctx, stop := context.WithTimeout(context.Background(), requestTimout)
-			defer stop()
 			err := s.post(ctx, p.Address, p.fp, "/offer", offerMsg{
 				V: wireVersion, ID: id, From: me, Port: port, FP: fp,
 				Engine: d.Engine, Database: d.Database, SQL: d.SQL, Note: d.Note,
@@ -147,7 +157,7 @@ func (s *Service) Respond(offerID string, accept bool) error {
 		return errors.New("That query isn’t waiting any more: it was answered, or 10 minutes passed.")
 	}
 	go func() {
-		ctx, stop := context.WithTimeout(context.Background(), requestTimout)
+		ctx, stop := context.WithTimeout(context.Background(), requestTimeout)
 		defer stop()
 		_ = s.post(ctx, in.replyTo, in.fp, "/answer", answerMsg{V: wireVersion, Offer: offerID, From: me, Accepted: accept}, nil)
 	}()
@@ -194,6 +204,51 @@ func (s *Service) AddByAddress(address string) (Peer, error) {
 	return p, nil
 }
 
+// reachable tries the preferred address first, then races the others.
+// Only a matching certificate and SpyDB identity can receive the query.
+func (s *Service) reachable(ctx context.Context, p Peer) (string, error) {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	type result struct {
+		addr string
+		err  error
+	}
+	results := make(chan result, len(p.addresses))
+	for _, addr := range p.addresses {
+		go func() {
+			if addr != p.Address {
+				select {
+				case <-time.After(100 * time.Millisecond):
+				case <-ctx.Done():
+					return
+				}
+			}
+			var msg helloMsg
+			err := s.do(ctx, http.MethodGet, addr, p.fp, "/hello", nil, &msg)
+			if err == nil && (msg.V != wireVersion || msg.Person.ID != p.ID || msg.FP != p.fp) {
+				err = errors.New("A different SpyDB answered.")
+			}
+			if err == nil && !msg.Receiving {
+				err = fmt.Errorf("%s has turned off receiving queries.", p.Name)
+			}
+			results <- result{addr, err}
+		}()
+	}
+	var last error
+	for range p.addresses {
+		select {
+		case r := <-results:
+			if r.err == nil {
+				return r.addr, nil
+			}
+			last = r.err
+		case <-ctx.Done():
+			return "", friendlyNetError(ctx.Err())
+		}
+	}
+	return "", last
+}
+
 // hello asks the SpyDB at address who it is. Its certificate becomes the
 // one expected from it.
 func (s *Service) hello(ctx context.Context, address string) (Peer, error) {
@@ -228,7 +283,7 @@ func (s *Service) do(ctx context.Context, method, address, fp, path string, body
 		return err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	client := &http.Client{Transport: &http.Transport{
+	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }, Transport: &http.Transport{
 		TLSClientConfig: &tls.Config{
 			MinVersion:         tls.VersionTLS13,
 			InsecureSkipVerify: true, // checked just below, by fingerprint
@@ -247,6 +302,9 @@ func (s *Service) do(ctx context.Context, method, address, fp, path string, body
 	}}
 	resp, err := client.Do(req)
 	if err != nil {
+		if path == "/offer" {
+			return fmt.Errorf("%w (%s)", friendlyNetError(err), address)
+		}
 		return friendlyNetError(err)
 	}
 	defer resp.Body.Close()

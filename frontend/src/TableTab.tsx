@@ -5,12 +5,13 @@ import DataGrid, { type GridColumn, type GridForeignKey, type GridMarks, type Gr
 import ExportMenu, { type ExportChoice } from './ExportMenu'
 import ImportDialog from './ImportDialog'
 import SqlEditor from './SqlEditor'
+import FilterValue, { useFilterScope } from './FilterValue'
+import { rememberFilters } from './filterHistory'
 import FieldPicker from './FieldPicker'
 import { BoltIcon, ChartIcon, ChevronIcon, ChevronLeftIcon, CodeIcon, PlusIcon, RefreshIcon, SearchIcon, Spinner, UploadIcon, XIcon } from './icons'
 import TriggersDialog from './TriggersDialog'
 import TableAnalytics from './TableAnalytics'
 import type { SqlApi, TablePageLike } from './sqlApi'
-import { LIST_OPERATORS, linesAsList } from './filterList'
 import ColumnsPicker from './ColumnsPicker'
 import { cleanHidden, shownCount } from './columnsView'
 import { useShortcuts } from './shortcutsContext'
@@ -153,6 +154,7 @@ function TableView({ api, table, tabId, preset, onFollow, onFiltersChange, onVie
   const [importOpen, setImportOpen] = useState(false)
   const [page, setPage] = useState(0)
   const [sort, setSort] = useState<Sort>(preset?.sort ?? null)
+  const filterScope = useFilterScope(table.schema, table.name)
   const nextKey = useRef(1)
   const draftOf = (filters: TableFilter[]) =>
     filters.length > 0 ? filters.map((f) => ({ ...f, key: nextKey.current++ })) : [emptyFilter(nextKey.current++)]
@@ -314,8 +316,9 @@ function TableView({ api, table, tabId, preset, onFollow, onFiltersChange, onVie
   // SpyDB's back shows without a reload by hand.
   const applyFilters = () => {
     const ready = draft
-      .map((f) => ({ column: f.column || columns[0]?.name || '', operator: f.operator, value: f.value }))
+      .map((f) => ({ column: f.column || columns[0]?.name || '', operator: f.operator, value: NO_VALUE.has(f.operator) ? '' : f.value }))
       .filter((f) => f.column && (NO_VALUE.has(f.operator) || f.value !== ''))
+    rememberFilters(filterScope, ready.map(({ column, operator, value }) => ({ field: column, operator, value })))
     setApplied(ready)
     setPage(0)
     setReloadToken((t) => t + 1)
@@ -389,32 +392,9 @@ function TableView({ api, table, tabId, preset, onFollow, onFiltersChange, onVie
                   onChange={(e) => updateDraft(f.key, { operator: e.target.value })}>
             {OPERATORS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
           </select>
-          <input
-            className="input filter-value"
-            aria-label="Filter value"
-            value={NO_VALUE.has(f.operator) ? '' : f.value}
-            disabled={NO_VALUE.has(f.operator)}
-            placeholder={NO_VALUE.has(f.operator) ? '' : LIST_OPERATORS.has(f.operator) ? 'Values, separated by commas' : 'Enter value'}
-            title={LIST_OPERATORS.has(f.operator) ? 'Separate the values with commas. Put a value in double quotes when it has a comma in it. Paste a column of values: each line becomes one.' : undefined}
-            onChange={(e) => updateDraft(f.key, { value: e.target.value })}
-            onPaste={(e) => {
-              // A column of lines pasted into a list (copied from a
-              // spreadsheet) becomes a comma list; the input would drop
-              // the line breaks and run the values together.
-              if (!LIST_OPERATORS.has(f.operator)) return
-              const text = e.clipboardData.getData('text/plain')
-              const list = linesAsList(text)
-              if (list === text) return
-              e.preventDefault()
-              const el = e.currentTarget
-              el.setRangeText(list, el.selectionStart ?? el.value.length, el.selectionEnd ?? el.value.length, 'end')
-              updateDraft(f.key, { value: el.value })
-            }}
-            spellCheck={false}
-            autoCapitalize="off"
-            autoCorrect="off"
-            autoComplete="off"
-          />
+          <FilterValue scope={filterScope} value={f.value} operator={f.operator} operators={OPERATORS}
+                       disabled={NO_VALUE.has(f.operator)} onChange={(value) => updateDraft(f.key, { value })}
+                       onPick={({ field, operator, value }) => updateDraft(f.key, { column: field, operator, value })} />
           {draft.length > 1 && (
             <button type="button" className="sidebar-icon-btn" aria-label="Remove filter" title="Remove filter"
                     onClick={() => setDraft((d) => d.filter((x) => x.key !== f.key))}>

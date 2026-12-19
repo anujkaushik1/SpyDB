@@ -141,6 +141,7 @@ export interface Peer {
      * Unix ms
      */
     "seenAt": number;
+    "unreachable": boolean;
 }
 
 /**

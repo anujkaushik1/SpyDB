@@ -135,6 +135,23 @@ check('filter total ≥ 11000, typed as a number: 11', await waitFor(`__t.rows('
 await click(`[...__t.pane().querySelectorAll('.filter-bar .btn')].find((b) => b.innerText === 'Clear')`)
 check('Clear: page 1 again', await waitFor(`__t.rows('docs') === 50 && __t.ids('docs')[0] === '1'`), await evaluate(`__t.rows('docs')`))
 
+// A recent filter changes the field and operator together with the value.
+const recentInput = `__t.pane().querySelector('.filter-value')`
+const recentList = `__t.pane().querySelectorAll('.filter-history [role=option]')`
+await click(recentInput)
+check('recent filters include both conditions for orders', await waitFor(`${recentList}.length === 2`), await evaluate(`${recentList}.length`))
+await shot(`${shots}/m2-recent.png`)
+await click(`${recentList}[0]`)
+check('recall total ≥ 11000 without applying', await evaluate(`__t.pane().querySelector('.field-picker-btn').dataset.value === 'total' && __t.pane().querySelector('.select-operator').value === 'gte' && ${recentInput}.value === '11000' && __t.rows('docs') === 50`), null)
+await key('Enter')
+check('recalled total is still numeric', await waitFor(`__t.rows('docs') === 11`), await evaluate(`__t.rows('docs')`))
+await click(`[...__t.pane().querySelectorAll('.filter-bar .btn')].find((b) => b.innerText === 'Clear')`)
+await waitFor(`__t.rows('docs') === 50`)
+await click(recentInput)
+await click(`__t.pane().querySelector('.filter-history-head button')`)
+await click(recentInput)
+check('clearing recent filters removes suggestions', await evaluate(`${recentList}.length === 0`), null)
+
 // 4. Edit a cell: a long stays a long; ⌘S saves in place.
 before = snapshot('orders')
 check('120 orders before any edit', Object.keys(before).length === 120, Object.keys(before).length)

@@ -5,8 +5,9 @@ import ColumnsPicker from '../ColumnsPicker'
 import { cleanHidden, shownCount } from '../columnsView'
 import DataGrid, { type GridMarks, type GridView, type Sort } from '../DataGrid'
 import ExportMenu, { type ExportChoice } from '../ExportMenu'
+import FilterValue, { useFilterScope } from '../FilterValue'
+import { rememberFilters } from '../filterHistory'
 import FieldPicker from '../FieldPicker'
-import { LIST_OPERATORS, linesAsList } from '../filterList'
 import { ChevronIcon, ChevronLeftIcon, CodeIcon, PlusIcon, RefreshIcon, SearchIcon, Spinner, XIcon } from '../icons'
 import { addSeen, docColumns, docKeys, docRows, fieldType, toDoc, withoutRepeats, type Doc, type NewField, type SeenFields } from './docGrid'
 import MongoQueryEditor from './MongoQueryEditor'
@@ -33,7 +34,7 @@ const OPERATORS = [
 ]
 const NO_VALUE = new Set(['exists', 'not_exists'])
 
-type DraftFilter = { key: number; field: string; operator: string; value: string }
+type DraftFilter = { key: number; field: string; operator: string; value: string; type?: string }
 
 // Filters to show the tab with (Duplicate, Compare); a new seq applies them again.
 export type MongoPreset = { filters: Filter[]; seq: number }
@@ -146,6 +147,7 @@ function DocumentsView({ database, collection, conn, shown, preset, onFiltersCha
   const { keyOf } = useShortcuts() // the keys set in Keyboard shortcuts, for the hints
   const [page, setPage] = useState(0)
   const [sort, setSort] = useState<Sort>(null)
+  const filterScope = useFilterScope(database, collection)
   const nextKey = useRef(1)
   const draftOf = (filters: Filter[]): DraftFilter[] =>
     filters.length > 0 ? filters.map((f) => ({ key: nextKey.current++, field: f.field, operator: f.operator, value: f.value })) : [{ key: nextKey.current++, field: '', operator: 'eq', value: '' }]
@@ -292,9 +294,10 @@ function DocumentsView({ database, collection, conn, shown, preset, onFiltersCha
   // type comes from what the field has held. Apply always reads again.
   const applyFilters = () => {
     const ready = draft
-      .map((f) => ({ field: f.field || firstField, operator: f.operator, value: NO_VALUE.has(f.operator) ? '' : f.value }))
+      .map((f) => ({ field: f.field || firstField, type: f.type, operator: f.operator, value: NO_VALUE.has(f.operator) ? '' : f.value }))
       .filter((f) => f.field && (NO_VALUE.has(f.operator) || f.value !== ''))
-      .map((f) => ({ ...f, type: fieldType(seen, f.field) }))
+      .map((f) => ({ ...f, type: f.type ?? fieldType(seen, f.field) }))
+    rememberFilters(filterScope, ready)
     setApplied(ready)
     setPage(0)
     setReloadToken((t) => t + 1)
@@ -341,35 +344,14 @@ function DocumentsView({ database, collection, conn, shown, preset, onFiltersCha
           {i === 0 ? toggle : <span className="filter-indent" aria-hidden="true" />}
           <FieldPicker className="select-column" label="Filter field" placeholder="Search fields" value={f.field || firstField}
                        options={(fieldNames.length ? fieldNames : ['_id']).map((name) => ({ name, note: (seen[name] ?? []).join(' / ') || undefined, key: name === '_id' }))}
-                       onChange={(field) => updateDraft(f.key, { field })} />
+                       onChange={(field) => updateDraft(f.key, { field, type: undefined })} />
           <select className="select select-operator" aria-label="Filter condition" value={f.operator}
                   onChange={(e) => updateDraft(f.key, { operator: e.target.value })}>
             {OPERATORS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
           </select>
-          <input
-            className="input filter-value"
-            aria-label="Filter value"
-            value={NO_VALUE.has(f.operator) ? '' : f.value}
-            disabled={NO_VALUE.has(f.operator)}
-            placeholder={NO_VALUE.has(f.operator) ? '' : LIST_OPERATORS.has(f.operator) ? 'Values, separated by commas' : 'Enter value'}
-            title={LIST_OPERATORS.has(f.operator) ? 'Separate the values with commas. Put a value in double quotes when it has a comma in it. Paste a column of values: each line becomes one.' : undefined}
-            onChange={(e) => updateDraft(f.key, { value: e.target.value })}
-            onPaste={(e) => {
-              // A column of lines pasted into a list becomes a comma list.
-              if (!LIST_OPERATORS.has(f.operator)) return
-              const text = e.clipboardData.getData('text/plain')
-              const list = linesAsList(text)
-              if (list === text) return
-              e.preventDefault()
-              const el = e.currentTarget
-              el.setRangeText(list, el.selectionStart ?? el.value.length, el.selectionEnd ?? el.value.length, 'end')
-              updateDraft(f.key, { value: el.value })
-            }}
-            spellCheck={false}
-            autoCapitalize="off"
-            autoCorrect="off"
-            autoComplete="off"
-          />
+          <FilterValue scope={filterScope} value={f.value} operator={f.operator} operators={OPERATORS}
+                       disabled={NO_VALUE.has(f.operator)} onChange={(value) => updateDraft(f.key, { value })}
+                       onPick={(condition) => updateDraft(f.key, condition)} />
           {draft.length > 1 && (
             <button type="button" className="sidebar-icon-btn filter-remove" aria-label="Remove filter" title="Remove filter"
                     onClick={() => setDraft((d) => d.filter((x) => x.key !== f.key))}>

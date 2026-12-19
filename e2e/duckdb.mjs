@@ -91,6 +91,23 @@ await setFilter(0, 'name', 'contains', 'jr'); await apply()
 check('filter name contains "jr" (any case): the quoted one', (await ids()) === '3', await ids())
 await setFilter(0, 'amount', 'is_null'); await apply()
 check('filter amount is null: id 2', (await ids()) === '2', await ids())
+// Recall an earlier row, including its column and operator. Picking only
+// updates the draft, so the user can change the value before running it.
+await clearFilters()
+const filterInput = `${filterRow(0)}.querySelector('.filter-value')`
+const recent = `${filterRow(0)}.querySelectorAll('.filter-history [role=option]')`
+await click(filterInput)
+check('recent filters show all three conditions', await waitFor(`${recent}.length === 3`), await evaluate(`${recent}.length`))
+await shot(`${shots}/f1-recent.png`)
+await type('jr')
+await key('ArrowDown')
+await key('Enter')
+check('Enter recalls name contains jr without running it', await evaluate(`${filterRow(0)}.querySelector('.field-picker-btn').dataset.value === 'name' && ${filterRow(0)}.querySelector('select').value === 'contains' && ${filterInput}.value === 'jr' && ${recent}.length === 0`) && (await ids()).split(',').length === 12, await ids())
+await key('Enter')
+check('next Enter applies the restored condition', await waitFor(`__t.rows().length === 1`) && (await ids()) === '3', await ids())
+await click(filterInput)
+await click(`${recent}[1]`)
+check('click recalls a different column and a no-value condition', await evaluate(`${filterRow(0)}.querySelector('.field-picker-btn').dataset.value === 'amount' && ${filterRow(0)}.querySelector('select').value === 'is_null' && ${filterInput}.disabled`), null)
 await clearFilters()
 await click(`[...__t.grid().querySelectorAll('thead th')].find((th) => th.querySelector('.grid-col-name')?.innerText === 'amount').querySelector('.grid-col-name')`)
 await waitFor(`!__t.pane().querySelector('.grid-wrap.loading')`); await sleep(300)

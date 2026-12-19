@@ -3,6 +3,8 @@ import { Service as Dynamo, type Filter, type FindPlan, type TableDetails } from
 import Banner, { errorMessage, isCancelled } from '../Banner'
 import ConfirmDialog from '../ConfirmDialog'
 import DataGrid, { type GridMarks, type GridView, type Sort } from '../DataGrid'
+import FilterValue, { useFilterScope } from '../FilterValue'
+import { rememberFilters } from '../filterHistory'
 import FieldPicker, { type FieldOption } from '../FieldPicker'
 import { CodeIcon, KeyIcon, PlusIcon, RefreshIcon, SearchIcon, Spinner, XIcon } from '../icons'
 import { addSeen, fieldOptions, fieldType, formatSize, itemColumns, itemRows, sortItems, type Item, type NewField, type SeenFields } from './itemGrid'
@@ -26,7 +28,7 @@ const OPERATORS = [
 ]
 const NO_VALUE = new Set(['exists', 'not_exists'])
 
-type DraftFilter = { key: number; field: string; operator: string; value: string }
+type DraftFilter = { key: number; field: string; operator: string; value: string; type?: string }
 
 // How a search reads the table, for beside Apply and the footer.
 const planText = (plan: FindPlan) =>
@@ -74,6 +76,7 @@ export default function DynamoTableTab({ table, refreshSignal, onDirtyChange, on
   const [checked, setChecked] = useState(0) // items AWS read for the pages loaded
   const [readBy, setReadBy] = useState<FindPlan | null>(null) // how they were read
   const [seen, setSeen] = useState<SeenFields>({}) // every field this tab has seen, for the filter bar
+  const filterScope = useFilterScope('', table)
   const nextKey = useRef(1)
   const emptyFilter = (): DraftFilter => ({ key: nextKey.current++, field: '', operator: 'eq', value: '' })
   const draftOf = (filters: Filter[]): DraftFilter[] =>
@@ -195,9 +198,9 @@ export default function DynamoTableTab({ table, refreshSignal, onDirtyChange, on
   // The rows filled in, as Go takes them. Rows with no value are left out
   // (exists and doesn't exist need none). The type comes from the items seen.
   const ready: Filter[] = draft
-    .map((f) => ({ field: f.field || firstField, operator: f.operator, value: NO_VALUE.has(f.operator) ? '' : f.value }))
+    .map((f) => ({ field: f.field || firstField, type: f.type, operator: f.operator, value: NO_VALUE.has(f.operator) ? '' : f.value }))
     .filter((f) => f.field && (NO_VALUE.has(f.operator) || f.value !== ''))
-    .map((f) => ({ ...f, type: fieldType(seen, f.field) }))
+    .map((f) => ({ ...f, type: f.type ?? fieldType(seen, f.field) }))
   const readyKey = JSON.stringify(ready)
 
   // As you type: will it use a key, or check every item?
@@ -212,6 +215,7 @@ export default function DynamoTableTab({ table, refreshSignal, onDirtyChange, on
     setDraft((d) => d.map((f) => (f.key === key ? { ...f, ...change } : f)))
 
   const applyFilters = () => {
+    rememberFilters(filterScope, ready)
     setApplied(ready)
     load('', ready)
   }
@@ -234,23 +238,14 @@ export default function DynamoTableTab({ table, refreshSignal, onDirtyChange, on
         <div className="filter-row" key={f.key}>
           {i === 0 && toggle(false)}
           <FieldPicker className="select-column dynamo-field" label="Filter field" value={f.field || firstField}
-                       options={fieldChoices} onChange={(field) => updateDraft(f.key, { field })} />
+                       options={fieldChoices} onChange={(field) => updateDraft(f.key, { field, type: undefined })} />
           <select className="select select-operator" aria-label="Filter condition" value={f.operator}
                   onChange={(e) => updateDraft(f.key, { operator: e.target.value })}>
             {OPERATORS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
           </select>
-          <input
-            className="input filter-value"
-            aria-label="Filter value"
-            value={NO_VALUE.has(f.operator) ? '' : f.value}
-            disabled={NO_VALUE.has(f.operator)}
-            placeholder={NO_VALUE.has(f.operator) ? '' : 'Enter value'}
-            onChange={(e) => updateDraft(f.key, { value: e.target.value })}
-            spellCheck={false}
-            autoCapitalize="off"
-            autoCorrect="off"
-            autoComplete="off"
-          />
+          <FilterValue scope={filterScope} value={f.value} operator={f.operator} operators={OPERATORS}
+                       disabled={NO_VALUE.has(f.operator)} onChange={(value) => updateDraft(f.key, { value })}
+                       onPick={(condition) => updateDraft(f.key, condition)} />
           {draft.length > 1 && (
             <button type="button" className="sidebar-icon-btn filter-remove" aria-label="Remove filter" title="Remove filter"
                     onClick={() => setDraft((d) => d.filter((x) => x.key !== f.key))}>

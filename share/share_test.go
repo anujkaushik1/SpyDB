@@ -351,3 +351,44 @@ func TestMDNS(t *testing.T) {
 	}
 	t.Logf("A found B at %s through mDNS", p.Address)
 }
+
+func TestAdvertisedAddresses(t *testing.T) {
+	entry := &mdns.ServiceEntry{AddrV4: net.ParseIP("172.17.0.1"), Port: 47801,
+		InfoFields: []string{"v=1", "id=" + strings.Repeat("b", 32), "fp=00ff",
+			"ips=8.8.8.8,127.0.0.1,localhost,192.168.1.4,192.168.1.4,10.0.0.2,::1"}}
+	p, ok := peerFromEntry(entry)
+	if !ok || p.Address != "192.168.1.4:47801" || strings.Join(p.addresses, ",") != "192.168.1.4:47801,10.0.0.2:47801,172.17.0.1:47801" {
+		t.Fatalf("unexpected addresses: %+v", p)
+	}
+	entry.InfoFields = []string{"v=1", "id=" + strings.Repeat("b", 32)}
+	if _, ok := peerFromEntry(entry); ok {
+		t.Fatal("listed a peer without a fingerprint")
+	}
+}
+
+func TestAlternateAddress(t *testing.T) {
+	a, b, _, eb := pair(t, 47971)
+	p := waitPeer(t, a, b.Me().ID)
+	// The first address routes to the wrong SpyDB. Only the matching
+	// endpoint should get an offer, even if the first one answers faster.
+	wrong := "127.0.0.1:47971"
+	right := p.Address
+	p.Address, p.addresses = wrong, []string{wrong, right}
+	a.mergePeers(map[string]Peer{p.ID: p})
+	out, err := a.Send([]string{p.ID}, Draft{Engine: "postgres", SQL: "SELECT 1"})
+	if err != nil || len(out) != 1 || out[0].Status != "waiting" {
+		t.Fatalf("send: %+v %v", out, err)
+	}
+	eb.wait(t, EventOffer, func(d any) bool { return d.(Offer).ID == out[0].OfferID })
+	if len(a.Incoming()) != 0 || len(b.Incoming()) != 1 {
+		t.Fatal("misdirected or duplicate offer")
+	}
+	p.ID = strings.Repeat("c", 32)
+	if _, err := a.reachable(t.Context(), p); err == nil {
+		t.Fatal("accepted a mismatched identity")
+	}
+	p.ID, p.fp = b.Me().ID, strings.Repeat("0", 32)
+	if _, err := a.reachable(t.Context(), p); err == nil {
+		t.Fatal("accepted a mismatched certificate")
+	}
+}

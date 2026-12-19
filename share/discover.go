@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/hashicorp/mdns"
@@ -37,7 +38,7 @@ func (s *Service) lookOnce(ctx context.Context) {
 	}
 	found := map[string]Peer{}
 	s.mu.Lock()
-	noMDNS, fixed := s.opts.NoMDNS, slices.Clone(s.opts.Peers)
+	me, noMDNS, fixed := s.me.ID, s.opts.NoMDNS, slices.Clone(s.opts.Peers)
 	for _, a := range s.added { // added by address: asked again, even after a time off
 		if !slices.Contains(fixed, a) {
 			fixed = append(fixed, a)
@@ -46,6 +47,42 @@ func (s *Service) lookOnce(ctx context.Context) {
 	s.mu.Unlock()
 	if !noMDNS {
 		for _, p := range browse() {
+			if p.ID == me {
+				continue
+			}
+			if prev, ok := found[p.ID]; ok && prev.fp == p.fp {
+				for _, addr := range p.addresses {
+					prev.addAddress(addr)
+				}
+				p = prev
+			}
+			found[p.ID] = p
+		}
+		// An announcement alone doesn't mean that direct connections work.
+		// Check peers concurrently so a blocked host doesn't delay every other one.
+		var wg sync.WaitGroup
+		limit := make(chan struct{}, 8)
+		verified := make(chan Peer, len(found))
+		for _, p := range found {
+			if ctx.Err() != nil {
+				return
+			}
+			limit <- struct{}{}
+			wg.Go(func() {
+				defer func() { <-limit }()
+				check, cancel := context.WithTimeout(ctx, 1500*time.Millisecond)
+				defer cancel()
+				addr, err := s.reachable(check, p)
+				p.Unreachable = err != nil
+				if err == nil {
+					p.Address = addr
+				}
+				verified <- p
+			})
+		}
+		wg.Wait()
+		close(verified)
+		for p := range verified {
 			found[p.ID] = p
 		}
 	}
@@ -90,16 +127,31 @@ func peerFromEntry(e *mdns.ServiceEntry) (Peer, bool) {
 			txt[k] = v
 		}
 	}
-	if txt["v"] != strconv.Itoa(wireVersion) || len(txt["id"]) != 32 || e.AddrV4 == nil || !localAddress(e.AddrV4) || e.Port <= 0 {
+	if txt["v"] != strconv.Itoa(wireVersion) || len(txt["id"]) != 32 || txt["fp"] == "" ||
+		e.AddrV4.To4() == nil || e.AddrV4.IsLoopback() || !localAddress(e.AddrV4) || e.Port <= 0 || e.Port > 65535 {
 		return Peer{}, false
 	}
 	name, _ := url.PathUnescape(txt["n"])
 	computer, _ := url.PathUnescape(txt["c"])
-	return Peer{
-		Person:  Person{ID: txt["id"], Name: clip(name, 80), Computer: clip(computer, 80), OS: clip(txt["os"], 10)},
-		Address: net.JoinHostPort(e.AddrV4.String(), strconv.Itoa(e.Port)),
-		fp:      txt["fp"],
-	}, true
+	p := Peer{Person: Person{ID: txt["id"], Name: clip(name, 80), Computer: clip(computer, 80), OS: clip(txt["os"], 10)}, fp: txt["fp"]}
+	// mdns.ServiceEntry retains only one A record. New senders also get
+	// the ordered list via TXT. Older announcements still supply AddrV4.
+	for _, raw := range strings.Split(txt["ips"], ",") {
+		if ip := net.ParseIP(raw).To4(); ip != nil && !ip.IsLoopback() && localAddress(ip) {
+			p.addAddress(net.JoinHostPort(ip.String(), strconv.Itoa(e.Port)))
+		}
+	}
+	p.addAddress(net.JoinHostPort(e.AddrV4.String(), strconv.Itoa(e.Port)))
+	p.Address = p.addresses[0]
+	return p, true
+}
+
+const maxAddresses = 8
+
+func (p *Peer) addAddress(addr string) {
+	if len(p.addresses) < maxAddresses && !slices.Contains(p.addresses, addr) {
+		p.addresses = append(p.addresses, addr)
+	}
 }
 
 // mergePeers puts what was just found in the list (not this SpyDB itself),
@@ -125,7 +177,7 @@ func (s *Service) mergePeers(found map[string]Peer) {
 		if had {
 			p.static = p.static || old.static
 		}
-		if !had || old.Name != p.Name || old.Computer != p.Computer || old.Address != p.Address || old.fp != p.fp || old.OS != p.OS {
+		if !had || old.Name != p.Name || old.Computer != p.Computer || old.Address != p.Address || old.fp != p.fp || old.OS != p.OS || old.Unreachable != p.Unreachable {
 			changed = true
 		}
 		copy := p
@@ -170,13 +222,19 @@ func (s *Service) reannounce() {
 	if !want {
 		return
 	}
+	// Keep a single preferred A record for older versions and all
+	// candidates in one bounded TXT field for versions that can try them.
+	var hosts []string
+	for _, ip := range ips[:min(len(ips), maxAddresses)] {
+		hosts = append(hosts, ip.String())
+	}
 	short := me.ID[:12]
 	txt := []string{
 		"v=" + strconv.Itoa(wireVersion), "id=" + me.ID, "fp=" + fp, "os=" + me.OS,
-		"n=" + url.PathEscape(me.Name), "c=" + url.PathEscape(me.Computer),
+		"ips=" + strings.Join(hosts, ","), "n=" + url.PathEscape(me.Name), "c=" + url.PathEscape(me.Computer),
 	}
 	// A host name of its own, so it never clashes with the computer's own .local name.
-	svc, err := mdns.NewMDNSService("spydb-"+short, serviceType, "", "spydb-"+short+".local.", port, ips, txt)
+	svc, err := mdns.NewMDNSService("spydb-"+short, serviceType, "", "spydb-"+short+".local.", port, ips[:1], txt)
 	if err != nil {
 		return
 	}
@@ -198,7 +256,7 @@ func (s *Service) reannounce() {
 // localIPv4s: this computer's IPv4 addresses on local networks (interfaces
 // that are up, not loopback), in a fixed order.
 func localIPv4s() []net.IP {
-	var ips []net.IP
+	var ips, fallback []net.IP
 	ifaces, err := net.Interfaces()
 	if err != nil {
 		return nil
@@ -214,13 +272,28 @@ func localIPv4s() []net.IP {
 		for _, a := range addrs {
 			if n, ok := a.(*net.IPNet); ok {
 				if ip := n.IP.To4(); ip != nil && (ip.IsPrivate() || ip.IsLinkLocalUnicast()) {
-					ips = append(ips, ip)
+					if ip.IsLinkLocalUnicast() || virtualInterface(iface.Name) {
+						fallback = append(fallback, ip)
+					} else {
+						ips = append(ips, ip)
+					}
 				}
 			}
 		}
 	}
-	slices.SortFunc(ips, func(a, b net.IP) int { return strings.Compare(a.String(), b.String()) })
-	return ips
+	for _, group := range [][]net.IP{ips, fallback} {
+		slices.SortFunc(group, func(a, b net.IP) int { return strings.Compare(a.String(), b.String()) })
+	}
+	return slices.CompactFunc(append(ips, fallback...), func(a, b net.IP) bool { return a.Equal(b) })
+}
+
+func virtualInterface(name string) bool {
+	for _, prefix := range []string{"docker", "br-", "veth", "virbr", "vmnet", "vbox", "bridge", "utun", "tun", "tap", "wg", "tailscale", "vethernet"} {
+		if strings.HasPrefix(strings.ToLower(name), prefix) {
+			return true
+		}
+	}
+	return false
 }
 
 // localAddress: only these may connect, and only these are listed:

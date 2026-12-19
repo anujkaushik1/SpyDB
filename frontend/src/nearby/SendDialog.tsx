@@ -40,6 +40,18 @@ export default function SendDialog() {
     nb.showInDialog(made.map((s) => s.offerId))
     setPhase('sent')
   }
+  const [retrying, setRetrying] = useState(false)
+  const retry = async () => {
+    const failed = results.filter((s) => s.status === 'failed')
+    const targets = nb.peers.filter((p) => failed.some((s) => s.to.id === p.id))
+    if (!targets.length || retrying) return
+    setRetrying(true)
+    const made = await nb.send(targets, { ...c, note, whole })
+    const ids = results.map((s) => made.find((m) => m.to.id === s.to.id)?.offerId ?? s.offerId)
+    nb.showInDialog(ids)
+    setBatch(ids)
+    setRetrying(false)
+  }
   const close = () => nb.closeCompose()
   // Esc closes it wherever the focus is (the dialog's own keys need it inside).
   useEffect(() => {
@@ -94,10 +106,10 @@ export default function SendDialog() {
                 return (
                   <li key={p.id}>
                     <button type="button" role="checkbox" aria-checked={on} className={on ? 'nb-pick-row on' : 'nb-pick-row'} onClick={() => toggle(p)}>
-                      <Avatar id={p.id} name={p.name} live />
+                      <Avatar id={p.id} name={p.name} live={!p.unreachable} />
                       <span className="nb-person-text">
                         <span className="nb-person-name">{p.name}</span>
-                        <span className="nb-person-detail">{personDetail(p)}</span>
+                        <span className="nb-person-detail">{p.unreachable ? `Unreachable · ${p.address}` : personDetail(p)}</span>
                       </span>
                       <span className="nb-check" aria-hidden="true">{on && <TickIcon />}</span>
                     </button>
@@ -138,6 +150,11 @@ export default function SendDialog() {
           </ul>
           <footer className="nb-send-foot">
             <span className="nb-send-hint">{results.some((s) => s.status === 'waiting') ? 'You can close this: answers also show in the corner.' : ''}</span>
+            {results.some((s) => s.status === 'failed' && nb.peers.some((p) => p.id === s.to.id)) && (
+              <button type="button" className="btn btn-secondary btn-sm" disabled={retrying} onClick={retry}>
+                {retrying ? 'Retrying…' : 'Retry failed'}
+              </button>
+            )}
             <button type="button" className="btn btn-primary btn-sm" onClick={close} autoFocus>Done</button>
           </footer>
         </>)}
