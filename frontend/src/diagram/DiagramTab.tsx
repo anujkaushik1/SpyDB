@@ -14,6 +14,8 @@ import { DBService, type Diagram } from '../../bindings/github.com/anujkaushik1/
 import { errorMessage } from '../Banner'
 import ContextMenu, { type MenuItem } from '../ContextMenu'
 import { DiagramIcon, DownloadIcon, ExpandIcon, FitIcon, MinusIcon, PlusIcon, RefreshIcon, SearchIcon, ShrinkIcon, Spinner, WandIcon, XIcon } from '../icons'
+import { useDiagramView } from './useDiagramView'
+import { MIN_ZOOM, previewTransform, zoomAround } from './viewport'
 import { edgeKey, layoutDiagram, type Bend, type Point } from './layout'
 import {
   buildBoxes, buildLines, childEnd, compact, fit, GROUP_COLOURS, groupsOf, HEADER, ICON, LEVELS, linkText, MORE, neighboursOf, PAD,
@@ -33,8 +35,6 @@ type Props = {
   onOpenTable: (schema: string, name: string) => void
 }
 
-type View = { x: number; y: number; k: number } // screen = diagram × k + (x, y)
-const MIN_ZOOM = 0.08, MAX_ZOOM = 2.5
 const DETAIL_ZOOM = 0.42 // below this, boxes show their names only (and big)
 const TOP_BAR = 56, DOCK = 56, INSPECTOR = 300 // the floating bars' room, the inspector's width
 const hasRows = (n: number | null | undefined) => n != null && n > 0 // an estimate of 0 is "never counted" as often as "empty"
@@ -418,7 +418,6 @@ export default function DiagramTab({ schemas, allSchemas, level: initialLevel, m
   const [error, setError] = useState<string | null>(null)
   const [level, setLevel] = useState<Level>(initialLevel ?? 'all')
   const [moved, setMoved] = useState<Record<string, Point>>(initialMoved ?? {})
-  const [view, setView] = useState<View>({ x: 40, y: 40, k: 1 })
   const [hover, setHover] = useState<string | null>(null)
   const [lineHover, setLineHover] = useState<{ id: string; x: number; y: number } | null>(null)
   const [selected, setSelected] = useState<string | null>(null)
@@ -432,6 +431,7 @@ export default function DiagramTab({ schemas, allSchemas, level: initialLevel, m
   const refit = useRef(false) // full view switched: fit again once the canvas has its new size
   const [size, setSize] = useState({ w: 800, h: 600 })
   const canvas = useRef<HTMLDivElement>(null)
+  const { view, drawing, setView } = useDiagramView(canvas, shown)
   const searchBox = useRef<HTMLInputElement>(null)
   const fitted = useRef(false) // the first load is fitted to the window
   const pendingFocus = useRef<string | null>(focus?.table ?? null)
@@ -537,25 +537,7 @@ export default function DiagramTab({ schemas, allSchemas, level: initialLevel, m
   }, [diagram, shown, size, fitView, goTo])
 
   // ----- Zoom and pan -----
-  const zoomAt = useCallback((factor: number, cx: number, cy: number) => {
-    setView((v) => {
-      const k = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, v.k * factor))
-      const f = k / v.k
-      return { k, x: cx - (cx - v.x) * f, y: cy - (cy - v.y) * f }
-    })
-  }, [])
-  useEffect(() => {
-    const el = canvas.current
-    if (!el) return
-    const onWheel = (e: WheelEvent) => {
-      e.preventDefault()
-      const r = el.getBoundingClientRect()
-      if (e.ctrlKey || e.metaKey) zoomAt(Math.exp(-e.deltaY * (e.ctrlKey && !e.metaKey ? 0.01 : 0.0025)), e.clientX - r.left, e.clientY - r.top)
-      else setView((v) => ({ ...v, x: v.x - e.deltaX, y: v.y - e.deltaY }))
-    }
-    el.addEventListener('wheel', onWheel, { passive: false })
-    return () => el.removeEventListener('wheel', onWheel)
-  }, [zoomAt])
+  const zoomAt = (factor: number, cx: number, cy: number) => setView((v) => zoomAround(v, factor, cx, cy))
 
   // Dragging: the background moves the view; a table moves the table.
   const drag = useRef<{ kind: 'pan' | 'box'; id?: string; startX: number; startY: number; from: Point; moved: boolean; pointer: number } | null>(null)
@@ -664,20 +646,22 @@ export default function DiagramTab({ schemas, allSchemas, level: initialLevel, m
 
   // The zoom in steps (about 19% apart) for the level of detail: the boxes are drawn again at a step,
   // not at each wheel tick. At full detail the zoom doesn't change the drawing at all.
-  const zoomStep = view.k >= DETAIL_ZOOM ? 1 : Math.min(DETAIL_ZOOM * 0.999, 2 ** (Math.round(Math.log2(view.k) * 4) / 4))
+  const zoomStep = drawing.k >= DETAIL_ZOOM ? 1 : Math.min(DETAIL_ZOOM * 0.999, 2 ** (Math.round(Math.log2(drawing.k) * 4) / 4))
   const big = boxes.length > 60
   const base: Base = useMemo(() => ({ groups, colours, measure, multiSchema: picked.length > 1, zoom: zoomStep, live: true, soft: !big, motion: !big }),
     [groups, colours, measure, picked.length, zoomStep, big])
   // The boxes drawn: what is on screen and a screen round it, in screen-sized blocks, so a pan draws
   // more boxes only when it crosses into the next block.
-  const tile = Math.max(size.w, size.h, 400) / 2 ** (Math.round(Math.log2(Math.max(view.k, 0.02)) * 4) / 4) // the zoom in steps too
+  const tile = Math.max(size.w, size.h, 400) / 2 ** (Math.round(Math.log2(Math.max(drawing.k, 0.02)) * 4) / 4) // the zoom in steps too
   const snap = (v: number, up: boolean) => (up ? Math.ceil(v / tile) : Math.floor(v / tile)) * tile
-  const vx0 = snap(-view.x / view.k - tile, false), vy0 = snap(-view.y / view.k - tile, false)
-  const vx1 = snap((size.w - view.x) / view.k + tile, true), vy1 = snap((size.h - view.y) / view.k + tile, true)
+  const vx0 = snap(-drawing.x / drawing.k - tile, false), vy0 = snap(-drawing.y / drawing.k - tile, false)
+  const vx1 = snap((size.w - drawing.x) / drawing.k + tile, true), vy1 = snap((size.h - drawing.y) / drawing.k + tile, true)
   const visible = useMemo(() => ({ x0: vx0, y0: vy0, x1: vx1, y1: vy1 }), [vx0, vy0, vx1, vy1])
-  const look: Look = {
-    ...base, boxes, lines, at, bendsOf, hot, hotLines, matches, picked: selected, lineHover: lineHover?.id ?? null, visible,
-  }
+  const hoveredLine = lineHover?.id ?? null
+  const look = useMemo<Look>(() => ({
+    ...base, boxes, lines, at, bendsOf, hot, hotLines, matches, picked: selected, lineHover: hoveredLine, visible,
+  }), [base, boxes, lines, at, bendsOf, hot, hotLines, matches, selected, hoveredLine, visible])
+  const shapes = useMemo(() => <DiagramShapes look={look} base={base} />, [look, base])
 
   // ----- Export -----
   const title = `${picked.join(', ')} — ER diagram`
@@ -721,7 +705,15 @@ export default function DiagramTab({ schemas, allSchemas, level: initialLevel, m
   const lineTip = lineHover ? lines.find((l) => l.id === lineHover.id) : undefined
   const schemaChoices = [...new Set([...allSchemas, ...picked])]
   const toggleSchema = (name: string) => setPicked((p) => (p.includes(name) ? (p.length > 1 ? p.filter((n) => n !== name) : p) : [...p, name]))
-  const grid = 24 * view.k
+  const grid = 24 * drawing.k
+  const miniBoxes = useMemo(() => boxes.map((b) => {
+    const p = at(b.id)
+    const g = groupColour(base, b.id)
+    return (
+      <rect key={b.id} x={miniOff.x + p.x * miniK} y={miniOff.y + p.y * miniK} width={Math.max(1.5, b.width * miniK)} height={Math.max(1.5, b.height * miniK)} rx={1.5}
+            fill={g ?? colours.subtle} opacity={(matches && !matches.has(b.id)) ? 0.15 : b.id === selected ? 1 : 0.6} />
+    )
+  }), [boxes, at, base, miniOff.x, miniOff.y, miniK, colours.subtle, matches, selected])
 
   const inspected = selected ? boxById.get(selected) : undefined
   const keys = lines.length
@@ -732,15 +724,16 @@ export default function DiagramTab({ schemas, allSchemas, level: initialLevel, m
            onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={() => { drag.current = null }}
            onPointerLeave={() => { if (!drag.current) { setHover(null); setLineHover(null) } }}
            onDoubleClick={onDoubleClick} onContextMenu={onContextMenu} onKeyDown={onKeyDown}>
-        <svg className="er-svg" width="100%" height="100%">
+        <svg className="er-svg" width="100%" height="100%"
+             style={{ transform: view === drawing ? undefined : previewTransform(drawing, view) }}>
           <defs>
-            <pattern id="er-dots" width={grid} height={grid} patternUnits="userSpaceOnUse" x={view.x % grid} y={view.y % grid}>
-              <circle cx={1} cy={1} r={Math.max(0.6, Math.min(1.3, view.k * 1.1))} fill={colours.text} opacity={colours.dark ? 0.1 : 0.16} />
+            <pattern id="er-dots" width={grid} height={grid} patternUnits="userSpaceOnUse" x={drawing.x % grid} y={drawing.y % grid}>
+              <circle cx={1} cy={1} r={Math.max(0.6, Math.min(1.3, drawing.k * 1.1))} fill={colours.text} opacity={colours.dark ? 0.1 : 0.16} />
             </pattern>
           </defs>
-          {grid > 5 && <rect width="100%" height="100%" fill="url(#er-dots)" />}
-          <g transform={`translate(${view.x} ${view.y}) scale(${view.k})`} className={diagram && !big ? 'er-stage' : undefined} key={pickedKey}>
-            <DiagramShapes look={look} base={base} />
+          {grid > 5 && <rect x="-100%" y="-100%" width="300%" height="300%" fill="url(#er-dots)" />}
+          <g transform={`translate(${drawing.x} ${drawing.y}) scale(${drawing.k})`} className={diagram && !big ? 'er-stage' : undefined} key={pickedKey}>
+            {shapes}
           </g>
         </svg>
 
@@ -818,10 +811,7 @@ export default function DiagramTab({ schemas, allSchemas, level: initialLevel, m
       {boxes.length > 1 && (
         <svg className="er-minimap" width={MINI_W} height={MINI_H} onPointerDown={(e) => { e.currentTarget.setPointerCapture(e.pointerId); miniMove(e) }}
              onPointerMove={(e) => { if (e.buttons === 1) miniMove(e) }} aria-label="Overview: click to go there">
-          {boxes.map((b) => { const p = at(b.id); const g = groupColour(look, b.id); return (
-            <rect key={b.id} x={miniOff.x + p.x * miniK} y={miniOff.y + p.y * miniK} width={Math.max(1.5, b.width * miniK)} height={Math.max(1.5, b.height * miniK)} rx={1.5}
-                  fill={g ?? colours.subtle} opacity={(matches && !matches.has(b.id)) ? 0.15 : b.id === selected ? 1 : 0.6} />
-          ) })}
+          {miniBoxes}
           <rect x={miniOff.x + (-view.x / view.k) * miniK} y={miniOff.y + (-view.y / view.k) * miniK} width={size.w / view.k * miniK} height={size.h / view.k * miniK}
                 fill={colours.focus} fillOpacity={0.1} stroke={colours.focus} strokeWidth={1.2} rx={3} />
         </svg>

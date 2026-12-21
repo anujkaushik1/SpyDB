@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { clickhouseUrl, connectionString, copyState, DYNAMO_NO_STRING, FILES_NO_STRING, NOT_CONNECTED, postgresUrl, SPYDB_SSLMODE } from '../src/connectionString'
 import { parseConnectionUrl } from '../src/connectionUrl'
+import { withPgSecurity } from '../src/connectionSecurity'
 
 type Pg = { host: string; port: number; user: string; database: string }
 
@@ -9,7 +10,7 @@ type Pg = { host: string; port: number; user: string; database: string }
 function roundTrip(info: Pg, password = '', sslmode = SPYDB_SSLMODE) {
   const url = postgresUrl(info, password, sslmode)
   const parsed = parseConnectionUrl(url)
-  assert.deepEqual(parsed.config, { ...info, password }, url)
+  assert.deepEqual(parsed.config, withPgSecurity({ ...info, password, sslMode: sslmode }), url)
   assert.equal(parsed.sslmode, sslmode, url)
   return { url, parsed }
 }
@@ -41,16 +42,38 @@ test('Postgres: IPv6 hosts go in brackets and come back the same', () => {
   assert.equal(roundTrip({ host: 'fe80::1%en0', port: 5432, user: 'app', database: 'shop' }).url, 'postgresql://app@[fe80::1%25en0]:5432/shop?sslmode=prefer')
 })
 
-test('Postgres: every sslmode comes back; only SpyDB’s own (prefer) is not reported as skipped', () => {
+test('Postgres: every sslmode comes back into the form, none reported as skipped', () => {
   for (const mode of ['disable', 'allow', 'prefer', 'require', 'verify-ca', 'verify-full']) {
     const { url, parsed } = roundTrip({ host: 'db.example.com', port: 5432, user: 'app', database: 'shop' }, 'pw', mode)
     assert.ok(url.endsWith(`?sslmode=${mode}`), url)
-    assert.deepEqual(parsed.ignored, mode === 'prefer' ? [] : ['sslmode'], mode)
+    assert.deepEqual(parsed.ignored, [], mode)
+    assert.equal(parsed.config.sslMode, mode)
   }
+  // An sslmode libpq doesn't have is skipped, and the form keeps prefer.
+  const odd = parseConnectionUrl('postgresql://u@h/d?sslmode=strict')
+  assert.deepEqual(odd.ignored, ['sslmode'])
+  assert.equal(odd.config.sslMode, '')
   // No sslmode at all: none is read back.
   const bare = parseConnectionUrl(postgresUrl({ host: 'h', port: 5432, user: 'u', database: 'd' }, '', ''))
   assert.equal(bare.sslmode, '')
   assert.deepEqual(bare.ignored, [])
+})
+
+test('Postgres: the certificate files of a URL fill the form', () => {
+  const { config, ignored } = parseConnectionUrl('postgresql://app@db.example.com/shop?sslmode=verify-full&sslrootcert=%2Fcerts%2Frds.pem&sslcert=~%2Fc.crt&sslkey=~%2Fc.key&pool_size=5')
+  assert.equal(config.sslMode, 'verify-full')
+  assert.equal(config.sslRootCert, '/certs/rds.pem')
+  assert.equal(config.sslCert, '~/c.crt')
+  assert.equal(config.sslKey, '~/c.key')
+  assert.deepEqual(ignored, ['pool_size'])
+  assert.equal(config.ssh.enabled, false, 'a URL has no SSH tunnel')
+})
+
+test('Copy connection string writes the connection’s own sslmode', () => {
+  const info = { host: 'h', port: 5432, user: 'u', database: 'd', hasPassword: false }
+  assert.ok(connectionString({ engine: 'postgres', info }).endsWith('?sslmode=prefer'))
+  assert.ok(connectionString({ engine: 'postgres', info: { ...info, sslMode: '' } }).endsWith('?sslmode=prefer'))
+  assert.ok(connectionString({ engine: 'postgres', info: { ...info, sslMode: 'verify-full' } }).endsWith('?sslmode=verify-full'))
 })
 
 test('Postgres: the default port is written and read back as 5432; an empty user or database too', () => {

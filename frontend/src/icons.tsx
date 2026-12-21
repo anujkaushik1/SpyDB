@@ -109,6 +109,15 @@ export const LinkIcon = () => (
   </Icon>
 )
 
+// A tunnel's arch: a connection that goes through an SSH server (the sidebar footer).
+export const TunnelIcon = () => (
+  <Icon>
+    <path d="M3 20h18"/>
+    <path d="M5 20v-8a7 7 0 0 1 14 0v8"/>
+    <path d="M9 20v-7a3 3 0 0 1 6 0v7"/>
+  </Icon>
+)
+
 // Go to the row a foreign key value points at.
 export const ArrowUpRightIcon = () => (
   <Icon>

@@ -49,7 +49,17 @@ export function startServer(name, args = [], extraEnv = {}) {
 }
 
 export function startChrome(name) {
-  const flags = ['--headless=new', `--remote-debugging-port=${debugPort}`, `--user-data-dir=${join(work, name, 'chrome')}`,
+  // No password manager and no leak check: after a form with a filled password
+  // goes away (on Connect), Chrome on Linux and Windows may open a warning
+  // dialog for the tab, and while it is open the page gets no clicks. SpyDB's
+  // own window (WebKit, WebView2) has neither.
+  const profile = join(work, name, 'chrome')
+  mkdirSync(join(profile, 'Default'), { recursive: true })
+  writeFileSync(join(profile, 'Default', 'Preferences'), JSON.stringify({
+    credentials_enable_service: false,
+    profile: { password_manager_enabled: false, password_manager_leak_detection: false },
+  }))
+  const flags = ['--headless=new', `--remote-debugging-port=${debugPort}`, `--user-data-dir=${profile}`,
     '--no-first-run', '--no-default-browser-check', '--disable-extensions', '--window-size=1280,860',
     // No slowing down of a page in the background (the share suite's second app) or of an idle Chrome:
     // a slowed page answers the test's input late, or not for minutes.

@@ -2,6 +2,7 @@ package clickhouse
 
 import (
 	"context"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"net"
@@ -10,6 +11,8 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/anujkaushik1/SpyDB/sshtunnel"
 )
 
 // QueryError is what a failed query returns. Wails JSON-encodes it into the
@@ -121,6 +124,25 @@ func toQueryError(err error) *QueryError {
 // describeConnectError turns a failed connect into a plain sentence.
 func describeConnectError(err error, cfg Config) string {
 	addr := net.JoinHostPort(strings.TrimSpace(cfg.Host), strconv.Itoa(cfg.Port))
+	// The SSH tunnel's own words: the server, the sign-in, its host key, or
+	// ClickHouse unreachable from the SSH server.
+	var tunnelErr *sshtunnel.Error
+	if errors.As(err, &tunnelErr) {
+		return tunnelErr.Message
+	}
+	var unknownCA x509.UnknownAuthorityError
+	var badHost x509.HostnameError
+	switch {
+	case errors.As(err, &badHost):
+		return fmt.Sprintf("The server's certificate isn't for %q. Connect with the name on the certificate, or tick Don't check the certificate.", cfg.Host)
+	case errors.As(err, &unknownCA):
+		if strings.TrimSpace(cfg.CACert) == "" {
+			return "The server's certificate isn't signed by a CA this computer trusts. Choose its CA certificate file, or tick Don't check the certificate (a self-signed one)."
+		}
+		return "The server's certificate isn't signed by the CA certificate chosen. Check the CA file."
+	case strings.Contains(err.Error(), "certificate required") || strings.Contains(err.Error(), "bad certificate"):
+		return "The server asks for a client certificate. Choose the client certificate and key files."
+	}
 	var qe *QueryError
 	if errors.As(err, &qe) {
 		switch qe.number {

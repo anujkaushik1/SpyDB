@@ -159,6 +159,38 @@ func (FileService) OpenSQLFile() (*SQLFile, error) {
 	return &file, nil
 }
 
+// ChooseKeyFile shows the Open dialog for a file a connection uses: an SSH
+// private key (kind "ssh", starting in ~/.ssh, hidden files shown) or a
+// certificate or its key (kind "cert"). It returns the path, or "" when the
+// dialog is cancelled. The file isn't read here: the connection reads it.
+func (FileService) ChooseKeyFile(kind string) (string, error) {
+	if !desktopBuild {
+		return "", errNoDialogs
+	}
+	dialog := application.Get().Dialog.OpenFile().
+		CanChooseFiles(true).
+		ShowHiddenFiles(true).
+		AllowsOtherFileTypes(true)
+	if kind == "ssh" {
+		dialog.SetTitle("Choose an SSH private key")
+		if home, err := os.UserHomeDir(); err == nil {
+			if dir := filepath.Join(home, ".ssh"); isDir(dir) {
+				dialog.SetDirectory(dir)
+			}
+		}
+	} else {
+		dialog.SetTitle("Choose a certificate or key file").
+			AddFilter("Certificates and keys", "*.pem;*.crt;*.cer;*.key;*.der").
+			AddFilter("All files", "*")
+	}
+	return dialog.PromptForSingleSelection()
+}
+
+func isDir(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && info.IsDir()
+}
+
 // readSQLFile reads a SQL file for a new query tab. It refuses a file over
 // 20 MB and text that is not UTF-8. It removes a UTF-8 byte order mark
 // (some Windows editors write one) from the start of the text.

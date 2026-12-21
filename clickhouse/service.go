@@ -7,11 +7,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 	"sync"
 
 	"github.com/anujkaushik1/SpyDB/findvalue"
 	"github.com/anujkaushik1/SpyDB/reopen"
+	"github.com/anujkaushik1/SpyDB/sshtunnel"
 )
 
 // Config is the connection form. Only exported fields reach the frontend,
@@ -23,6 +25,14 @@ type Config struct {
 	Password string `json:"password"`
 	Database string `json:"database"` // "" is the user's default database
 	Secure   bool   `json:"secure"`   // HTTPS
+
+	// With Secure: how the server's certificate is checked, and SpyDB's own.
+	CACert     string `json:"caCert"`     // the CA's certificate file; "" uses the system's CAs
+	ClientCert string `json:"clientCert"` // a client certificate file, with ClientKey, for servers that ask for one
+	ClientKey  string `json:"clientKey"`
+	SkipVerify bool   `json:"skipVerify"` // don't check the certificate (a self-signed one); still encrypted
+
+	SSH sshtunnel.Config `json:"ssh"` // reach ClickHouse through an SSH server (Host is then as that server sees it)
 }
 
 func (c Config) validate() error {
@@ -32,7 +42,19 @@ func (c Config) validate() error {
 	if c.Port < 1 || c.Port > 65535 {
 		return fmt.Errorf("Port must be between 1 and 65535, got %d.", c.Port)
 	}
-	return nil
+	if c.Secure {
+		if (strings.TrimSpace(c.ClientCert) == "") != (strings.TrimSpace(c.ClientKey) == "") {
+			return errors.New("A client certificate needs its key file too (and a key its certificate).")
+		}
+		for _, f := range []struct{ what, path string }{{"CA certificate", c.CACert}, {"client certificate", c.ClientCert}, {"client key", c.ClientKey}} {
+			if p := sshtunnel.ExpandHome(f.path); p != "" {
+				if _, err := os.Stat(p); err != nil {
+					return fmt.Errorf("Can't read the %s file %s.", f.what, p)
+				}
+			}
+		}
+	}
+	return c.SSH.Validate()
 }
 
 // ConnectionInfo describes an open (or just tested) connection.
@@ -44,6 +66,9 @@ type ConnectionInfo struct {
 	ServerVersion string `json:"serverVersion"`
 	Secure        bool   `json:"secure"`      // HTTPS
 	HasPassword   bool   `json:"hasPassword"` // the connection was made with a password (Copy connection string with password)
+	SkipVerify    bool   `json:"skipVerify"`  // HTTPS whose certificate isn't checked
+	SSH           string `json:"ssh"`         // "user@host" of the SSH tunnel, or ""
+	HostKey       string `json:"hostKey"`     // the SSH server's key (SHA256:…) when it was met for the first time
 }
 
 // Service holds the open connection between Connect and Disconnect.
@@ -76,11 +101,35 @@ func (s *Service) TestConnection(cfg Config) (string, error) {
 	if err := cfg.validate(); err != nil {
 		return "", err
 	}
-	info, err := hello(newClient(cfg), cfg)
+	c, err := openClient(cfg)
 	if err != nil {
 		return "", err
 	}
-	return fmt.Sprintf("Connected to %s on %s:%d as %s (ClickHouse %s)", info.Database, info.Host, info.Port, info.User, info.ServerVersion), nil
+	defer c.close()
+	info, err := hello(c, cfg)
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("Connected to %s on %s:%d as %s (ClickHouse %s)", info.Database, info.Host, info.Port, info.User, info.ServerVersion) + securityNote(info), nil
+}
+
+// securityNote is the end of Test's message: how the connection is made
+// (", over HTTPS, through ubuntu@bastion") and a first-seen SSH host key.
+func securityNote(info ConnectionInfo) string {
+	note := ", over HTTP"
+	if info.Secure {
+		note = ", over HTTPS"
+		if info.SkipVerify {
+			note += " (certificate not checked)"
+		}
+	}
+	if info.SSH != "" {
+		note += ", through " + info.SSH
+	}
+	if info.HostKey != "" {
+		note += ". First connection to this SSH server: SpyDB keeps its key " + info.HostKey + " and refuses a different one later"
+	}
+	return note
 }
 
 // hello checks cfg reaches ClickHouse and describes the connection.
@@ -103,7 +152,8 @@ func hello(c *client, cfg Config) (ConnectionInfo, error) {
 	return ConnectionInfo{
 		Host: strings.TrimSpace(cfg.Host), Port: cfg.Port,
 		User: text(rows[0][1]), Database: text(rows[0][2]), ServerVersion: text(rows[0][0]),
-		Secure: cfg.Secure, HasPassword: cfg.Password != "",
+		Secure: cfg.Secure, HasPassword: cfg.Password != "", SkipVerify: cfg.Secure && cfg.SkipVerify,
+		SSH: c.tunnel.Via(), HostKey: c.tunnel.NewHostKey(),
 	}, nil
 }
 
@@ -115,9 +165,13 @@ func (s *Service) Connect(cfg Config) (ConnectionInfo, error) {
 	if err := cfg.validate(); err != nil {
 		return ConnectionInfo{}, err
 	}
-	c := newClient(cfg)
+	c, err := openClient(cfg)
+	if err != nil {
+		return ConnectionInfo{}, err
+	}
 	info, err := hello(c, cfg)
 	if err != nil {
+		c.close()
 		return ConnectionInfo{}, err
 	}
 
@@ -269,6 +323,9 @@ func (s *Service) connected() (*client, error) {
 // Nothing is open on the server: HTTP keeps no connection, and the editor's
 // session dies on its own (sessionSeconds after its last query).
 func (s *Service) closeLocked() {
+	if s.client != nil {
+		s.client.close()
+	}
 	s.client = nil
 	s.info = nil
 	s.cfg = Config{}

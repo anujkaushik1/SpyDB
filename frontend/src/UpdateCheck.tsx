@@ -1,30 +1,48 @@
 import { CancelError, Events } from '@wailsio/runtime'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Service as Updater, type Status } from '../bindings/github.com/anujkaushik1/SpyDB/updater'
 import { errorMessage } from './Banner'
 import { copyText } from './clipboard'
+import { shouldOffer, watchUpdates } from './updateSchedule'
 import { Spinner } from './icons'
 
 // How far Go's Install has got (updater.Progress, sent as an event).
 type Progress = { step: 'download' | 'install' | 'restart', percent: number }
 
-// When SpyDB opens, asks GitHub (through Go's updater package) for a newer
-// release and offers to install it. An update that updates.json requires
-// for this platform can't be put off: Quit instead of Later.
+// Mounted alongside App so navigation, open connections and full view
+// never interrupt the timer. Pause it while the installer owns the dialog.
 export default function UpdateCheck() {
   const [status, setStatus] = useState<Status | null>(null)
+  const [installing, setInstalling] = useState(false)
+  const dismissed = useRef<string | null>(null)
 
   useEffect(() => {
-    let live = true
-    const call = Updater.Check()
-    call.then((s) => { if (live && s.available) setStatus(s) }, () => {}) // offline: say nothing
-    return () => { live = false; call.cancel() }
-  }, [])
+    if (installing) return
+    return watchUpdates(Updater.Check, (next) => {
+      if (!shouldOffer(next, dismissed.current)) return
+      // A transient failure to read the policy mustn't unlock a required dialog.
+      setStatus((current) => current?.required && !next.required ? current : next)
+    })
+  }, [installing])
 
-  return status && <UpdateDialog status={status} onLater={() => setStatus(null)} />
+  return status && <UpdateDialog status={status} onInstalling={setInstalling} onLater={() => {
+    dismissed.current = status.latest
+    setStatus(null)
+  }} />
 }
 
-function UpdateDialog({ status, onLater }: { status: Status, onLater: () => void }) {
+function UpdateDialog({ status, onLater, onInstalling }: { status: Status; onLater: () => void; onInstalling: (busy: boolean) => void }) {
+  const dialog = useRef<HTMLDialogElement>(null)
+  useLayoutEffect(() => {
+    const el = dialog.current!
+    // Above full-screen diagrams, editors and existing overlays. Older
+    // WebKit still gets the fixed backdrop when showModal isn't available.
+    if (el.showModal) el.showModal()
+    else el.setAttribute('open', '')
+    el.querySelector<HTMLElement>('.save-query-title')?.focus()
+    return () => el.close?.()
+  }, [])
+
   const [progress, setProgress] = useState<Progress | null>(null) // set while installing
   const [error, setError] = useState<string | null>(null)
   const [copied, setCopied] = useState(false)
@@ -34,6 +52,8 @@ function UpdateDialog({ status, onLater }: { status: Status, onLater: () => void
 
   const installing = progress !== null
   const install = async () => {
+    if (running.current) return
+    onInstalling(true)
     setError(null)
     setProgress({ step: 'download', percent: 0 })
     const call = Updater.Install() // on success SpyDB quits and opens again
@@ -43,6 +63,7 @@ function UpdateDialog({ status, onLater }: { status: Status, onLater: () => void
     } catch (err) {
       if (!(err instanceof CancelError)) setError(errorMessage(err)) // Cancel: back to the question
       setProgress(null)
+      onInstalling(false)
     } finally {
       running.current = null
     }
@@ -57,11 +78,14 @@ function UpdateDialog({ status, onLater }: { status: Status, onLater: () => void
 
   const where = status.platform === 'mac' ? 'Terminal' : status.platform === 'windows' ? 'PowerShell' : 'a terminal'
   return (
-    <div className="palette-backdrop centered" onMouseDown={later}>
-      <div className="save-query update" role="alertdialog" aria-label="Update SpyDB"
-           onMouseDown={(e) => e.stopPropagation()}
-           onKeyDown={(e) => { if (e.key === 'Escape') { e.preventDefault(); later() } }}>
-        <p className="save-query-title">
+    <dialog ref={dialog} className="palette-backdrop centered update-backdrop" role="alertdialog" aria-label="Update SpyDB"
+            onMouseDown={later} onCancel={(e) => { e.preventDefault(); later() }}
+            onKeyDown={(e) => {
+              e.stopPropagation()
+              if (e.key === 'Escape') { e.preventDefault(); later() }
+            }}>
+      <div className="save-query update" onMouseDown={(e) => e.stopPropagation()}>
+        <p className="save-query-title" tabIndex={-1}>
           {status.required ? `Update SpyDB to ${status.latest}` : `SpyDB ${status.latest} is out`}
         </p>
         <p className="save-query-note">
@@ -110,12 +134,12 @@ function UpdateDialog({ status, onLater }: { status: Status, onLater: () => void
             <button type="button" className="btn btn-secondary btn-sm" onClick={copy}>{copied ? 'Copied' : 'Copy command'}</button>
           )}
           {status.canInstall && (
-            <button type="button" className="btn btn-primary btn-sm" onClick={install} disabled={installing} autoFocus>
+            <button type="button" className="btn btn-primary btn-sm" onClick={install} disabled={installing}>
               {error ? 'Try again' : 'Install and restart'}
             </button>
           )}
         </div>
       </div>
-    </div>
+    </dialog>
   )
 }

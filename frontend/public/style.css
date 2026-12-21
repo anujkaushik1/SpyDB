@@ -531,9 +531,6 @@ html:not([data-platform="mac"]) .titlebar { display: none; }
 }
 .col-host { grid-column: span 3; }
 .col-port { grid-column: span 1; }
-/* The ClickHouse form's Secure (HTTPS) box: a checkbox and its words on one line. */
-.secure-field { flex-direction: row; align-items: center; gap: 8px; font-size: 13px; color: var(--text); cursor: pointer; }
-.secure-field input { margin: 0; }
 .col-full { grid-column: 1 / -1; }
 
 .label {
@@ -1027,11 +1024,83 @@ kbd {
     .input, .btn { transition: none; }
 }
 
+/* ----- SSL and the SSH tunnel, under the connect form's fields (ConnectionOptions.tsx) -----
+   A row each: a title and one line on what the choice does, its control on
+   the right; what the choice needs opens under it, in the fields' grid. */
+.conn-options {
+    display: flex;
+    flex-direction: column;
+    margin-top: 4px;
+    border-top: 1px solid var(--border);
+}
+.conn-option { padding: 12px 0; border-bottom: 1px solid var(--border); }
+.conn-option:last-child { padding-bottom: 0; border-bottom: none; }
+.conn-option-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 32px; }
+.conn-option-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; cursor: pointer; }
+.conn-option-title { font-size: 13px; font-weight: 600; color: var(--text); }
+.conn-option-note { font-size: 12px; line-height: 1.45; color: var(--text-subtle); text-wrap: pretty; }
+.conn-option-select { flex: 0 0 auto; width: 132px; }
+/* A thin rule on the left: these fields belong to the row above, not the form. */
+.conn-option-body {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 16px 12px;
+    margin: 12px 0 4px;
+    padding-left: 14px;
+    border-left: 2px solid var(--border);
+    animation: conn-option-in 0.16s ease-out;
+}
+@keyframes conn-option-in { from { opacity: 0; transform: translateY(-2px); } to { opacity: 1; transform: none; } }
+/* A path is read best in monospace; the words in an empty one aren't a path. */
+.input-path { font-family: var(--font-mono); font-size: 12.5px; text-overflow: ellipsis; }
+.input-path:placeholder-shown { font-family: inherit; font-size: inherit; }
+.conn-check { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--text); cursor: pointer; }
+.conn-check input { margin: 0; accent-color: var(--focus); }
+.conn-check-note { color: var(--text-subtle); }
+
+/* The switch: the Production switch's shape, in the focus colour. */
+.conn-switch { position: relative; flex: 0 0 auto; display: inline-flex; }
+/* The input takes the clicks (a little round the track too); the track only shows. */
+.conn-switch input { position: absolute; inset: -6px; z-index: 1; width: auto; height: auto; margin: 0; opacity: 0; cursor: pointer; }
+.conn-switch-track {
+    position: relative;
+    pointer-events: none;
+    width: 30px;
+    height: 18px;
+    border-radius: 999px;
+    background: var(--hover-strong);
+    border: 1px solid var(--border-hover);
+    transition: background 0.15s ease, border-color 0.15s ease;
+}
+.conn-switch-track::after {
+    content: "";
+    position: absolute;
+    top: 2px;
+    left: 2px;
+    width: 12px;
+    height: 12px;
+    border-radius: 999px;
+    background: var(--text-muted);
+    transition: transform 0.15s ease, width 0.12s ease, background 0.15s ease;
+}
+.conn-switch:hover .conn-switch-track { border-color: var(--text-subtle); }
+.conn-switch input:active + .conn-switch-track::after { width: 15px; }
+.conn-switch.on .conn-switch-track { background: var(--focus); border-color: var(--focus); }
+.conn-switch.on .conn-switch-track::after { transform: translateX(12px); background: #fff; }
+.conn-switch.on input:active + .conn-switch-track::after { transform: translateX(9px); }
+.conn-switch input:focus-visible + .conn-switch-track { outline: 2px solid var(--focus); outline-offset: 2px; }
+fieldset:disabled .conn-switch, fieldset:disabled .conn-option-text { cursor: default; opacity: 0.7; }
+@media (prefers-reduced-motion: reduce) {
+    .conn-option-body { animation: none; }
+    .conn-switch-track, .conn-switch-track::after { transition: none; }
+}
+
 /* Narrow windows: stack every field. */
 @media (max-width: 520px) {
     .content { padding: 24px 16px; }
     .card { padding: 20px; }
     .field, .col-host, .col-port { grid-column: 1 / -1; }
+    .conn-option-head { align-items: flex-start; }
 }
 
 /* ----- Sidebar: Ctrl P hint + connection strip ----------------------------- */
@@ -2915,6 +2984,12 @@ body.resizing-rows * { cursor: row-resize !important; user-select: none !importa
 .palette-backdrop.centered { align-items: center; padding: 24px 16px; }
 
 /* ----- Update offered when SpyDB opens (UpdateCheck.tsx) ------------------- */
+.update-backdrop {
+    margin: 0; width: 100%; height: 100%; max-width: none; max-height: none;
+    border: 0; color: var(--text); z-index: 300;
+}
+.update-backdrop::backdrop { background: transparent; }
+.update-backdrop .save-query-title:focus { outline: none; }
 .save-query.update { width: min(480px, calc(100vw - 48px)); }
 .update-command {
     display: block;
@@ -3555,7 +3630,7 @@ body.resizing-rows * { cursor: row-resize !important; user-select: none !importa
 }
 .er-canvas:active { cursor: grabbing; }
 .er-canvas:focus-visible { box-shadow: inset 0 0 0 2px var(--focus-ring); }
-.er-svg { display: block; }
+.er-svg { display: block; overflow: visible; transform-origin: 0 0; }
 .er-stage { animation: er-in 0.45s cubic-bezier(0.2, 0.8, 0.2, 1); }
 @keyframes er-in { from { opacity: 0; } to { opacity: 1; } }
 .er-box { cursor: pointer; }
@@ -3968,6 +4043,9 @@ body.resizing-rows * { cursor: row-resize !important; user-select: none !importa
 .prod-badge.small { height: 15px; padding: 0 5px 0 3px; gap: 3px; font-size: 10px; }
 .prod-badge.small svg { width: 9px; height: 9px; }
 .sidebar-footer-host .prod-badge { margin-right: 6px; vertical-align: 1px; }
+/* Through SSH: the arch before the host; the title says through which server. */
+.footer-tunnel { display: inline-flex; vertical-align: -2px; margin-right: 4px; color: var(--text-muted); }
+.footer-tunnel svg { width: 12px; height: 12px; }
 .mark-picker.compact .mark-row { flex-direction: column; align-items: flex-start; gap: 8px; }
 .mark-picker.compact .mark-swatches { gap: 5px; flex-wrap: nowrap; }
 .mark-picker.compact .mark-swatch { width: 18px; height: 18px; }
