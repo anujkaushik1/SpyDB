@@ -269,6 +269,14 @@ function App() {
   // MongoDB filters (collection tabs) or SQL (query tabs), for Duplicate and
   // the tabs kept for the next start.
   const tabState = useRef<Record<string, TabState & { mongoFilters?: MongoFilter[] }>>({})
+  // Tabs shown at least once. A tab's panel mounts (and reads its rows) the
+  // first time it shows, then stays mounted: the kept tabs coming back at
+  // start don't all read at once, each on a connection to the server of its own.
+  const everShown = useRef(new Set<string>())
+  useEffect(() => { // a closed tab opened again mounts again when shown
+    const open = new Set(tabs.map((t) => t.id))
+    for (const id of everShown.current) if (!open.has(id)) everShown.current.delete(id)
+  }, [tabs])
   // Tabs waiting to close until the user confirms losing their unsaved edits.
   const [closing, setClosing] = useState<{ ids: string[]; from?: string } | null>(null)
   const duplicateSeq = useRef(0)
@@ -887,7 +895,8 @@ function App() {
       const made = await Files.ImportAsTable(t.schema, t.name)
       const id = `${filesWorkspace(files)}|table:${made.qualifiedName}`
       setTabs((current) => current.map((tab) => (tab.id === id && tab.kind === 'table' ? { ...tab, table: { ...tab.table, kind: 'table' } } : tab)))
-      setRefreshes((current) => ({ ...current, [id]: (current[id] ?? 0) + 1 }))
+      // A tab not mounted yet reads the table when it first shows.
+      if (everShown.current.has(id)) setRefreshes((current) => ({ ...current, [id]: (current[id] ?? 0) + 1 }))
       loadFileSchemas()
       say(`${t.name} is a table now, with the file’s rows: edit them there. The file itself doesn’t change.`)
     } catch (err) {
@@ -1980,10 +1989,13 @@ function App() {
                     onDuplicate={duplicateTab} onCompare={compareTab} dirtyIds={dirtyTabs} onNewQuery={sqlEngine ? newQueryTab : shownMongo ? newMongoQueryTab : newPartiqlTab}
                     end={shownMark?.production ? <ProdPill /> : undefined} />
           )}
-          {/* Every open tab stays mounted, other connections' and while disconnected too (hidden),
-              so coming back keeps its page, filters, SQL, results and unsaved edits. */}
+          {/* A tab mounts the first time it shows, then stays mounted, other connections' and while
+              disconnected too (hidden), so coming back keeps its page, filters, SQL, results and
+              unsaved edits. One never shown yet reads nothing (see everShown). */}
           {tabs.map((tab) => {
             const shown = tab.workspace === workspace && tab.id === activeTab
+            if (shown) everShown.current.add(tab.id)
+            if (!everShown.current.has(tab.id)) return null
             // A SQL tab's engine: its calls, its sidebar to reload, and its autocomplete (ClickHouse's columns over Postgres's).
             const ch = (tab.kind === 'table' || tab.kind === 'query' || tab.kind === 'compare') && tab.engine === 'clickhouse'
             const duck = (tab.kind === 'table' || tab.kind === 'query' || tab.kind === 'compare') && tab.engine === 'duckdb'

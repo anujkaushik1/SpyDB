@@ -3,7 +3,7 @@
 // person would: clicks, typing, keys. The same on macOS, Ubuntu and Windows
 // (.github/workflows/e2e.yml runs it on each).
 //
-//   node e2e/run.mjs [postgres] [diagram] [analytics] [marks] [share] [dynamo] [clickhouse] [mongo] [redis] [tunnel] [reopen] [duckdb] …   (default: all)
+//   node e2e/run.mjs [postgres] [diagram] [analytics] [marks] [share] [dynamo] [clickhouse] [mongo] [redis] [tunnel] [reopen] [pgconns] [duckdb] …   (default: all)
 //
 // Needs, already running: Postgres (E2E_PG_USER, E2E_PG_DB, E2E_PG_PASSWORD;
 // psql on the PATH or E2E_PSQL), DynamoDB Local (E2E_DDB, default
@@ -141,6 +141,11 @@ END $fn$;
       if (process.platform !== 'win32') await seedClickHouse() // no ClickHouse on Windows: reopen.mjs leaves it out there
     },
     after: async () => { sql('DROP TABLE IF EXISTS spydb_reopen_t'); if (process.platform !== 'win32') await dropClickHouse() },
+  },
+  // How many connections SpyDB holds to Postgres: six throwaway tables to open as tabs.
+  pgconns: {
+    before: () => sql([1, 2, 3, 4, 5, 6].map((i) => `DROP TABLE IF EXISTS spydb_ui_conn_${i}; CREATE TABLE spydb_ui_conn_${i} (id int PRIMARY KEY, name text); INSERT INTO spydb_ui_conn_${i} SELECT g, 'row ' || g FROM generate_series(1, 20) g;`).join(' ')),
+    after: () => sql([1, 2, 3, 4, 5, 6].map((i) => `DROP TABLE IF EXISTS spydb_ui_conn_${i};`).join(' ')),
   },
   // Files (DuckDB): the app starts with sales.csv, as the system starts it for
   // Open with SpyDB (a file's path as the argument).

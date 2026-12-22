@@ -205,7 +205,7 @@ jobs:
       - name: The app in Chrome (e2e/run.mjs)
         if: ${{ !cancelled() }} # even if a Go test failed: this says what works for a person
         run: |
-          if [ "$RUNNER_OS" = Windows ]; then node e2e/run.mjs postgres diagram analytics marks share dynamo mongo redis tunnel reopen duckdb; else node e2e/run.mjs; fi
+          if [ "$RUNNER_OS" = Windows ]; then node e2e/run.mjs postgres diagram analytics marks share dynamo mongo redis tunnel reopen pgconns duckdb; else node e2e/run.mjs; fi
 
       - name: "Ubuntu: the real window opens, on a virtual screen"
         if: ${{ !cancelled() && runner.os == 'Linux' }}

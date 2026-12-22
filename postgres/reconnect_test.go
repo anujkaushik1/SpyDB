@@ -173,7 +173,15 @@ func TestReconnectSilentConnection(t *testing.T) {
 	}
 	t.Cleanup(s.Disconnect)
 
-	proxy.silenceAll() // the connections open now: the editor's and the pool's
+	// A shared connection too, idle in the pool after a table tab's call: the
+	// new editor's must not be this one once it's silent.
+	if _, err := s.pool.Exec(t.Context(), "SELECT 1"); err != nil {
+		t.Fatal(err)
+	}
+	if idle := s.pool.Stat().IdleConns(); idle != 1 {
+		t.Fatalf("%d idle connections in the pool; want 1", idle)
+	}
+	proxy.silenceAll() // the connections open now: the editor's and the shared one
 
 	// No new connection can be opened either: it says so, and the next Run tries again.
 	proxy.refuse.Store(true)

@@ -21,6 +21,26 @@ import (
 
 const connectTimeout = 30 * time.Second // to reach Postgres and say hello; then it fails, not hangs
 
+// How many connections SpyDB keeps to a Postgres server. A connection is a
+// whole server process and a slot of max_connections, often on a shared or
+// production server, so SpyDB holds as few as it can:
+//   - at rest, one: the SQL editor's, held from Connect to Disconnect (its
+//     session keeps SET, temp tables and transactions between queries);
+//   - while tabs load (rows, columns, foreign keys, triggers, the sidebar),
+//     up to maxPoolConns-1 more, shared; a further call waits for one;
+//   - a shared connection unused for poolIdleTime closes, so the count goes
+//     back to one about a minute after the last load.
+//
+// pgxpool's own defaults would allow one connection per CPU (10 on a 10-core
+// Mac) and keep each idle one for 30 minutes.
+const maxPoolConns = 4
+
+// Package variables, not constants, so a test can wait seconds, not minutes.
+var (
+	poolIdleTime    = time.Minute
+	poolHealthCheck = 15 * time.Second // how often the pool closes connections idle too long
+)
+
 // DBService holds the open connection between Connect and Disconnect.
 type DBService struct {
 	// queryMu lets one query run at a time on editor: a single Postgres
@@ -249,8 +269,14 @@ func openConnection(cfg DBConfig) (*openedConnection, error) {
 	if err != nil {
 		return nil, &ConnectionError{Summary: describeConnectError(err, cfg), Detail: err.Error()}
 	}
-	// The pool connects lazily; MinConns keeps one connection open while idle.
-	poolCfg.MinConns = 1
+	// See maxPoolConns. MinConns stays 0: the editor's connection, held from
+	// here to Disconnect, is the one kept open. (MinConns 1 made pgxpool open
+	// one more in the background while Acquire opened the editor's: two at
+	// Connect, the spare idle for MaxConnIdleTime.)
+	poolCfg.MaxConns = maxPoolConns
+	poolCfg.MinConns = 0
+	poolCfg.MaxConnIdleTime = poolIdleTime
+	poolCfg.HealthCheckPeriod = poolHealthCheck
 	// When a query's context is cancelled, ask Postgres to stop the query so
 	// the connection stays usable. pgx's default closes the connection instead.
 	poolCfg.ConnConfig.BuildContextWatcherHandler = func(c *pgconn.PgConn) ctxwatch.Handler {

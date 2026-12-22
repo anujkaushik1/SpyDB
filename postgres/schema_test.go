@@ -13,11 +13,24 @@ import (
 // optionally SPYDB_TEST_USER / SPYDB_TEST_HOST), or skips the test.
 func connectForTest(t *testing.T) *DBService {
 	t.Helper()
+	cfg := testDBConfig(t)
+	isolate(t) // Connect records Recent; keep the real connections.json out of it
+	s := &DBService{}
+	if _, err := s.Connect(cfg); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(s.Disconnect)
+	return s
+}
+
+// testDBConfig is the Postgres named by SPYDB_TEST_DATABASE (and optionally
+// SPYDB_TEST_USER / SPYDB_TEST_HOST / SPYDB_TEST_PORT), or skips the test.
+func testDBConfig(t *testing.T) DBConfig {
+	t.Helper()
 	database := os.Getenv("SPYDB_TEST_DATABASE")
 	if database == "" {
 		t.Skip("set SPYDB_TEST_DATABASE to run tests against Postgres")
 	}
-	isolate(t) // Connect records Recent; keep the real connections.json out of it
 	host := os.Getenv("SPYDB_TEST_HOST")
 	if host == "" {
 		host = "localhost"
@@ -26,12 +39,7 @@ func connectForTest(t *testing.T) *DBService {
 	if v, err := strconv.Atoi(os.Getenv("SPYDB_TEST_PORT")); err == nil && v > 0 {
 		port = v
 	}
-	s := &DBService{}
-	if _, err := s.Connect(DBConfig{Host: host, Port: port, User: os.Getenv("SPYDB_TEST_USER"), Database: database}); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(s.Disconnect)
-	return s
+	return DBConfig{Host: host, Port: port, User: os.Getenv("SPYDB_TEST_USER"), Database: database}
 }
 
 func TestListColumns(t *testing.T) {
