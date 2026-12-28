@@ -2,6 +2,8 @@
 
 A fast, lightweight desktop client for Postgres, DynamoDB, ClickHouse, MongoDB and Redis, and for data files (CSV, Excel, Parquet, JSON and DuckDB), on macOS, Ubuntu and Windows. It is built with Go ([Wails v3](https://v3.wails.io/)) and React. The Mac app is 99 MB; DuckDB, which runs the Files workspace, is most of that.
 
+![SpyDB with a Postgres database open: the tables in the sidebar and the customers table in the grid](docs/images/spydb.png)
+
 ## Install or update
 
 The same commands install SpyDB the first time and update it later; saved connections and queries are kept. Each [release](https://github.com/anujkaushik1/SpyDB/releases/latest) has the files for all three.
@@ -31,6 +33,19 @@ irm https://raw.githubusercontent.com/anujkaushik1/SpyDB/main/install-windows.ps
 It installs for your user only, no administrator needed. (Downloaded with a browser instead, the first open shows "Windows protected your PC": click More info → Run anyway.)
 
 SpyDB checks for updates at launch, every five minutes while open, and when it reconnects or returns to the foreground at least a minute after the last check. The update dialog appears over any screen, including a full-screen diagram. **Later** dismisses an optional release for this session. A required update still appears if that release becomes mandatory. To require an update, raise the platform's minimum in [`updates.json`](updates.json).
+
+## Screenshots
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/images/privacy.png" alt="SpyDB connects your computer directly to your database. There is no SpyDB server, no account and no tracking."></td>
+    <td width="50%"><img src="docs/images/nearby.png" alt="A query from a teammate on the same network, in a card with Open in new tab and Decline"></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="docs/images/analytics.png" alt="The Analytics view of a table: reads, writes, dead rows and cache hits, and the index to add"></td>
+    <td width="50%"><img src="docs/images/er-diagram.png" alt="The ER diagram of a schema: its tables, columns and foreign keys"></td>
+  </tr>
+</table>
 
 ## Features
 
